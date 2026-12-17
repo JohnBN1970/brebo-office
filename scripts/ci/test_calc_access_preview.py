@@ -759,9 +759,16 @@ class ExternalStructureTests(unittest.TestCase):
             if verify_native:
                 import review_uploaded_calc as uploaded
                 import shutil
-                job=root/"upload"
-                job.mkdir(mode=0o700)
-                (job/"archive.bin").write_bytes(source.read_bytes())
+                import process_uploaded_archive as worker
+                import import_access_archive as bulk
+                queue=root/"queue";queue.mkdir(mode=0o700)
+                php_store=Path(__file__).resolve().parents[2]/"office-independent/src/Documents/OfficeArchiveUpload.php"
+                def php_store_call(expr,*args,raw=b""):
+                    code=("require $argv[1];$store=new \\Brebo\\Office\\Documents\\OfficeArchiveUpload($argv[2],static fn()=>200*1024**3);"+expr)
+                    return subprocess.run(["php","-r",code,str(php_store),str(queue),*args],input=raw,capture_output=True,check=True)
+                j=json.loads(php_store_call("$b=stream_get_contents(STDIN);$j=$store->beginCalcPreview('7','pilot.calc',strlen($b),14,3);"
+                    "echo json_encode($store->chunk('7',$j['id'],0,$b,hash('sha256',$b)));",raw=source.read_bytes()).stdout)
+                job=queue/j["id"]
                 original_review=uploaded.preview.review
                 original_run=subprocess.run
                 def run(cmd, **kwargs):
@@ -769,12 +776,29 @@ class ExternalStructureTests(unittest.TestCase):
                         cmd=[shutil.which("php"),*cmd[1:]]
                     return original_run(cmd,**kwargs)
                 with patch.object(uploaded.preview,"review",side_effect=lambda s,p: original_review(s,p,PackageReader())), \
-                     patch.object(uploaded.subprocess,"run",side_effect=run):
-                    verified=uploaded.review_received_calc(job,manifest["source"]["sha256"],source.stat().st_size)
+                     patch.object(uploaded.subprocess,"run",side_effect=run), \
+                     patch.object(bulk,"FREE_RESERVE",0),patch.object(worker,"WORKER_BUFFER",0):
+                    verified=worker.process(queue,"7",j["id"],calc_preview=True)
+                    again=worker.process(queue,"7",j["id"],calc_preview=True)
+                    self.assertEqual(again["review_sha256"],verified["review_sha256"])
                 self.assertEqual(verified["record_count"],55)
                 self.assertEqual(verified["line_count"],7)
                 self.assertFalse(verified["import_approved"])
-                self.assertEqual({p.name for p in job.iterdir()},{"archive.bin"})
+                self.assertEqual(verified["state"],"calc_preview_ready")
+                self.assertEqual(verified["direct_total"],"46.00000000")
+                self.assertEqual(verified["sale_ex_vat"],"50.60")
+                self.assertTrue(verified["source_retained"])
+                self.assertEqual({p.name for p in job.iterdir()},{"archive.bin","upload.json","inventory-status.json","calc-review"})
+                loaded=php_store_call("echo $store->loadCalcPreviewEvidence('7',14,3,$argv[3],$argv[4]);",j["id"],verified["review_sha256"]).stdout
+                self.assertEqual(json.loads(loaded),result)
+                self.assertEqual(hashlib.sha256(loaded).hexdigest(),verified["review_sha256"])
+                for owner,deal,rev,sha in (("8",14,3,verified["review_sha256"]),("7",15,3,verified["review_sha256"]),("7",14,4,verified["review_sha256"]),("7",14,3,"0"*64)):
+                    answer=php_store_call("try{$store->loadCalcPreviewEvidence($argv[3],(int)$argv[4],(int)$argv[5],$argv[6],$argv[7]);echo 'wrong';}catch(DomainException $e){echo 'blocked';}",owner,str(deal),str(rev),j["id"],sha)
+                    self.assertEqual(answer.stdout,b"blocked")
+                saved=job/"calc-review"/"package"/"schema-review.txt"
+                saved.chmod(0o600);saved.write_bytes(saved.read_bytes()+b"x")
+                answer=php_store_call("try{$store->loadCalcPreviewEvidence('7',14,3,$argv[3],$argv[4]);echo 'wrong';}catch(DomainException $e){echo 'blocked';}",j["id"],verified["review_sha256"])
+                self.assertEqual(answer.stdout,b"blocked")
                 with self.assertRaisesRegex(uploaded.preview.ReviewError,"source_changed"):
                     uploaded.review_received_calc(job,"0"*64,source.stat().st_size)
                 checker = Path(__file__).resolve().parents[1] / "calc/review_native_calc_candidate.php"

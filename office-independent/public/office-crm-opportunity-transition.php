@@ -899,6 +899,11 @@ if ($tab==='calculaties' && $calcPreviewAccess) {
                 'not_received'=>'Ontvangst onvolledig',
                 default=>'Status tijdelijk niet beschikbaar',
             };
+            if ($state==='calc_preview_ready') {
+                $label.=' · directe kosten € '.$r['direct_total'].' · arbeidsuren '.$r['labor_hours']
+                    .' · verkoopwaarde bron excl. btw € '.$r['sale_ex_vat'].' · btw € '.$r['vat_amount']
+                    .' · incl. btw € '.$r['sale_incl_vat'].' · privé bronbewijs bewaard; nog niet vrijgegeven';
+            }
             if ($job['deal_revision']!==(int)$item['revision']) $label.=' · eerdere Deal-revisie';
             echo '<li>'.$h($job['name']).' — '.$h($label).'</li>';
         }

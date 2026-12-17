@@ -78,7 +78,9 @@ class UploadInventoryTests(unittest.TestCase):
         with self.assertRaisesRegex(preview.ReviewError, "not_received_or_forbidden"):
             worker.process(self.root, "8", job["id"], calc_preview=True)
         evidence = {"source_sha256": hashlib.sha256(data).hexdigest(),
-                    "source_manifest_sha256": "a"*64, "record_count": 55, "line_count": 7,
+                    "source_manifest_sha256": "a"*64, "review_sha256": "c"*64, "source_retained": True,
+                    "direct_total": "46.00000000", "labor_hours": "1.0000", "sale_ex_vat": "50.60",
+                    "vat_amount": "10.63", "sale_incl_vat": "61.23", "record_count": 55, "line_count": 7,
                     "structure_semantics_verified": False, "commercial_reconciled": False,
                     "import_approved": False}
         with patch.object(calc,"review_received_calc",return_value=evidence):
@@ -89,6 +91,7 @@ class UploadInventoryTests(unittest.TestCase):
         status = self.status(job["id"])["inventory"]
         self.assertEqual(status["record_count"], 55)
         self.assertEqual(status["line_count"], 7)
+        self.assertEqual(status["sale_ex_vat"], "50.60")
         self.assertEqual((self.root/job["id"]/"archive.bin").read_bytes(),data)
         self.assertEqual(worker.process(self.root,"7",job["id"],calc_preview=True,pending_only=True),
                          {"state":"skipped_not_pending"})

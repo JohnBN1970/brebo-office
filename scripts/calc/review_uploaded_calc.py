@@ -1,7 +1,7 @@
 """Private, read-only extension of the existing Office-test archive worker.
 
-The job retains the exact original bytes; temporary raw review records are
-never exposed to the browser or written into the canonical database.
+The job retains the exact original bytes and immutable private review package.
+Only bounded summary values reach the browser; no canonical database writes.
 """
 import json
 import os
@@ -9,14 +9,59 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import stat
+
+import import_access_archive as archive
 
 import import_access_preview as preview
 from import_access_structure_review import read_structure
 from import_access_native_candidate import CandidateError
 
 MAX_BYTES = 8 * 1024 ** 2
-MAX_PAYLOAD = 32 * 1024 ** 2
+MAX_PAYLOAD = 8_000_000
+MAX_RETAINED_PACKAGE = 128 * 1024 ** 2
 
+
+def retain_review(directory, private, package, payload, expected_sha):
+    """Atomically publish a private package; retry never replaces old evidence."""
+    def regular(path, limit):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > limit):
+                raise preview.ReviewError("upload_inventory_calc_review_private_file")
+            return stream.read(limit + 1)
+
+    size = 0
+    for entry in package.iterdir():
+        info = entry.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
+            raise preview.ReviewError("upload_inventory_calc_review_private_file")
+        size += info.st_size
+    if size > MAX_RETAINED_PACKAGE:
+        raise preview.ReviewError("upload_inventory_calc_review_storage_limit")
+    saved = directory / "calc-review"
+    if saved.exists() or saved.is_symlink():
+        archive.private_directory(saved)
+        archive.private_directory(saved / "package")
+        # Verify the original raw package and independently derive the exact
+        # retained evidence again; changed tools/mapping require a new review.
+        prior = regular(saved / "evidence.json", MAX_PAYLOAD)
+        before = read_structure(saved / "package")
+        if (prior != payload or json.loads(prior) != before
+                or before["source_sha256"] != expected_sha):
+            raise preview.ReviewError("upload_inventory_calc_retained_review_changed")
+    else:
+        candidate = private / "retained"
+        candidate.mkdir(mode=0o700)
+        preview.write_private(candidate / "evidence.json", payload)
+        package.rename(candidate / "package")
+        # Worker holds the existing per-root inventory lock and verified job.
+        # Publish only a complete directory; never replace an existing review.
+        candidate.rename(saved)
+    return preview.sha(payload)
 
 def review_received_calc(directory, expected_sha, size):
     directory = Path(directory)
@@ -67,7 +112,16 @@ def review_received_calc(directory, expected_sha, size):
             lines = native["line_count"]
             if type(lines) is not int or lines < 1 or lines > count or count != len(report["records"]):
                 raise preview.ReviewError("upload_inventory_calc_native_review_required")
+            review_sha = retain_review(directory, private, package, payload, expected_sha)
+            commercial = report["native_candidate"]["source_commercial_evidence"]
             return {"source_sha256": expected_sha,
+                    "review_sha256": review_sha,
+                    "source_retained": True,
+                    "direct_total": report["native_candidate"]["source_totals"]["direct_total"],
+                    "labor_hours": report["native_candidate"]["source_totals"]["labor_hours"],
+                    "sale_ex_vat": commercial["sale_ex_vat_display"],
+                    "vat_amount": commercial["vat_display"],
+                    "sale_incl_vat": commercial["sale_incl_vat_display"],
                     "source_manifest_sha256": report["source_manifest_sha256"],
                     "record_count": count, "line_count": lines,
                     "structure_semantics_verified": False, "commercial_reconciled": False,

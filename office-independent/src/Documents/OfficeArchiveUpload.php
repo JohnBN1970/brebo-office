@@ -216,7 +216,7 @@ final class OfficeArchiveUpload
                 || (!$isCalc && $r['state']==='calc_preview_ready')) throw new RuntimeException('invalid_inventory');
             $out=['state'=>$r['state'],'updated_at'=>$r['updated_at']];
             if ($r['state']==='calc_preview_ready') {
-                foreach (['source_sha256','source_manifest_sha256'] as $key) {
+                foreach (['source_sha256','source_manifest_sha256','review_sha256'] as $key) {
                     if (!is_string($r[$key]??null)||!preg_match('/^[a-f0-9]{64}$/D',$r[$key])) throw new RuntimeException('invalid_inventory');
                     $out[$key]=$r[$key];
                 }
@@ -226,6 +226,16 @@ final class OfficeArchiveUpload
                 }
                 if ($out['line_count']>$out['record_count'] || ($r['import_approved']??null)!==false
                     || ($r['structure_semantics_verified']??null)!==false || ($r['commercial_reconciled']??null)!==false)
+                    throw new RuntimeException('invalid_inventory');
+                if (($r['source_retained']??null)!==true || !hash_equals($out['source_sha256'],$job['hashes'][0]))
+                    throw new RuntimeException('invalid_inventory');
+                $out['source_retained']=true;
+                foreach (['direct_total'=>8,'labor_hours'=>4,'sale_ex_vat'=>2,'vat_amount'=>2,'sale_incl_vat'=>2] as $key=>$scale) {
+                    if (!is_string($r[$key]??null)||!preg_match('/^(?:0|[1-9][0-9]{0,17})\.[0-9]{'.$scale.'}$/D',$r[$key]))
+                        throw new RuntimeException('invalid_inventory');
+                    $out[$key]=$r[$key];
+                }
+                if (!extension_loaded('bcmath')||bccomp(bcadd($out['sale_ex_vat'],$out['vat_amount'],2),$out['sale_incl_vat'],2)!==0)
                     throw new RuntimeException('invalid_inventory');
                 return $out;
             }
@@ -322,6 +332,81 @@ final class OfficeArchiveUpload
                 && ($job['kind']??null)==='calc_preview' && $job['deal_id']===$dealId);
             usort($rows,static fn(array $a,array $b):int=>($b['created_at']<=>$a['created_at'])?:strcmp($b['id'],$a['id']));
             return array_map(fn(array $job):array=>$this->publicData($job),array_values($rows));
+        });
+    }
+
+    /**
+     * Trusted loader for the existing external-revision gate. Caller must
+     * independently authenticate the owner, current Deal and CRM permissions.
+     * Raw source evidence is never returned by any HTTP list/status route.
+     */
+    public function loadCalcPreviewEvidence(string $owner,int $dealId,int $revision,string $id,string $reviewSha): string
+    {
+        if (PHP_SAPI!=='cli'||$dealId<1||$revision<1||!preg_match('/^[a-f0-9]{64}$/D',$reviewSha))
+            throw new DomainException('calc_review_cli_required');
+        $this->owner($owner);
+        return $this->inventoryLocked(function() use ($owner,$dealId,$revision,$id,$reviewSha) {
+            $job=$this->own($owner,$id);
+            $r=$this->inventorySummary($job);
+            if (($job['kind']??null)!=='calc_preview'||$job['deal_id']!==$dealId
+                ||$job['deal_revision']!==$revision||$r['state']!=='calc_preview_ready'
+                ||!hash_equals($r['review_sha256'],$reviewSha)) throw new DomainException('calc_review_scope_changed');
+            $dir=$this->root.'/'.$id.'/calc-review';
+            $package=$dir.'/package';
+            $this->privateDirectory($dir);$this->privateDirectory($package);
+            $check=function(string $path,int $limit,string $sha):int {
+                $this->privateFile($path);
+                $n=filesize($path);
+                if (!is_int($n)||$n<1||$n>$limit||!hash_equals($sha,(string)hash_file('sha256',$path)))
+                    throw new DomainException('calc_review_hash_changed');
+                return $n;
+            };
+            $check($this->root.'/'.$id.'/archive.bin',self::MAX_CALC_PREVIEW_BYTES,$r['source_sha256']);
+            $check($dir.'/evidence.json',8000000,$reviewSha);
+            $raw=file_get_contents($dir.'/evidence.json');
+            if (!is_string($raw)||!hash_equals($reviewSha,hash('sha256',$raw))) throw new DomainException('calc_review_hash_changed');
+            $e=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+            if (($e['contract']??null)!=='office-calc-access-structure-evidence-v1'
+                ||($e['source_sha256']??null)!==$r['source_sha256']
+                ||($e['source_manifest_sha256']??null)!==$r['source_manifest_sha256']
+                ||($e['import_approved']??null)!==false||($e['canonical_import_performed']??null)!==false
+                ||($e['structure_semantics_verified']??null)!==false)
+                throw new DomainException('calc_review_invalid');
+            $native=$e['native_candidate']??[];
+            $tail=$native['source_commercial_evidence']??[];
+            if (($native['source_sha256']??null)!==$r['source_sha256']
+                ||($native['source_totals']['direct_total']??null)!==$r['direct_total']
+                ||($native['source_totals']['labor_hours']??null)!==$r['labor_hours']
+                ||($tail['sale_ex_vat_display']??null)!==$r['sale_ex_vat']
+                ||($tail['vat_display']??null)!==$r['vat_amount']
+                ||($tail['sale_incl_vat_display']??null)!==$r['sale_incl_vat']
+                ||!is_array($e['records']??null)||count($e['records'])!==$r['record_count']
+                ||!is_array($native['pairs']??null)||count($native['pairs'])!==$r['line_count'])
+                throw new DomainException('calc_review_summary_changed');
+            $check($package.'/manifest.json',2*1024**2,$r['source_manifest_sha256']);
+            $manifest=file_get_contents($package.'/manifest.json');
+            if (!is_string($manifest)||!hash_equals($r['source_manifest_sha256'],hash('sha256',$manifest)))
+                throw new DomainException('calc_review_hash_changed');
+            $m=json_decode($manifest,true,32,JSON_THROW_ON_ERROR);
+            if (($m['contract']??null)!=='office-calc-access-review-v1'
+                ||($m['source']['file']??null)!=='source.calc'||($m['source']['sha256']??null)!==$r['source_sha256']
+                ||!is_array($m['tables']??null)||!array_is_list($m['tables'])||count($m['tables'])>200)
+                throw new DomainException('calc_review_invalid');
+            $total=$check($package.'/source.calc',self::MAX_CALC_PREVIEW_BYTES,$r['source_sha256']);
+            $entries=['source.calc'=>true,'manifest.json'=>true];
+            foreach ([$m['schema']??[],...$m['tables']] as $file) {
+                $name=$file['file']??null;$sha=$file['sha256']??null;
+                if (!is_string($name)||!preg_match('/^(?:schema-review\.txt|table-[0-9]{4}\.raw-csv)$/D',$name)
+                    ||isset($entries[$name])||!is_string($sha)||!preg_match('/^[a-f0-9]{64}$/D',$sha))
+                    throw new DomainException('calc_review_invalid');
+                $bytes=$check($package.'/'.$name,32*1024**2,$sha);
+                if (($file['bytes']??null)!==$bytes) throw new DomainException('calc_review_hash_changed');
+                $entries[$name]=true;$total+=$bytes;
+                if ($total>128*1024**2) throw new DomainException('calc_review_invalid');
+            }
+            if (array_diff(scandir($package)?:[],['.','..',...array_keys($entries)]))
+                throw new DomainException('calc_review_invalid');
+            return $raw;
         });
     }
 
