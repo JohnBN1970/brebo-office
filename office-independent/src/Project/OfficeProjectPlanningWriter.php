@@ -199,6 +199,61 @@ final class OfficeProjectPlanningWriter
         }
     }
 
+    /** Publish the exact reviewed project baseline, atomically with audit records.
+     * Authoritative gates are re-read inside the transaction, never supplied by POST.
+     * Publication does not release execution, create shifts or modify the budget.
+     */
+    public function publishBaseline(int $projectId,int $actorId,bool $canManageProject,array $expectedRevisions): int
+    {
+        if (!$canManageProject || min($projectId,$actorId)<=0 || $expectedRevisions===[]) {
+            throw new DomainException('Geen bevoegdheid of lege basisplanning');
+        }
+        $this->db->beginTransaction();
+        try {
+            $lock=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+            $q=$this->db->prepare('SELECT * FROM office_project_plan_activities WHERE project_id=? ORDER BY id'.$lock);
+            $q->execute([$projectId]);
+            $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            $actual=[];
+            foreach($rows as $row) $actual[(int)$row['id']]=(int)$row['revision'];
+            ksort($expectedRevisions);
+            if($actual!==$expectedRevisions) throw new DomainException('Basisplanning gewijzigd; controleer opnieuw');
+            $deps=$this->db->prepare('SELECT * FROM office_project_plan_dependencies WHERE project_id=? ORDER BY predecessor_id,successor_id'.$lock);
+            $deps->execute([$projectId]);
+            OfficeProjectPlanningPolicy::assertBaseline($rows,$deps->fetchAll(PDO::FETCH_ASSOC));
+            $team=$this->db->prepare('SELECT t.person_id FROM office_inzet_project_team t JOIN office_inzet_people p ON p.id=t.person_id WHERE t.project_id=? AND p.active=1'.$lock);
+            $team->execute([$projectId]);
+            $personnel=$team->fetchAll(PDO::FETCH_COLUMN)!==[];
+            $budget=$this->db->prepare('SELECT b.id FROM office_calc_work_budget_baselines b JOIN office_calc_crm_acceptance_transfers t ON t.id=b.acceptance_transfer_id WHERE t.office_project_id=? AND b.locked_at IS NOT NULL'.$lock);
+            $budget->execute([$projectId]);
+            $lockedBudget=$budget->fetchAll(PDO::FETCH_COLUMN)!==[];
+            // Lock project-wide dossier and critical questions before using the existing release policy.
+            $dossier=$this->db->prepare("SELECT id FROM office_project_start_dossiers WHERE project_id=? AND scope_type='project' AND scope_id=0".$lock);
+            $dossier->execute([$projectId]);
+            $dossierIds=$dossier->fetchAll(PDO::FETCH_COLUMN);
+            foreach($dossierIds as $id){
+                $questions=$this->db->prepare('SELECT id FROM office_project_start_questions WHERE dossier_id=?'.$lock);
+                $questions->execute([$id]); $questions->fetchAll(PDO::FETCH_COLUMN);
+            }
+            $released=(new OfficeProjectPlanningTakeoffGate($this->db))->isReleased($projectId);
+            $ready=OfficeProjectPlanningReadiness::assess($rows,$released,$personnel,$lockedBudget);
+            if(!$ready['ready']) throw new DomainException(implode('; ',$ready['blockers']));
+            $update=$this->db->prepare("UPDATE office_project_plan_activities SET status='planned',revision=revision+1,updated_by=? WHERE project_id=? AND id=? AND revision=? AND status='draft'");
+            foreach($rows as $row){
+                $id=(int)$row['id']; $revision=(int)$row['revision'];
+                $update->execute([$actorId,$projectId,$id,$revision]);
+                if($update->rowCount()!==1) throw new DomainException('Gelijktijdige wijziging gedetecteerd');
+                $after=$row; $after['status']='planned'; $after['revision']=$revision+1; $after['updated_by']=$actorId;
+                $this->recordEvent($projectId,$id,$revision,$actorId,'baseline_published',$row,$after);
+            }
+            $this->db->commit();
+            return count($rows);
+        } catch(Throwable $error) {
+            if($this->db->inTransaction()) $this->db->rollBack();
+            throw $error;
+        }
+    }
+
     private function recordEvent(int $projectId, int $activityId, int $revision, int $actorId, string $type, array $before, array $after): void
     {
         $event = $this->db->prepare(
