@@ -113,6 +113,8 @@ final class OfficeProductionRuntime
     {
         return [
             '/office/inloggen' => 'office-login.php',
+            '/office/wachtwoord-vergeten' => 'office-password-reset.php',
+            '/office/wachtwoord-herstellen' => 'office-password-reset.php',
             '/office/uitloggen' => 'office-logout.php',
             '/office/projecten' => 'office-projects.php',
             '/office/projecten/detail' => 'office-project.php',
