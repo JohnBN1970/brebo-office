@@ -47,4 +47,4 @@
 .table.office-bank-transactions th.office-bank-reference{width:22%}
 .table.office-bank-transactions th.office-bank-control{width:23%}
 .table.office-bank-transactions code{white-space:normal;overflow-wrap:anywhere}
-@media(max-width:480px){.table.office-bank-transactions :is(th,td){padding:8px}.table.office-bank-transactions :is(th,td).office-bank-date{width:94px}.table.office-bank-transactions :is(th,td).office-bank-amount{width:142px}}
+@media(max-width:480px){.table.office-bank-transactions :is(th,td){padding:8px}.table.office-bank-transactions :is(th,td).office-bank-date{width:94px}.table.office-bank-transactions :is(th,td).office-bank-amount{width:132px}}
