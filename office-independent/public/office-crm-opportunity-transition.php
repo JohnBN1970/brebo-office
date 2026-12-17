@@ -893,7 +893,7 @@ if ($tab==='offertes') {
     if ($operator->canEditCrm && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled') {
         echo '<div class="panel"><h2>Calculaties als offertebron</h2>';
         try {
-            $sourceQuery=$db->prepare('SELECT d.id AS draft_id,c.id AS native_calculation_id,v.id AS native_version_id,v.version_no,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id WHERE d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL
+            $sourceQuery=$db->prepare('SELECT d.id AS draft_id,c.id AS native_calculation_id,v.id AS native_version_id,v.version_no,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id WHERE d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL AND v.status<>\'external_history\'
                 AND (d.created_by=? OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=?)) ORDER BY d.id DESC,v.version_no DESC LIMIT 100');
             $sourceQuery->execute([$id,$operator->operatorId,$operator->operatorId]);
             $sources=$sourceQuery->fetchAll(PDO::FETCH_ASSOC);
@@ -911,7 +911,7 @@ if ($tab==='offertes') {
             $selectedDraft=filter_var($_GET['source_draft']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             $selectedVersion=filter_var($_GET['source_version']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             if (is_int($selectedDraft) && is_int($selectedVersion)) {
-                $detailQuery=$db->prepare('SELECT c.id AS calculation_id,v.id AS version_id,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=? WHERE d.id=? AND d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL
+                $detailQuery=$db->prepare('SELECT c.id AS calculation_id,v.id AS version_id,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=? WHERE d.id=? AND d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL AND v.status<>\'external_history\'
                     AND (d.created_by=? OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=?)) LIMIT 1');
                 $detailQuery->execute([$selectedVersion,$selectedDraft,$id,$operator->operatorId,$operator->operatorId]);
                 $selected=$detailQuery->fetch(PDO::FETCH_ASSOC);
