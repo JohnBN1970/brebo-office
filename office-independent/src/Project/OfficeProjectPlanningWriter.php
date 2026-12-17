@@ -33,6 +33,12 @@ final class OfficeProjectPlanningWriter
 
         $this->db->beginTransaction();
         try {
+            $lock=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+            $existing=$this->db->prepare('SELECT status FROM office_project_plan_activities WHERE project_id=? ORDER BY id'.$lock);
+            $existing->execute([$projectId]);
+            foreach($existing->fetchAll(PDO::FETCH_COLUMN) as $status){
+                if($status!=='draft') throw new DomainException('Basisplanning vastgesteld; herziening vereist');
+            }
             $insert = $this->db->prepare(
                 'INSERT INTO office_project_plan_activities '
                 . '(project_id,wbs_node_id,code,title,starts_at,ends_at,planned_minutes,status,revision,created_by,updated_by) '
