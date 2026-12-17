@@ -900,7 +900,7 @@ if ($tab==='calculaties' && $calcPreviewAccess) {
                 default=>'Status tijdelijk niet beschikbaar',
             };
             if ($state==='calc_preview_ready') {
-                $label.=' · directe kosten € '.$r['direct_total'].' · arbeidsuren '.$r['labor_hours']
+                $label.=' · '.$r['work_budget_line_count'].' financiële begrotingsregels gecontroleerd (niet vastgelegd) · directe kosten € '.$r['direct_total'].' · arbeidsuren '.$r['labor_hours']
                     .' · verkoopwaarde bron excl. btw € '.$r['sale_ex_vat'].' · btw € '.$r['vat_amount']
                     .' · incl. btw € '.$r['sale_incl_vat'].' · privé bronbewijs bewaard; nog niet vrijgegeven';
             }

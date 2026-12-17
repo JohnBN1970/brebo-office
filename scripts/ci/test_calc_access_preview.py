@@ -787,6 +787,8 @@ class ExternalStructureTests(unittest.TestCase):
                 self.assertEqual(verified["state"],"calc_preview_ready")
                 self.assertEqual(verified["direct_total"],"46.00000000")
                 self.assertEqual(verified["sale_ex_vat"],"50.60")
+                self.assertGreaterEqual(verified["work_budget_line_count"],7)
+                self.assertFalse(verified["budget_persisted"])
                 self.assertTrue(verified["source_retained"])
                 self.assertEqual({p.name for p in job.iterdir()},{"archive.bin","upload.json","inventory-status.json","calc-review"})
                 loaded=php_store_call("echo $store->loadCalcPreviewEvidence('7',14,3,$argv[3],$argv[4]);",j["id"],verified["review_sha256"]).stdout
@@ -814,6 +816,25 @@ class ExternalStructureTests(unittest.TestCase):
                     "record_count": 55, "record_kinds": structure_review.summary(result)["record_kinds"],
                 })
                 self.assertTrue(output["structure_record_inventory_checked"])
+                self.assertTrue(output["work_budget_projection"]["decimal_component_totals_exact"])
+                self.assertTrue(output["work_budget_projection"]["labor_hours_exact"])
+                self.assertFalse(output["work_budget_projection"]["budget_persisted"])
+                self.assertFalse(output["work_budget_projection"]["project_created"])
+                # Existing budget columns have four decimal places; an exact
+                # eight-place multiplication must not silently truncate.
+                checker_path=Path(__file__).resolve().parents[2]/"office-independent/src/Calculation/OfficeCalcExternalImportPreflight.php"
+                budget_candidate=copy.deepcopy(result["native_candidate"])
+                budget_candidate["pairs"]=budget_candidate["pairs"][:1]
+                row=budget_candidate["pairs"][0]["row"]
+                row.update(quantity="0.0001",labour_unit_cost="0.0000",material_unit_cost="0.0001",
+                           calc_labor_norm=None,calc_labor_hours=None,calc_labor_hourly_rate=None,calc_labor_driver=None)
+                code=("require $argv[1];$c=json_decode(stream_get_contents(STDIN),true);"
+                      "try{\\Brebo\\Office\\Calculation\\OfficeCalcExternalImportPreflight::reviewWorkBudgetProjection($c,[]);echo 'wrong';}"
+                      "catch(DomainException $e){echo $e->getMessage();}")
+                exact=subprocess.run(["php","-r",code,str(checker_path)],input=json.dumps(budget_candidate),
+                                     capture_output=True,text=True,timeout=30)
+                self.assertEqual(exact.returncode,0,exact.stderr)
+                self.assertIn("werkbegrotingsprecisie",exact.stdout)
                 self.assertTrue(output["source_commercial_trace_attached"])
                 self.assertFalse(output["structure_semantics_verified"])
                 self.assertFalse(output["import_approved"])

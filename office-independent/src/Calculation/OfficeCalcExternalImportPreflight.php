@@ -117,6 +117,55 @@ final class OfficeCalcExternalImportPreflight
         return ['record_count'=>count($rows),'record_kinds'=>$counts];
     }
 
+    /**
+     * Read-only suitability check for the existing decimal work-budget and
+     * immutable execution contracts. IDs are local proof identifiers, never
+     * canonical IDs, acceptance evidence or authority to persist/transfer.
+     */
+    public static function reviewWorkBudgetProjection(array $candidate,array $checked):array
+    {
+        require_once __DIR__.'/OfficeCalcExecutionSnapshot.php';
+        require_once __DIR__.'/OfficeCalcDecimalBudgetMapper.php';
+        $rows=[];$financial=[];$sum='0.00000000';
+        $components=array_fill_keys(array_keys(OfficeCalcLineRules::COSTS),'0.00000000');
+        foreach ($candidate['pairs'] as $i=>$pair) {
+            $row=$pair['row'];$id=$i+1;
+            $prefix=bccomp($row['labour_unit_cost'],'0',4)>0?'L':'M';
+            $row['id']=$id;$row['code']=$prefix.':ext-'.$id;
+            $rows[]=$row;
+            $projection=OfficeCalcLineRules::project($row);
+            if (!$projection['included']||bccomp($projection['effective_quantity'],'0',4)<=0
+                ||$projection['rule_type']!=='normal') throw new DomainException('Externe begrotingsprojectie vereist normale prijsregels.');
+            foreach ($projection['unit_costs'] as $type=>$unit) {
+                if (bccomp($unit,'0',4)===0) continue;
+                $lineId=$id.'-'.$type;
+                $quantity=$projection['effective_quantity'];
+                $financial[]=['line_id'=>$lineId,'cost_type'=>$type,'quantity_decimal'=>$quantity,
+                    'unit_cost_decimal'=>$unit,'description'=>$row['description']];
+                $mapped=OfficeCalcDecimalBudgetMapper::map($lineId,$quantity,[$type=>$unit])[0];
+                // The native decimal budget table currently stores 4 places.
+                // Never accept a truncation from an otherwise exact 8-place source.
+                if (bccomp(bcmul($mapped['quantity_decimal'],$mapped['unit_cost_decimal'],8),$mapped['budget_decimal'],8)!==0)
+                    throw new DomainException('Bronregel past niet exact in de werkbegrotingsprecisie.');
+                $sum=bcadd($sum,$mapped['budget_decimal'],8);
+                $components[$type]=bcadd($components[$type],$mapped['budget_decimal'],8);
+            }
+        }
+        if (!$financial||bccomp($sum,$checked['direct_total'],8)!==0)
+            throw new DomainException('Werkbegrotingsprojectie wijkt af van bronkosten.');
+        foreach ($components as $key=>$total) if (bccomp($total,$checked['component_totals'][$key],8)!==0)
+            throw new DomainException('Werkbegrotingskostensoort wijkt af.');
+        $hash=hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+        $execution=OfficeCalcExecutionSnapshot::build($rows,$hash);
+        OfficeCalcExecutionSnapshot::validate($execution,$financial,$hash);
+        if (($execution['labor_summary']['complete']??null)!==true
+            ||bccomp($execution['labor_summary']['hours'],$checked['labor_hours'],4)!==0)
+            throw new DomainException('Uitvoeringsuren wijken af van bronuren.');
+        return ['financial_line_count'=>count($financial),'execution_row_count'=>count($rows),
+            'decimal_component_totals_exact'=>true,'labor_hours_exact'=>true,
+            'budget_persisted'=>false,'project_created'=>false];
+    }
+
     private const MAX_LINES = 10000;
     private const SUPPORTED_RULES = ['normal','allowance','option','note'];
 

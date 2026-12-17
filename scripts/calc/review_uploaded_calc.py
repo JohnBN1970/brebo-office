@@ -112,6 +112,15 @@ def review_received_calc(directory, expected_sha, size):
             lines = native["line_count"]
             if type(lines) is not int or lines < 1 or lines > count or count != len(report["records"]):
                 raise preview.ReviewError("upload_inventory_calc_native_review_required")
+            budget = native.get("work_budget_projection")
+            if (not isinstance(budget, dict) or budget.get("execution_row_count") != lines
+                    or type(budget.get("financial_line_count")) is not int
+                    or not 1 <= budget["financial_line_count"] <= 5 * lines
+                    or budget.get("decimal_component_totals_exact") is not True
+                    or budget.get("labor_hours_exact") is not True
+                    or budget.get("budget_persisted") is not False
+                    or budget.get("project_created") is not False):
+                raise preview.ReviewError("upload_inventory_calc_budget_projection_required")
             review_sha = retain_review(directory, private, package, payload, expected_sha)
             commercial = report["native_candidate"]["source_commercial_evidence"]
             return {"source_sha256": expected_sha,
@@ -124,6 +133,7 @@ def review_received_calc(directory, expected_sha, size):
                     "sale_incl_vat": commercial["sale_incl_vat_display"],
                     "source_manifest_sha256": report["source_manifest_sha256"],
                     "record_count": count, "line_count": lines,
+                    "work_budget_line_count": budget["financial_line_count"], "budget_persisted": False,
                     "structure_semantics_verified": False, "commercial_reconciled": False,
                     "import_approved": False}
     except CandidateError as exc:

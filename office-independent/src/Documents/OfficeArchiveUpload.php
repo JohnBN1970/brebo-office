@@ -227,6 +227,10 @@ final class OfficeArchiveUpload
                 if ($out['line_count']>$out['record_count'] || ($r['import_approved']??null)!==false
                     || ($r['structure_semantics_verified']??null)!==false || ($r['commercial_reconciled']??null)!==false)
                     throw new RuntimeException('invalid_inventory');
+                if (!is_int($r['work_budget_line_count']??null)||$r['work_budget_line_count']<1
+                    ||$r['work_budget_line_count']>5*$out['line_count']||($r['budget_persisted']??null)!==false)
+                    throw new RuntimeException('invalid_inventory');
+                $out['work_budget_line_count']=$r['work_budget_line_count'];
                 if (($r['source_retained']??null)!==true || !hash_equals($out['source_sha256'],$job['hashes'][0]))
                     throw new RuntimeException('invalid_inventory');
                 $out['source_retained']=true;

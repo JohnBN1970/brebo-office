@@ -38,6 +38,7 @@ try {
         $candidate['source_sha256'], $candidate['mapping_version'],
         $candidate['pairs'], $candidate['source_totals']
     );
+    $budget=$structure!==null?\Brebo\Office\Calculation\OfficeCalcExternalImportPreflight::reviewWorkBudgetProjection($candidate,$result):null;
     // Optional source trace remains read-only evidence. Confirm it belongs
     // to the same candidate and has the same exact direct-cost basis. This
     // is not authentication of the payload or native commercial calculation.
@@ -67,7 +68,7 @@ try {
         'status'=>$result['status'],'line_count'=>$result['line_count'],
         'source_commercial_trace_attached'=>$attached,
         'structure_record_inventory_checked'=>$structure!==null,
-        'structure_record_inventory'=>$structure,'structure_semantics_verified'=>false,
+        'structure_record_inventory'=>$structure,'work_budget_projection'=>$budget,'structure_semantics_verified'=>false,
         'source_identity_verified'=>false,'commercial_reconciled'=>false,
         'canonical_import_performed'=>false,'import_approved'=>false],JSON_THROW_ON_ERROR).PHP_EOL;
     exit(0);
