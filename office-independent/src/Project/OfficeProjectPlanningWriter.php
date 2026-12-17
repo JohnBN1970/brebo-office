@@ -157,6 +157,48 @@ final class OfficeProjectPlanningWriter
         }
     }
 
+    /** Record observed physical progress on an already established activity.
+     * The existing revision ledger is canonical; no second planning table.
+     * This does not publish drafts, release work, or approve costs or quality.
+     */
+    public function recordProgress(int $projectId,int $activityId,int $expectedRevision,int $actorId,bool $canManageProject,int $percent,string $note): int
+    {
+        $note=trim($note);
+        if (!$canManageProject || min($projectId,$activityId,$expectedRevision,$actorId)<=0 ||
+            $percent<0 || $percent>100 || $note==='' || strlen($note)>2000 || !preg_match('//u',$note)) {
+            throw new DomainException('Ongeldige of onbevoegde voortgangsregistratie');
+        }
+        $this->db->beginTransaction();
+        try {
+            $lock=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+            $q=$this->db->prepare('SELECT * FROM office_project_plan_activities WHERE project_id=? AND id=?'.$lock);
+            $q->execute([$projectId,$activityId]);
+            $current=$q->fetch(PDO::FETCH_ASSOC);
+            if (!$current || (int)$current['revision']!==$expectedRevision ||
+                !in_array($current['status'],['planned','ready','in_progress'],true)) {
+                throw new DomainException('Activiteit niet vastgesteld, gesloten of gewijzigd');
+            }
+            OfficeProjectPlanningPolicy::assertActivity($current);
+            if ($current['starts_at']===null || $current['ends_at']===null) throw new DomainException('Basisplanning ontbreekt');
+            $previous=$this->db->prepare("SELECT after_json FROM office_project_plan_events WHERE project_id=? AND activity_id=? AND event_type='progress_recorded' ORDER BY revision_after DESC LIMIT 1");
+            $previous->execute([$projectId,$activityId]);
+            $json=$previous->fetchColumn();
+            $before=$json===false?[]:json_decode((string)$json,true,512,JSON_THROW_ON_ERROR);
+            $observed=(new \DateTimeImmutable('now',new \DateTimeZone('Europe/Amsterdam')))->format('Y-m-d H:i:s');
+            $nextStatus=$percent===100?'done':($percent>0?'in_progress':$current['status']);
+            $after=['progress_percent'=>$percent,'observed_at'=>$observed,'note'=>$note,'status'=>$nextStatus,'revision'=>$expectedRevision+1];
+            $update=$this->db->prepare('UPDATE office_project_plan_activities SET status=?,updated_by=?,revision=revision+1 WHERE project_id=? AND id=? AND revision=?');
+            $update->execute([$nextStatus,$actorId,$projectId,$activityId,$expectedRevision]);
+            if ($update->rowCount()!==1) throw new DomainException('Gelijktijdige wijziging gedetecteerd');
+            $this->recordEvent($projectId,$activityId,$expectedRevision,$actorId,'progress_recorded',$before,$after);
+            $this->db->commit();
+            return $expectedRevision+1;
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+
     private function recordEvent(int $projectId, int $activityId, int $revision, int $actorId, string $type, array $before, array $after): void
     {
         $event = $this->db->prepare(
