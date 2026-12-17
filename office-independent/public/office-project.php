@@ -313,7 +313,7 @@ try {
     $planningAction = $_POST['planning_action'];
     if (!\Brebo\Office\Intake\OfficeMount::isTest()
         || getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') !== 'enabled'
-        || !$canManage || !in_array($planningAction, ['create_draft', 'update_draft', 'record_progress'], true)) {
+        || !$canManage || !in_array($planningAction, ['create_draft', 'update_draft', 'record_progress', 'publish_baseline'], true)) {
       http_response_code(403); exit('Planning bewerken niet toegestaan.');
     }
     $csrf = $_POST['csrf'] ?? null;
@@ -321,6 +321,28 @@ try {
     if (!is_string($csrf) || !is_string($cookie) || strlen($csrf) !== 64
         || !ctype_xdigit($csrf) || !hash_equals($cookie, $csrf)) {
       http_response_code(403); exit('Ongeldige formulierbeveiliging.');
+    }
+    if ($planningAction === 'publish_baseline') {
+      try {
+        $raw=$_POST['baseline_revisions']??null;
+        if(!is_string($raw)||strlen($raw)>100000) throw new \DomainException('Ongeldige basisplanning');
+        $pairs=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+        if(!is_array($pairs)||$pairs===[]) throw new \DomainException('Lege basisplanning');
+        $revisions=[];
+        foreach($pairs as $pair){
+          if(!is_array($pair)||count($pair)!==2||!isset($pair[0],$pair[1])||!is_int($pair[0])||!is_int($pair[1])||min($pair[0],$pair[1])<=0||isset($revisions[$pair[0]])) throw new \DomainException('Ongeldige activiteitrevisie');
+          $revisions[$pair[0]]=$pair[1];
+        }
+        foreach(['OfficeProjectPlanningPolicy','OfficeProjectPlanningReadiness','OfficeProjectKickstartPolicy','OfficeProjectPlanningTakeoffGate','OfficeProjectPlanningWriter'] as $class) require_once dirname(__DIR__).'/src/Project/'.$class.'.php';
+        (new \Brebo\Office\Project\OfficeProjectPlanningWriter($db))->publishBaseline((int)$projectId,(int)$operator->operatorId,$canManage,$revisions);
+        header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.(int)$projectId.'&tab=planning&baseline_saved=1',true,303);
+        exit;
+      } catch(\DomainException|\JsonException $error){
+        http_response_code(422); exit('Basisplanning niet vastgesteld: '.htmlspecialchars($error->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));
+      } catch(\Throwable $error){
+        error_log('Office baseline publication failed: '.$error::class);
+        http_response_code(503); exit('Basisplanning tijdelijk niet beschikbaar.');
+      }
     }
     if ($planningAction === 'record_progress') {
       try {
@@ -2092,6 +2114,17 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
         $planningHtml .= '<li>' . htmlspecialchars($planningBlocker, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</li>';
       }
       $planningHtml .= '</ul>';
+      $allDraft=$planningActivities!==[] && count(array_filter($planningActivities,static fn(array $a):bool=>$a['status']==='draft'))===count($planningActivities);
+      if(($_GET['baseline_saved']??'')==='1') $planningHtml.='<p role="status">Basisplanning vastgesteld.</p>';
+      if($allDraft && $planningReadiness['ready'] && $canManage){
+        $revisionPairs=array_map(static fn(array $a):array=>[(int)$a['id'],(int)$a['revision']],$planningActivities);
+        $planningHtml.='<form class="office-dossier-form" method="post" action="'.$escape($projectUrl.'&tab=planning').'">'
+          .'<input type="hidden" name="csrf" value="'.$escape($csrfToken).'"><input type="hidden" name="planning_action" value="publish_baseline">'
+          .'<input type="hidden" name="baseline_revisions" value="'.$escape(json_encode($revisionPairs,JSON_THROW_ON_ERROR)).'">'
+          .'<p>Vaststellen vergrendelt de conceptactiviteiten. Dit is geen uitvoeringsvrijgave of personeelsboeking.</p><button type="submit">Basisplanning definitief vaststellen</button></form>';
+      } elseif($planningActivities!==[] && !$allDraft){
+        $planningHtml.='<p>Er zijn reeds vastgestelde activiteiten. Herziening van de basisplanning is nog niet beschikbaar.</p>';
+      }
       require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanningGantt.php';
       $planningHtml .= \Brebo\Office\Project\OfficeProjectPlanningGantt::render($planningActivities);
       try {
@@ -2113,7 +2146,7 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
           .'<button type="submit">Concept opslaan</button></form>';
       };
       if (($_GET['saved'] ?? '') === '1') $planningHtml .= '<p role="status">Conceptactiviteit opgeslagen.</p>';
-      if ($canManage) {
+      if ($canManage && ($planningActivities===[] || $allDraft)) {
         $nodes = $db->prepare('SELECT id,code,title FROM office_project_wbs_nodes WHERE project_id=? ORDER BY sort_order,code,id');
         $nodes->execute([(int)$projectId]);
         $options = '';
