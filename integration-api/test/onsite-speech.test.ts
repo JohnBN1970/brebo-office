@@ -72,7 +72,7 @@ describe("OnSite bounded speech preview",()=>{
     });
   });
 
-  it("passes the preferred language as an optional speech hint",async()=>{
+  it("does not bias speech transcription toward the employee preferred language",async()=>{
     const mock=vi.fn()
       .mockResolvedValueOnce(Response.json({
         text:"Wymiar 1200 mm",
@@ -90,13 +90,16 @@ describe("OnSite bounded speech preview",()=>{
     const input={
       ...request(),
       target_language:"nl",
-      source_language_hint:"pl"
+      source_language_hint:"nl"
     };
     const result=await speechPreview(
       input,decodeSpeechWave(input.audio_base64),env
     );
-    expect(mock.mock.calls[0]?.[1]?.body?.get("prompt"))
-      .toBe("Expected speaker language: pl");
+    const form = mock.mock.calls[0]?.[1]?.body as FormData;
+    expect(form.get("prompt")).toContain("language actually spoken");
+    expect(form.get("prompt")).toContain("numbers, dimensions, units");
+    expect(form.get("prompt")).not.toContain("Expected speaker language");
+    expect(form.has("language")).toBe(false);
     expect(result).toMatchObject({
       status:"translated",
       translated_text:"Maat 1200 mm",
