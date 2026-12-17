@@ -572,6 +572,51 @@ class ExternalCommercialEvidenceTests(unittest.TestCase):
                 commercial_review.trace(t, "a"*64)
 
 
+
+class ExternalStructureTests(unittest.TestCase):
+    def test_complete_structure_and_rejections(self):
+        import sys
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]/"calc"), *sys.path]):
+            import import_access_structure_review as structure_review
+        def fixture():
+            base = dict(groep="G", paragraaf="P", aantal="0", prijs="0",
+                        kosteneh="0", norm="0", minuten="0")
+            return {"data": [
+                dict(base, rectype="8"),
+                dict(base, rectype="4"),
+                dict(base, rectype="0", volgnr="1", tabs="0", aantal="2"),
+                dict(base, rectype="0", volgnr="2", tabs="0"),
+                dict(base, rectype="16"),
+            ]}
+        # Isolate hierarchy validation from the separately tested financial mapper.
+        with patch.object(structure_review, "candidate_with_commercial",
+                          return_value={"pairs": [{"source_key": "data:3"}]}):
+            tables = fixture()
+            result = structure_review.structure(tables, "a"*64)
+            self.assertEqual(result["source_records"], tables["data"])
+            self.assertEqual([x["parent_ordinal"] for x in result["records"]],
+                             [None, 1, 2, 2, 1])
+            self.assertEqual([x["kind"] for x in result["records"]],
+                             ["group_candidate", "paragraph_candidate", "priced_leaf",
+                              "nonfinancial_leaf_candidate", "closure_candidate"])
+            self.assertFalse(result["structure_semantics_verified"])
+            self.assertFalse(result["import_approved"])
+            self.assertFalse(result["canonical_import_performed"])
+            for mutate, reason in (
+                (lambda t: t["data"].pop(), "group_closure_mismatch"),
+                (lambda t: t["data"][3].update(paragraaf="missing"), "orphan_leaf"),
+                (lambda t: t["data"][3].update(volgnr="1"), "ambiguous_leaf_position"),
+                (lambda t: t["data"][3].update(prijs="1"), "unmapped_financial_leaf"),
+                (lambda t: t["data"][3].update(rectype="99"), "unknown_structure_type"),
+            ):
+                tables = fixture()
+                mutate(tables)
+                with self.subTest(reason=reason):
+                    with self.assertRaisesRegex(ValueError, reason):
+                        structure_review.structure(tables, "a"*64)
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False)
     if result.result.wasSuccessful():
