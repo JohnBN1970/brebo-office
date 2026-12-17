@@ -28,9 +28,9 @@ final class OfficeProjectPortfolioPlannedHours
         ];
     }
 
-    public static function forWeek(PDO $db, string $operatorId, int $year, int $week): ?int
+    public static function forWeek(PDO $db, string $operatorId, int $year, int $week, ?int $projectId=null): ?int
     {
-        if ($operatorId === '' || strlen($operatorId) > 128 || $year < 2020 || $year > 2100 || $week < 1 || $week > 53) {
+        if ($operatorId === '' || strlen($operatorId) > 128 || $year < 2020 || $year > 2100 || $week < 1 || $week > 53 || ($projectId!==null&&$projectId<1)) {
             throw new \InvalidArgumentException('Invalid portfolio scope');
         }
         $bounds = self::utcWeekBounds($year, $week);
@@ -53,13 +53,15 @@ final class OfficeProjectPortfolioPlannedHours
                 INNER JOIN office_operator_accounts a ON a.id = m.operator_id
                 WHERE m.project_id = s.project_id AND m.operator_id = :operator
                   AND m.permission IN ('read','manage') AND a.active = 1
-              )";
+              )".($projectId===null?'':' AND s.project_id=:project');
         $statement = $db->prepare($sql);
-        $statement->execute([
+        $args = [
             ':start_clip' => $start, ':end_clip' => $end,
             ':start_filter' => $start, ':end_filter' => $end,
             ':operator' => $operatorId,
-        ]);
+        ];
+        if($projectId!==null)$args[':project']=$projectId;
+        $statement->execute($args);
         $row = $statement->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row)) return null;
         // Zero is meaningful only when the source table exists and the query succeeded.

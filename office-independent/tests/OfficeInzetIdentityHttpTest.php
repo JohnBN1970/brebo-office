@@ -141,7 +141,7 @@ try {
         return [(int)($match[1] ?? 0), $body, $http_response_header ?? []];
     };
 
-    $hoursPath = '/office-test/projecten/detail?id=101&tab=arbeid-inzet';
+    $hoursPath = '/office-test/projecten/detail?id=101&tab=arbeid-inzet&year=2026&week=47';
     foreach (['17','18'] as $operator) {
         [$status, $body] = $request($hoursPath, $operator);
         $must($status===200 && str_contains($body, '</html>'), 'Authenticated project detail did not render');
@@ -149,7 +149,8 @@ try {
             $must(str_contains($body, $evidence), 'Authenticated hours missing expected evidence: '.$evidence);
         }
         $must(!str_contains($body, 'Urenoverzicht tijdelijk niet beschikbaar')
-            && !str_contains($body, '2026-11-17T06:00:00Z'), 'Hours failed or leaked another project');
+            && !str_contains($body, '2026-11-17T06:00:00Z')
+            && !str_contains($body, '2026-12-14T05:32:00Z'), 'Hours failed, leaked another project or included an unrelated week');
     }
     [$status, $body] = $request('/office-test/projecten/detail?id=102&tab=arbeid-inzet', '17');
     $must($status===404 && !str_contains($body, '2026-11-17T06:00:00Z'), 'Forbidden project hours exposed');
@@ -165,12 +166,14 @@ try {
     foreach($reviewSchemas as $table=>$sql){$db->exec($sql);$created[]=$table;}
     $db->exec("INSERT INTO office_inzet_people VALUES(301,1,'Fictieve medewerker','301'),(400,1,'Fictieve beoordelaar','400')");
     $db->exec("INSERT INTO office_account_personnel_links VALUES('17',400),('20',301)");
+    $hoursPath='/office-test/projecten/detail?id=101&tab=arbeid-inzet&year=2026&week=51';
     $reviewPath='/office-test/inzet/onsite/uren-beoordelen?id=101&week=2026-W51';
     $presentation=\Brebo\Office\Inzet\OfficeOnSiteReviewPresentation::class;
     $anchor=$presentation::anchor('long-in','long-out');
     [$status,$body]=$request($hoursPath,'17');
     $must($status===200 && str_contains($body,'29:35') && str_contains($body,'Afwijking: ongeldige sessieduur')
-        && str_contains($body,'week=2026-W51#'.$anchor.'-actie'),'Manager project must identify long session and link to correct week');
+        && str_contains($body,'week=2026-W51#'.$anchor.'-actie') && !str_contains($body,'2026-11-16T08:00:00Z'),
+        'Manager project must identify long session and link to correct week without other weeks');
     [$status,$body]=$request($hoursPath,'18');
     $must($status===200 && str_contains($body,'29:35') && !str_contains($body,'#'.$anchor.'-actie'),'Read-only project must not offer approval action');
     [$status]=$request($reviewPath,'18');

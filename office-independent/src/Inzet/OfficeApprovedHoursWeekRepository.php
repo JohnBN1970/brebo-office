@@ -15,9 +15,9 @@ final class OfficeApprovedHoursWeekRepository
      * Returns null when the ledger has not been installed.
      * Returns integer seconds (including zero) only from approved ledger entries.
      */
-    public function forOperatorWeek(string $operatorId, int $year, int $week): ?int
+    public function forOperatorWeek(string $operatorId, int $year, int $week, ?int $projectId=null, bool $emptyAsZero=false): ?int
     {
-        if ($operatorId === '' || strlen($operatorId) > 128) {
+        if ($operatorId === '' || strlen($operatorId) > 128 || ($projectId!==null&&$projectId<1)) {
             throw new \InvalidArgumentException('Invalid operator');
         }
         $bounds = OfficeProjectPortfolioPlannedHours::utcWeekBounds($year, $week);
@@ -35,10 +35,13 @@ final class OfficeApprovedHoursWeekRepository
                 INNER JOIN office_operator_accounts a ON a.id = m.operator_id
                 WHERE m.project_id = h.project_id AND m.operator_id = :operator
                   AND m.permission IN ('read','manage') AND a.active = 1
-              )");
-        $stmt->execute([':start_date'=>$startDate, ':end_date'=>$endDate, ':operator'=>$operatorId]);
+              )".($projectId===null?'':' AND h.project_id=:project'));
+        $args=[':start_date'=>$startDate, ':end_date'=>$endDate, ':operator'=>$operatorId];
+        if($projectId!==null)$args[':project']=$projectId;
+        $stmt->execute($args);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        if (!is_array($row) || (int)$row['entry_count'] === 0) return null;
+        if (!is_array($row)) return null;
+        if ((int)$row['entry_count'] === 0) return $emptyAsZero?0:null;
         $value = $row['total_seconds'];
         if ($value === false || !is_numeric($value) || (float)$value > PHP_INT_MAX || (float)$value < 0) {
             throw new \RuntimeException('Invalid approved hours total');
