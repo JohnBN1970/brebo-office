@@ -111,4 +111,9 @@ if (!is_file($handler)) {
     exit('Module niet beschikbaar.');
 }
 
+if (!OfficeProductionRuntime::databaseConnectionVerified()) {
+    http_response_code(503);
+    exit('Productiedatabase niet beschikbaar.');
+}
+
 require $handler;

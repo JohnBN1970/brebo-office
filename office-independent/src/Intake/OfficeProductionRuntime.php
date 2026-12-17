@@ -20,12 +20,55 @@ final class OfficeProductionRuntime
         return $root !== false
             && $resolved !== false
             && str_starts_with($resolved, $root . '/releases/')
-            && is_file($resolved . '/.office-source-sha')
+            && self::releaseIdentityVerified($resolved)
             && ($server['HTTP_HOST'] ?? '') === self::HOST
             && ($server['HTTPS'] ?? '') === 'on'
             && getenv('OFFICE_BASE_PATH') === self::MOUNT
             && getenv('OFFICE_PUBLIC_HOST') === self::HOST
             && getenv('OFFICE_PRODUCTION_RUNTIME_ENABLED') === 'enabled';
+    }
+
+    public static function releaseIdentityVerified(string $release): bool
+    {
+        $marker = $release . '/.office-source-sha';
+        $expected = getenv('OFFICE_PRODUCTION_RELEASE_SHA');
+
+        if (!is_string($expected)
+            || preg_match('/^[a-f0-9]{40}$/D', $expected) !== 1
+            || !is_file($marker)
+            || is_link($marker)
+            || !is_readable($marker)) {
+            return false;
+        }
+
+        $actual = file_get_contents($marker);
+
+        return is_string($actual)
+            && hash_equals($expected, trim($actual));
+    }
+
+    public static function databaseConnectionVerified(): bool
+    {
+        if (!self::databaseIsolated()) {
+            return false;
+        }
+
+        try {
+            $pdo = new \PDO(
+                getenv('OFFICE_INTAKE_PDO_DSN'),
+                getenv('OFFICE_INTAKE_DB_USER'),
+                getenv('OFFICE_INTAKE_DB_PASSWORD'),
+                [
+                    \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                    \PDO::ATTR_TIMEOUT => 3,
+                ]
+            );
+
+            return $pdo->query('SELECT DATABASE()')
+                ->fetchColumn() === 'brebo_office_prod';
+        } catch (\Throwable $exception) {
+            return false;
+        }
     }
 
     public static function databaseIsolated(): bool
