@@ -128,6 +128,66 @@ function exerciseExternalCalcHistory(PDO $db,int $draft,int $actor):void
         $deny(fn()=>\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::create($db,$deal,$draft,$older['version_no'],$actor),
             'historical_source_cannot_create_quotation');
 
+        // Complete raw hierarchy retained by the confirmed private review;
+        // the native archive contains the independently reconciled priced row
+        // only, and must remain inactive even when source texts are long.
+        $archive=$make('e','2026-10-25T10:00:00Z');
+        $candidate=$archive['candidate'];unset($archive['candidate']);
+        $candidate['source_row_count']=5;$candidate['unprojected_data_ordinals']=[1,2,4,5];
+        $candidate['pairs'][0]['source_key']='data:3';$candidate['pairs'][0]['evidence']['source_key']='data:3';
+        $base=['groep'=>'G','paragraaf'=>'P','aantal'=>'0','prijs'=>'0','kosteneh'=>'0','norm'=>'0','minuten'=>'0'];
+        $archive['contract']='office-calc-confirmed-external-structure-archive-v1';
+        $archive['mapping_complete']=false;$archive['archive_only']=true;$archive['structure_archive_confirmed']=true;
+        $archive['structure_evidence']=[
+            'contract'=>'office-calc-access-structure-evidence-v1','source_sha256'=>$candidate['source_sha256'],
+            'source_manifest_sha256'=>$archive['source_manifest_sha256'],
+            'records'=>[
+                ['ordinal'=>1,'parent_ordinal'=>null,'kind'=>'group_candidate'],
+                ['ordinal'=>2,'parent_ordinal'=>1,'kind'=>'paragraph_candidate'],
+                ['ordinal'=>3,'parent_ordinal'=>2,'kind'=>'priced_leaf'],
+                ['ordinal'=>4,'parent_ordinal'=>2,'kind'=>'nonfinancial_leaf_candidate'],
+                ['ordinal'=>5,'parent_ordinal'=>1,'kind'=>'closure_candidate']],
+            'source_records'=>[
+                array_merge($base,['rectype'=>'8','omschrijving'=>'FICTIEF groep']),
+                array_merge($base,['rectype'=>'4','omschrijving'=>'FICTIEF paragraaf']),
+                array_merge($base,['rectype'=>'0','volgnr'=>'1','tabs'=>'0','aantal'=>'2','prijs'=>'3',
+                    'kosteneh'=>'23','norm'=>'0.5','minuten'=>'30','omschrijving'=>$candidate['pairs'][0]['row']['description'],'eenheid'=>'st']),
+                array_merge($base,['rectype'=>'0','volgnr'=>'2','tabs'=>'0','omschrijving'=>str_repeat('fictieve notitie ',100)]),
+                array_merge($base,['rectype'=>'16'])],
+            'native_candidate'=>$candidate,'structure_semantics_verified'=>false,'canonical_import_performed'=>false,'import_approved'=>false];
+        $beforeArchive=$counts();
+        $bad=$archive;$bad['structure_archive_confirmed']=false;
+        $deny(fn()=>$append($bad),'unconfirmed_structure_archive_rejected');
+        $bad=$archive;$bad['mapping_complete']=true;
+        $deny(fn()=>$append($bad),'structure_archive_cannot_claim_mapping_complete');
+        $bad=$archive;$bad['structure_evidence']['records'][2]['parent_ordinal']=1;
+        $deny(fn()=>$append($bad),'structure_archive_wrong_parent_rejected');
+        $bad=$archive;$bad['structure_evidence']['source_manifest_sha256']=str_repeat('b',64);
+        $deny(fn()=>$append($bad),'structure_archive_manifest_mismatch_rejected');
+        $bad=$archive;$bad['structure_evidence']['source_records'][3]['prijs']='0.01';
+        $deny(fn()=>$append($bad),'structure_archive_unmapped_cost_rejected');
+        $expect($counts()===$beforeArchive,'structure_archive_rejections_atomic');
+        $saved=$append($archive);
+        $expect($saved['status']==='historical_revision_stored'&&$saved['structure_archive_only']
+            &&$saved['source_record_count']===5&&!$saved['approved_for_execution'],'confirmed_structure_archive_stored_inactive');
+        $q=$db->prepare('SELECT s.review_sha256,s.source_manifest_sha256,v.status FROM office_calc_external_version_sources s JOIN calculation_versions v ON v.id=s.version_id WHERE v.id=?');
+        $q->execute([$saved['version_id']]);$binding=$q->fetch(PDO::FETCH_ASSOC);
+        $expect($binding['status']==='external_history'&&$binding['source_manifest_sha256']===$archive['source_manifest_sha256']
+            &&$binding['review_sha256']===hash('sha256',json_encode($archive,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)),
+            'structure_archive_exact_private_review_bound');
+        $q=$db->prepare('SELECT COUNT(*) FROM calculation_lines WHERE version_id=?');$q->execute([$saved['version_id']]);
+        $expect((int)$q->fetchColumn()===1,'structure_archive_only_priced_native_rows');
+        $afterArchive=$counts();
+        $again=$append($archive);
+        $expect($again['status']==='already_registered'&&$again['version_id']===$saved['version_id']&&$counts()===$afterArchive,
+            'structure_archive_repeat_idempotent');
+        $bad=$archive;$bad['structure_evidence']['source_records'][3]['omschrijving']='other raw text';
+        $deny(fn()=>$append($bad),'changed_raw_private_review_rejected_even_with_same_financials');
+        $expect($counts()===$afterArchive&&(int)$audit->state($draft)['version']['id']===$active,
+            'structure_archive_keeps_active_revision');
+        $deny(fn()=>\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::create($db,$deal,$draft,$saved['version_no'],$actor),
+            'structure_archive_cannot_create_quotation');
+
         // Deliberate audit failure must roll back native version, rows and
         // commercial source binding as one transaction.
         $beforeFailure=$counts();
