@@ -75,7 +75,7 @@ final class OfficeFr201Repository
             if ($owner===false || !hash_equals($actor,(string)$owner)) throw new RuntimeException('Lead niet meer bewerkbaar');
             // Merge partial updates with the locked stored supplement.
             // Missing browser fields must never erase earlier intake facts.
-            $locked=$this->db->prepare('SELECT revision,data_json FROM office_crm_lead_fr201 WHERE lead_id=?'.$lock);
+            $locked=$this->db->prepare($lock===''?'SELECT revision,data_json FROM office_crm_lead_fr201 WHERE lead_id=?':'SELECT revision,data_json FROM office_crm_lead_fr201 WHERE lead_id=? FOR UPDATE');
             $locked->execute([$leadId]);
             $current=$locked->fetch(PDO::FETCH_ASSOC);
             if ($current !== false && $expectedRevision === 0) {
