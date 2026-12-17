@@ -450,6 +450,78 @@ class NativeCandidateTests(unittest.TestCase):
                 mapper.candidate(t, "a"*64)
 
 
+
+commercial_spec = importlib.util.spec_from_file_location(
+    "commercial_review", Path(__file__).resolve().parents[1] / "calc/import_access_commercial_review.py")
+commercial_review = importlib.util.module_from_spec(commercial_spec)
+commercial_spec.loader.exec_module(commercial_review)
+
+
+class ExternalCommercialEvidenceTests(unittest.TestCase):
+    def fixture(self):
+        # Fictional direct cost 100 + 50, component markup 10 on labor,
+        # cumulative 5% on 160, then 3% on 168. No native per-line rounding.
+        def row(order, kind, **values):
+            return dict(dict.fromkeys(commercial_review.FIELDS, commercial_review.NULL),
+                        recnr=str(order + 1), volgnr=str(order), itemtype=str(kind), **values)
+        return {
+            "dbspecs": [{"versie": "29"}],
+            "calculaties": [{"totaalexclbtw":"173.04", "totaalinclbtw":"209.38",
+                            "btwhoog":"0.21", "btwlaag":"0.09", "btwcode":"2",
+                            "btwmethode":"0", "koers":"1"}],
+            "staart": [
+                row(0,32,loon="100",materiaal="50",materieel="0",
+                    onderaanneming="0",stelpost="0",totaal="150"),
+                row(1,1,itemstyle="1",percentage="0.1",loon="10.000000000000002",
+                    subtotaal="10"),
+                row(2,4,loon="110",materiaal="50",materieel="0",
+                    onderaanneming="0",stelpost="0",totaal="160",subtotaal="0"),
+                row(3,8,itemstyle="32",percentage="0.05",bedrag="160",subtotaal="8"),
+                row(4,8,itemstyle="32",percentage="0.03",bedrag="168",subtotaal="5.04"),
+                row(5,64,totaal="173.04"),
+                row(6,256,itemstyle="32",percentage="0.21",bedrag="173.04",subtotaal="36.34"),
+                row(7,512,itemstyle="32",percentage="0.09",bedrag="0",subtotaal="0"),
+                row(8,128,bedrag="173.04",subtotaal="36.34",totaal="209.38"),
+            ],
+        }
+
+    def test_source_trace_preserves_original_precision_and_order(self):
+        tables = self.fixture()
+        tables["staart"].reverse()
+        report = commercial_review.trace(tables, "a"*64)
+        self.assertTrue(report["source_commercial_trace_reconciled"])
+        self.assertFalse(report["native_commercial_binding_verified"])
+        self.assertFalse(report["canonical_import_performed"])
+        self.assertFalse(report["import_approved"])
+        self.assertEqual(report["direct_source_decimal"], "150")
+        self.assertEqual(report["sale_ex_vat_display"], "173.04")
+        self.assertEqual(report["sale_incl_vat_display"], "209.38")
+        self.assertEqual(report["tail_rows"][1]["loon"], "10.000000000000002")
+        self.assertEqual(report["tail_rows"][1]["materiaal"], commercial_review.NULL)
+        self.assertEqual(report["tail_rows"][1]["percentage"], "0.1")
+        self.assertNotIn("173.04", json.dumps(commercial_review.summary(report)))
+
+    def test_trace_rejects_mismatches_even_when_display_cents_match(self):
+        for mutate in (
+            lambda t: t["staart"][1].update(loon="10.0001"),
+            lambda t: t["staart"][1].update(totaal="1"),
+            lambda t: t["staart"][3].update(bedrag="159.9999"),
+            lambda t: t["staart"][4].update(percentage="0.031"),
+            lambda t: t["staart"][4].update(volgnr="3"),
+            lambda t: t["staart"][4].update(recnr="4"),
+            lambda t: t["staart"][6].update(subtotaal="36.35"),
+            lambda t: t["staart"][7].update(bedrag="1"),
+            lambda t: t["staart"][8].update(totaal="209.39"),
+            lambda t: t["calculaties"][0].update(totaalexclbtw="173.05"),
+            lambda t: t["calculaties"].append(dict(t["calculaties"][0],btwhoog="0.09")),
+            lambda t: t["staart"][0].pop("loon"),
+        ):
+            t = self.fixture()
+            mutate(t)
+            with self.assertRaises(commercial_review.CommercialEvidenceError):
+                commercial_review.trace(t, "a"*64)
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False)
     if result.result.wasSuccessful():
