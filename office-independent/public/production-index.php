@@ -34,6 +34,11 @@ putenv('OFFICE_PRIVATE_ROOT=' . $release);
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
 
 if (in_array($path, ['/', '/office', '/office/', '/office/home'], true)) {
+    if (!in_array($_SERVER['REQUEST_METHOD'] ?? '', OfficeProductionRuntime::allowedMethods($path), true)) {
+        header('Allow: GET');
+        http_response_code(405);
+        exit;
+    }
     header('Location: /office/projecten', true, 302);
     exit;
 }
@@ -98,6 +103,13 @@ if (!is_string($path) || !isset($routes[$path])) {
     exit('Pagina niet beschikbaar.');
 }
 
+$methods = OfficeProductionRuntime::allowedMethods($path);
+if (!in_array($_SERVER['REQUEST_METHOD'] ?? '', $methods, true)) {
+    header('Allow: ' . implode(', ', $methods));
+    http_response_code(405);
+    exit;
+}
+
 if (str_starts_with($path, '/office/projecten')
     && !OfficeProductionRuntime::projectsEnabled()) {
     http_response_code(503);
@@ -106,7 +118,8 @@ if (str_starts_with($path, '/office/projecten')
 
 $handler = $release . '/public/' . $routes[$path];
 
-if (!is_file($handler)) {
+// A symlink or an escaped handler must not bridge to another release.
+if (realpath($handler) !== $handler || !is_file($handler) || !is_readable($handler)) {
     http_response_code(503);
     exit('Module niet beschikbaar.');
 }

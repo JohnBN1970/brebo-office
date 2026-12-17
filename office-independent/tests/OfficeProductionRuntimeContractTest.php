@@ -1,0 +1,132 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/../src/Intake/OfficeProductionRuntime.php';
+require_once __DIR__.'/../src/Intake/OfficeMount.php';
+
+use Brebo\Office\Intake\OfficeProductionRuntime as Runtime;
+use Brebo\Office\Intake\OfficeMount;
+
+function verify(bool $condition, string $label): void {
+    if (!$condition) {
+        throw new RuntimeException('FAIL: '.$label);
+    }
+    echo "PASS: $label\n";
+}
+
+// No network, MariaDB or actual production directory is used in this test.
+// The production router stays disabled. Only this process's environment changes.
+$sha = str_repeat('a', 40);
+$otherSha = str_repeat('b', 40);
+$tmp = sys_get_temp_dir().'/office-runtime-fixture-'.bin2hex(random_bytes(12));
+if (!mkdir($tmp, 0700)) {
+    throw new RuntimeException('fixture_directory_failed');
+}
+$release = $tmp.'/'.$sha;
+$wrongRelease = $tmp.'/'.$otherSha;
+mkdir($release, 0700);
+mkdir($wrongRelease, 0700);
+$marker = $release.'/.office-source-sha';
+$wrongMarker = $wrongRelease.'/.office-source-sha';
+
+try {
+    putenv('OFFICE_PRODUCTION_RUNTIME_ENABLED=disabled');
+    putenv('OFFICE_PRODUCTION_RELEASE_SHA='.$sha);
+    file_put_contents($marker, $sha."\n");
+    verify(Runtime::releaseIdentityVerified($release), 'Exact release directory and marker');
+    file_put_contents($marker, $otherSha."\n");
+    verify(!Runtime::releaseIdentityVerified($release), 'Wrong source marker rejected');
+    file_put_contents($wrongMarker, $sha."\n");
+    verify(!Runtime::releaseIdentityVerified($wrongRelease), 'Wrong directory despite matching marker rejected');
+    unlink($marker);
+    symlink($wrongMarker, $marker);
+    verify(!Runtime::releaseIdentityVerified($release), 'Symlink marker rejected');
+    unlink($marker);
+    file_put_contents($marker, $sha."\n");
+    putenv('OFFICE_PRODUCTION_RELEASE_SHA');
+    verify(!Runtime::releaseIdentityVerified($release), 'Missing release SHA rejected');
+    putenv('OFFICE_PRODUCTION_RELEASE_SHA='.$sha);
+
+    // Check DSN policy only, never connect to the production database.
+    putenv('OFFICE_INTAKE_PDO_DSN=mysql:host=localhost;dbname=brebo_office_prod;charset=utf8mb4');
+    putenv('OFFICE_INTAKE_DB_USER=brebo_office_prod');
+    putenv('OFFICE_INTAKE_DB_PASSWORD=fixture_only');
+    verify(Runtime::databaseIsolated(), 'Exact local production DB configuration');
+    putenv('OFFICE_INTAKE_PDO_DSN=mysql:unix_socket=/run/mysqld/mysqld.sock;dbname=brebo_office_prod;charset=utf8mb4');
+    verify(Runtime::databaseIsolated(), 'Dedicated local socket configuration');
+    foreach ([
+        'mysql:host=localhost;dbname=brebo_office_test;charset=utf8mb4',
+        'mysql:host=remote.invalid;dbname=brebo_office_prod;charset=utf8mb4',
+        'mysql:host=localhost;dbname=brebo_office_prod;charset=utf8mb4;dbname=brebo_office_test',
+    ] as $dsn) {
+        putenv('OFFICE_INTAKE_PDO_DSN='.$dsn);
+        verify(!Runtime::databaseIsolated(), 'Noncanonical DSN rejected');
+    }
+    putenv('OFFICE_INTAKE_PDO_DSN=mysql:host=localhost;dbname=brebo_office_prod;charset=utf8mb4');
+    putenv('OFFICE_INTAKE_DB_USER=brebo_office_test');
+    verify(!Runtime::databaseIsolated(), 'Sandbox DB account rejected');
+    putenv('OFFICE_INTAKE_DB_USER=brebo_office_prod');
+    putenv('OFFICE_INTAKE_DB_PASSWORD=');
+    verify(!Runtime::databaseIsolated(), 'Missing DB credential rejected');
+    putenv('OFFICE_DOCUMENT_STORAGE_ROOT=/srv/brebo/office-test/shared/documents');
+    verify(!Runtime::storageIsolated(), 'Sandbox document root rejected');
+
+    // Isolate fixture settings from any CI variables.
+    foreach (getenv() as $name => $value) {
+        if (str_starts_with($name, 'OFFICE_TEST_')) {
+            putenv($name);
+        }
+    }
+    verify(Runtime::sandboxSettingsAbsent(), 'Clean production environment');
+    putenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED=enabled');
+    verify(!Runtime::sandboxSettingsAbsent(), 'Inherited sandbox write flag rejected');
+    putenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED=disabled');
+    verify(Runtime::sandboxSettingsAbsent(), 'Explicitly disabled sandbox flag allowed');
+    putenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED');
+    putenv('OFFICE_TEST_INZET_CSRF_SECRET=fixture_only');
+    verify(!Runtime::sandboxSettingsAbsent(), 'Inherited sandbox secret rejected');
+    putenv('OFFICE_TEST_INZET_CSRF_SECRET');
+
+    putenv('OFFICE_BASE_PATH=/office');
+    verify(OfficeMount::cookieName('session') === 'office_session', 'Production session cookie');
+    putenv('OFFICE_BASE_PATH=/office-test');
+    verify(OfficeMount::cookieName('session') === 'office_test_session'
+        && OfficeMount::cookiePath('session') === '/office-test', 'Sandbox session namespace stays separate');
+    putenv('OFFICE_BASE_PATH=/office');
+    putenv('OFFICE_PUBLIC_HOST=office.brebobv.nl');
+    verify(!Runtime::allows($release, ['HTTP_HOST'=>'office.brebobv.nl', 'HTTPS'=>'on']),
+        'Fixture path and disabled runtime cannot start production');
+    putenv('OFFICE_NATIVE_PROJECTS_ENABLED=enabled');
+    putenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED=enabled');
+    verify(!Runtime::projectsEnabled(), 'Project flags do not override runtime disabled');
+
+    $routes = Runtime::routes();
+    verify(($routes['/office/projecten'] ?? '') === 'office-projects.php'
+        && ($routes['/office/projecten/detail'] ?? '') === 'office-project.php', 'Reuse native project controllers');
+    foreach ($routes as $path => $handler) {
+        verify(Runtime::allowedMethods($path) !== [], 'Every handler has explicit method policy');
+        verify(is_file(__DIR__.'/../public/'.$handler), 'Allowlisted native handler exists');
+    }
+    foreach (['/office/projecten', '/office/projecten/detail', '/office/home', '/'] as $path) {
+        verify(Runtime::allowedMethods($path) === ['GET'], 'Initial project pilot is GET only');
+    }
+    verify(Runtime::allowedMethods('/office/inloggen') === ['GET','POST'], 'Existing login POST retained');
+    verify(Runtime::allowedMethods('/office/uitloggen') === ['POST'], 'Logout POST only');
+    foreach (['/office-test/projecten', '/office/crm/deals', '/office/projecten/nieuw',
+        '/api/onsite/v1/bootstrap', '/office/assets/../production-index.php'] as $path) {
+        verify(!isset($routes[$path]) && Runtime::allowedMethods($path) === [], 'Unaccepted route rejected');
+    }
+
+    $router = file_get_contents(__DIR__.'/../public/production-index.php');
+    verify(is_string($router) && strpos($router, 'OfficeProductionRuntime::allowedMethods($path)') !== false
+        && strpos($router, '$methods = OfficeProductionRuntime::allowedMethods($path);') < strpos($router, 'require $handler;'),
+        'Router checks method policy before dispatch');
+} finally {
+    if (is_file($marker) || is_link($marker)) unlink($marker);
+    if (is_file($wrongMarker)) unlink($wrongMarker);
+    rmdir($release);
+    rmdir($wrongRelease);
+    rmdir($tmp);
+}
+
+echo "PRODUCTION_RUNTIME_CONTRACT_PASS\n";

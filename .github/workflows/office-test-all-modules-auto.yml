@@ -98,6 +98,8 @@ jobs:
           bash scripts/deployment/check_office_test_governance_readiness.sh --self-test
       - name: Verify Office-test migration statement parameter contracts
         run: python3 scripts/ci/test_office_test_migration_contract.py
+      - name: Verify isolated production runtime contract (no live access)
+        run: php office-independent/tests/OfficeProductionRuntimeContractTest.php
       - name: Verify production password recovery in isolated fixture
         run: |
           set -euo pipefail

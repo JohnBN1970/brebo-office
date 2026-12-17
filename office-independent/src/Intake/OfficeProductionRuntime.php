@@ -17,10 +17,14 @@ final class OfficeProductionRuntime
         $root = realpath(self::ROOT);
         $resolved = realpath($release);
 
-        return $root !== false
-            && $resolved !== false
-            && str_starts_with($resolved, $root . '/releases/')
+        $expected = getenv('OFFICE_PRODUCTION_RELEASE_SHA');
+
+        return $root === self::ROOT
+            && is_string($expected)
+            && preg_match('/^[a-f0-9]{40}$/D', $expected) === 1
+            && $resolved === self::ROOT . '/releases/' . $expected
             && self::releaseIdentityVerified($resolved)
+            && self::sandboxSettingsAbsent()
             && ($server['HTTP_HOST'] ?? '') === self::HOST
             && ($server['HTTPS'] ?? '') === 'on'
             && getenv('OFFICE_BASE_PATH') === self::MOUNT
@@ -35,16 +39,30 @@ final class OfficeProductionRuntime
 
         if (!is_string($expected)
             || preg_match('/^[a-f0-9]{40}$/D', $expected) !== 1
+            || realpath($release) !== $release
+            || basename($release) !== $expected
             || !is_file($marker)
             || is_link($marker)
             || !is_readable($marker)) {
             return false;
         }
 
-        $actual = file_get_contents($marker);
+        $actual = file_get_contents($marker, false, null, 0, 128);
 
         return is_string($actual)
             && hash_equals($expected, trim($actual));
+    }
+
+    /** Fail closed if a production FPM worker inherited sandbox-only settings. */
+    public static function sandboxSettingsAbsent(): bool
+    {
+        foreach (getenv() as $name => $value) {
+            if (str_starts_with($name, 'OFFICE_TEST_')
+                && $value !== '' && $value !== 'disabled') {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static function databaseConnectionVerified(): bool
@@ -61,11 +79,17 @@ final class OfficeProductionRuntime
                 [
                     \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
                     \PDO::ATTR_TIMEOUT => 3,
+                    \PDO::ATTR_EMULATE_PREPARES => false,
                 ]
             );
 
-            return $pdo->query('SELECT DATABASE()')
-                ->fetchColumn() === 'brebo_office_prod';
+            $identity = $pdo->query(
+                "SELECT DATABASE() AS db_name, SUBSTRING_INDEX(CURRENT_USER(), '@', 1) AS db_user"
+            )->fetch(\PDO::FETCH_ASSOC);
+
+            return is_array($identity)
+                && ($identity['db_name'] ?? null) === 'brebo_office_prod'
+                && ($identity['db_user'] ?? null) === 'brebo_office_prod';
         } catch (\Throwable $exception) {
             return false;
         }
@@ -107,6 +131,23 @@ final class OfficeProductionRuntime
         return getenv('OFFICE_PRODUCTION_RUNTIME_ENABLED') === 'enabled'
             && getenv('OFFICE_NATIVE_PROJECTS_ENABLED') === 'enabled'
             && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED') === 'enabled';
+    }
+
+    /**
+     * Initial project pilot is deliberately read-only at the HTTP route boundary.
+     * Authentication retains its own existing method, origin and CSRF guards.
+     * This allowlist is not production-release approval or acceptance of writes.
+     */
+    public static function allowedMethods(string $path): array
+    {
+        return match ($path) {
+            '/', '/office', '/office/', '/office/home',
+            '/office/projecten', '/office/projecten/detail' => ['GET'],
+            '/office/inloggen', '/office/wachtwoord-vergeten',
+            '/office/wachtwoord-herstellen' => ['GET', 'POST'],
+            '/office/uitloggen' => ['POST'],
+            default => [],
+        };
     }
 
     public static function routes(): array
