@@ -16,6 +16,8 @@ final class OfficeFinanceBankPanel {
       throw new \InvalidArgumentException('Unverified bank snapshot');
     }
     $html .= '<p class="muted">Alleen lezen · Saldi niet geverifieerd · Geen automatische betalingsbevestiging.</p>';
+    $period=match($snapshot['period']??null){'this_month'=>'Deze maand','this_week'=>'Deze week (beperkte periode)',default=>'Periode niet vastgesteld'};
+    $html.='<p>Periode bankmutaties: '.self::e($period).'.</p>';
     if($referenceCheck!==null)$html.='<p>Office-controle op exact dezelfde bankreferentie, bedrag, richting en datum, uitsluitend binnen jouw financiële rechten. Rekeningsoort, factuurtoewijzing en volledige bankdekking zijn hiermee niet vastgesteld. Geen registratie betekent niet dat een factuur onbetaald is.</p><p><a href="/office-test/finance/administratie?tab=payments">Ontvangsten controleren</a> · <a href="/office-test/finance/administratie?tab=purchases">Uitgaande betalingen controleren</a></p>';
     $html .= '<h3>Bankrekeningen</h3><div class="table"><table><thead><tr><th>Rekening</th><th>Identificatie</th><th>Valuta</th><th>Saldo</th></tr></thead><tbody>';
     foreach (($snapshot['accounts'] ?? []) as $account) {

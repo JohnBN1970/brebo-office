@@ -8,8 +8,8 @@ describe("Moneybird sales invoice dispatch", () => {
 
   it("creates a draft and then sends exactly that Moneybird invoice", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(Response.json({ id: "123", invoice_id: null, state: "draft", invoice_date: "2026-08-23", due_date: "2026-09-22", sent_at: null }, { status: 201 }))
-      .mockResolvedValueOnce(Response.json({ id: "123", invoice_id: "2026-001", state: "open", invoice_date: "2026-08-23", due_date: "2026-09-22", sent_at: "2026-08-23T20:00:00Z" }));
+      .mockResolvedValueOnce(Response.json({ id: "123", contact_id: "42", invoice_id: null, state: "draft", invoice_date: "2026-08-23", due_date: "2026-09-22", sent_at: null }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ id: "123", contact_id: "42", invoice_id: "2026-001", state: "open", invoice_date: "2026-08-23", due_date: "2026-09-22", sent_at: "2026-08-23T20:00:00Z" }));
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await createAndSendSalesInvoice({ idempotency_key: "sales-invoice:test:0001", sales_invoice: { contact_id: "42", reference: "BREBO-TEST" }, sending: { delivery_method: "Email" } }, {
@@ -24,13 +24,18 @@ describe("Moneybird sales invoice dispatch", () => {
     expect(secondCall).toBeDefined();
     expect(firstCall![0]).toBe("https://moneybird.com/api/v2/999/sales_invoices.json");
     expect(secondCall![0]).toBe("https://moneybird.com/api/v2/999/sales_invoices/123/send_invoice.json");
-    expect(result).toMatchObject({ id: "123", invoice_id: "2026-001", state: "open" });
+    expect(result).toMatchObject({ id: "123", contact_id: "42", invoice_id: "2026-001", state: "open" });
+    const firstHeaders = (firstCall![1] as RequestInit).headers as Record<string, string>;
+    const secondHeaders = (secondCall![1] as RequestInit).headers as Record<string, string>;
+    expect(firstHeaders["Idempotency-Key"]).toMatch(/^[a-f0-9]{64}$/);
+    expect(secondHeaders["Idempotency-Key"]).toMatch(/^[a-f0-9]{64}$/);
+    expect(firstHeaders["Idempotency-Key"]).not.toBe(secondHeaders["Idempotency-Key"]);
   });
 
   it("uses only the configured administration and bearer token", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(Response.json({ id: "abc", state: "draft" }, { status: 201 }))
-      .mockResolvedValueOnce(Response.json({ id: "abc", invoice_id: "2026-002", state: "open" }));
+      .mockResolvedValueOnce(Response.json({ id: "123456789012345678", contact_id: "7", state: "draft" }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ id: "123456789012345678", contact_id: "7", invoice_id: "2026-002", state: "open", sent_at: "2026-08-23" }));
     vi.stubGlobal("fetch", fetchMock);
 
     await createAndSendSalesInvoice({ idempotency_key: "sales-invoice:test:0002", sales_invoice: { contact_id: "7" } }, {
@@ -156,5 +161,52 @@ describe("Moneybird purchase invoice read", () => {
       origin: "email",
     }]);
     expect(JSON.stringify(result)).not.toContain("must-not-be-forwarded");
+  });
+});
+
+describe("Office-native sales invoice verification", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const env = { MONEYBIRD_ADMINISTRATION_ID: "999", MONEYBIRD_ACCESS_TOKEN: "private-token" } as Env;
+  const command = {
+    idempotency_key: "office-sales-invoice-fictitious",
+    sales_invoice: { contact_id: "42", reference: "BREBO-FIXTURE", currency: "EUR", invoice_date: "2026-12-17", due_date: "2027-01-16", prices_are_incl_tax: false },
+    expected: { net_cents: "10000", gross_cents: "12100" },
+  };
+  const draft = { id: "999999999999999999", ...command.sales_invoice, state: "draft", invoice_id: null,
+    total_price_excl_tax: "100.0", total_price_incl_tax: "121.0000" };
+  const issued = { ...draft, invoice_id: "FIXTURE-001", state: "open", sent_at: "2026-12-17",
+    workflow_id: "901", document_style_id: "902", identity_id: "903" };
+  it("verifies the exact reviewed totals and returns the Moneybird identity evidence", async () => {
+    const mock = vi.fn().mockResolvedValueOnce(Response.json(draft)).mockResolvedValueOnce(Response.json(issued));
+    vi.stubGlobal("fetch", mock);
+    expect(await createAndSendSalesInvoice(command, env)).toMatchObject({
+      id: draft.id, contact_id: "42", workflow_id: "901", document_style_id: "902", identity_id: "903",
+    });
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(mock.mock.calls[0]![1].body)).toEqual({ sales_invoice: command.sales_invoice });
+  });
+  it.each([
+    { contact_id: "43" }, { id: 123 }, { state: "open" }, { invoice_id: "already-issued" },
+    { total_price_incl_tax: "121.0001" }, { total_price_excl_tax: 100 }, { total_price_excl_tax: "99.99" },
+    { reference: "OTHER" }, { currency: "USD" }, { invoice_date: "2026-12-18" },
+    { due_date: "2027-01-17" }, { prices_are_incl_tax: true },
+  ])("blocks external sending when reviewed draft differs: %j", async override => {
+    const mock = vi.fn().mockResolvedValueOnce(Response.json({ ...draft, ...override }));
+    vi.stubGlobal("fetch", mock);
+    await expect(createAndSendSalesInvoice(command, env)).rejects.toThrow();
+    expect(mock).toHaveBeenCalledTimes(1);
+  });
+  it("blocks native commands missing the immutable totals before provider access", async () => {
+    const mock = vi.fn();
+    vi.stubGlobal("fetch", mock);
+    const { expected: _expected, ...withoutTotals } = command;
+    await expect(createAndSendSalesInvoice(withoutTotals, env)).rejects.toThrow("Missing Office invoice totals");
+    expect(mock).not.toHaveBeenCalled();
+  });
+  it("rejects a send confirmation for a different invoice instead of registering success", async () => {
+    const mock = vi.fn().mockResolvedValueOnce(Response.json(draft)).mockResolvedValueOnce(Response.json({ ...issued, id: "8" }));
+    vi.stubGlobal("fetch", mock);
+    await expect(createAndSendSalesInvoice(command, env)).rejects.toThrow("Unverified Moneybird send result");
+    expect(mock).toHaveBeenCalledTimes(2);
   });
 });
