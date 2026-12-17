@@ -27,7 +27,7 @@ Voer pas na de geslaagde merge, source gate en VPS-uitrol uit op de bevoegde VPS
     [[ "$CALC_SHA" =~ ^[a-f0-9]{40}$ ]]
     test "$(cat "/srv/brebo/office-test/current/.office-source-sha")" = "$CALC_SHA"
     CALC_SOURCE="/srv/brebo/office-test/releases/$CALC_SHA/deployment/vps/calc-migrate.php"
-    EXPECTED_BLOB="c5726232b9e7798ee913f2f48f2f2ff968ee45f7"
+    EXPECTED_BLOB="6827f623a24a8406d12c2f97f3145bdc687787a7"
     test "$(git hash-object "$CALC_SOURCE")" = "$EXPECTED_BLOB"
     sudo install -o root -g root -m 0700 "$CALC_SOURCE" /usr/local/sbin/office-test-calc-migrate.php
     test "$(sudo git hash-object /usr/local/sbin/office-test-calc-migrate.php)" = "$EXPECTED_BLOB"
@@ -71,7 +71,7 @@ De in issue #2338 toegevoegde CLI gebruikt een **root-owned beoordeelde kopie** 
     [[ "$CALC_SHA" =~ ^[a-f0-9]{40}$ ]]
     test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$CALC_SHA"
     FLAG_SOURCE="/srv/brebo/office-test/releases/$CALC_SHA/deployment/vps/calc-activate-flags.php"
-    FLAG_BLOB="79e0e89be7dba44fc6829496ca79e8894fe03e4a"
+    FLAG_BLOB="fb8e280bae07ed3bba24098f6f9a93b509014f71"
     test "$(git hash-object "$FLAG_SOURCE")" = "$FLAG_BLOB"
     sudo install -o root -g root -m 0700 "$FLAG_SOURCE" /usr/local/sbin/office-test-calc-activate-flags.php
     test "$(sudo git hash-object /usr/local/sbin/office-test-calc-activate-flags.php)" = "$FLAG_BLOB"
@@ -124,3 +124,21 @@ De bestaande Calc-schema-allowlist bevat ook `calc-unit-catalog-20261212-v1` met
 De actuele installatiecommando's hierboven gebruiken migrator-blob `c5726232b9e7798ee913f2f48f2f2ff968ee45f7`, schema-plan-blob `2ff01862bff85cc722c63c22a68a5a8a1c3666bf` en activator-blob `79e0e89be7dba44fc6829496ca79e8894fe03e4a`. De gedateerde eerdere pins en aantallen zijn historisch; het huidige schema-plan omvat zes migraties en het afzonderlijke flags-script zeven expliciete schemaflags. Pas na gereviewde merge en bevestigde Office-test-release de root-owned copies actualiseren. Verwacht bij `--plan` bestaande geregistreerde migraties READY en unit_catalog PENDING, REGISTER_EXISTING of READY; iedere afwijking BLOCKED vereist beoordeling. Alleen na afzonderlijke bevestiging en private backup `--apply`, vervolgens `--verify`. Controleer dat `CALC_MIGRATION_unit_catalog=calc-unit-catalog-20261212-v1:READY` en `CALC_SCHEMA=VERIFIED` zijn gemeld. Daarna pas afzonderlijke bevoegde flagactivering via de bestaande flags-CLI; expliciet disabled blijft geblokkeerd.
 
 Praktijkproef: bevoegde sitebeheerder maakt in Calc > Beheer een fictieve bedrijfseenheid en een tweede revisie, controleert rechten en historie, gebruikt de actieve code op een conceptregel, inactiveert de code en verifieert dat historische regels onveranderd blijven. Vaste fysieke eenheden blijven bruikbaar zonder opt-in en er worden geen historische bedragen of hoeveelheden geconverteerd. Geen productie of nieuwe deploymentworkflow.
+
+## Aanvulling: ontbrekende native arbeidsvelden voor bestaande .calc-bestanden (17 december 2026)
+
+Vervolg op #2616: geen nieuwe calculatie-engine. De geïsoleerde Office-test-preflight vond de vier arbeidsvelden en de geregistreerde herkomsttabel niet. De overige native hoeveelheids-/kostentypen, revisiestatus, bronvelden en primaire sleutels zijn geschikt. De gedeelde migratieplanner gebruikt precies twee additieve, gecontroleerde migraties:
+
+- `calc-external-labor-prerequisite-20261217-v1`: SHA256 `8b85d999605b302f8922a591609976b5215e293e801938b6edaaf50d9731b1f7`; vier nullable arbeidsvelden, geen wijziging van bestaande waarden.
+- `calc-external-history-20261217-v1`: bestaande SHA256 `9d6ed2eb5c46517315ff9712f3274f973d4efffe7392afaa587a2f368cd0a0f4`; onveranderde herkomsttabel. Afwijkende checksum, deels aanwezige arbeidsvelden of een ongeregistreerde herkomsttabel blokkeren.
+
+Na groene centrale CI, beoordeelde merge en bevestigde Office-test-release: installeer de root-owned migrator via de bestaande beveiligde procedure hierboven; actuele blobs migrator `6827f623a24a8406d12c2f97f3145bdc687787a7`, planner `36e71267c4b7aaff5ba6c65c76508dc70e9be9f5` en bestaande algemene activator `fb8e280bae07ed3bba24098f6f9a93b509014f71`. Gebruik uitsluitend deze afgescheiden testmodus:
+
+```bash
+sudo /usr/local/sbin/office-test-calc-migrate.php --plan-external "$CALC_SHA"
+# Alleen na beoordeling van beide statussen en expliciete bevestiging:
+sudo /usr/local/sbin/office-test-calc-migrate.php --apply-external "$CALC_SHA" CONFIRM-OFFICE-TEST-CALC-EXTERNAL
+sudo /usr/local/sbin/office-test-calc-migrate.php --verify-external "$CALC_SHA"
+```
+
+Dezelfde privéback-up, actieve-releasecontrole, isolatie en ledger blijven verplicht. Pas na `CALC_EXTERNAL_SCHEMA=VERIFIED` en afzonderlijke beoordeling mogen de testpoolflags voor arbeid en herkomst respectievelijk de externe bevestigingsroute aangezet worden. De bestaande algemene flagactivator verandert deze externe flags niet. Preview, bronhistorie en financiële bevestiging zijn afzonderlijke gates. Geen automatische productieactivering, geen import van referentiebestanden in Git, geen vervanging van de geaccepteerde versie. Een ingelogde proef met echte bewijsbron in Office-test blijft vereist voor de projectketen.

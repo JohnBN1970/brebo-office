@@ -42,7 +42,7 @@ $migrator='/usr/local/sbin/office-test-calc-migrate.php';
 clearstatcache(true, $migrator);
 if (!is_file($migrator) || is_link($migrator) || fileowner($migrator) !== 0
     || (fileperms($migrator) & 0077) !== 0) calcFlagsBlock('VERIFIED_MIGRATOR_REQUIRED');
-$reviewedBlob='c5726232b9e7798ee913f2f48f2f2ff968ee45f7';
+$reviewedBlob='6827f623a24a8406d12c2f97f3145bdc687787a7';
 $bytes=file_get_contents($migrator);
 if (!is_string($bytes) || !hash_equals($reviewedBlob,sha1('blob '.strlen($bytes)."\0".$bytes))) {
     calcFlagsBlock('MIGRATOR_REVIEWED_BLOB_MISMATCH');
