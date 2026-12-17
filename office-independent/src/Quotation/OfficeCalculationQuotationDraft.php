@@ -29,7 +29,7 @@ final class OfficeCalculationQuotationDraft
                 FROM office_calc_crm_drafts d
                 JOIN office_crm_opportunities o ON o.id=d.opportunity_id
                 JOIN calculations c ON c.office_calculation_id=d.calculation_id
-                JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=?
+                JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=? AND v.status<>\'external_history\'
                 JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
                 WHERE d.id=? AND d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL AND o.status=\'open\'
                   AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=a.id))'.$lock);
@@ -248,7 +248,7 @@ final class OfficeCalculationQuotationDraft
               AND b.opportunity_id=q.opportunity_id AND b.calculation_version=q.calculation_version
             JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=b.opportunity_id AND d.project_id IS NULL
             JOIN calculations c ON c.office_calculation_id=d.calculation_id AND c.office_project_id IS NULL
-            JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.version_no=b.calculation_version
+            JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.version_no=b.calculation_version AND cv.status<>'external_history'
             JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
             WHERE q.id=? AND q.opportunity_id=? AND q.version=? AND q.status='draft' AND q.calculation_id IN (d.calculation_id,c.id)
               AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=a.id))".
