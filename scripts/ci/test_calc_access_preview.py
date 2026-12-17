@@ -213,6 +213,119 @@ class FinancialReviewTests(unittest.TestCase):
                 financial.diagnostic(t)
 
 
+
+revision_spec = importlib.util.spec_from_file_location(
+    "revision_review", Path(__file__).resolve().parents[1] / "calc/import_access_revision_review.py")
+revision_review = importlib.util.module_from_spec(revision_spec)
+revision_spec.loader.exec_module(revision_review)
+
+
+class RevisionEvidenceTests(unittest.TestCase):
+    def fixture(self, **changes):
+        return {
+            "dbspecs": [{"versie": "29"}],
+            "calculaties": [dict({
+                "docnr": "local-id",
+                "projectnr": "PRIVATE-REF",
+                "offertenr": revision_review.NULL,
+                "calculatietitel": "PRIVATE TITLE",
+                "gewijzigd": "2026-10-12T10:15:00",
+                "aangemaakt": "2026-10-01T10:15:00",
+                "calculatiedatum": "2026-10-01T00:00:00",
+                "geopend": "2026-12-01T12:00:00",
+            }, **changes)]
+        }
+
+    def check(self, fixture):
+        return revision_review.review_metadata(fixture, "a" * 64, "Europe/Amsterdam")
+
+    def test_explicit_zone_and_private_reference_hints(self):
+        r = self.check(self.fixture())
+        self.assertEqual(r["candidate_modified_at_utc"], "2026-10-12T08:15:00Z")
+        self.assertEqual(r["modified_origin"], "embedded_modified")
+        self.assertEqual(r["header_evidence"][0]["reference_hints"]["projectnr"], "PRIVATE-REF")
+        self.assertFalse(r["canonical_identity_verified"])
+        self.assertFalse(r["import_approved"])
+        self.assertFalse(r["canonical_import_performed"])
+        summary = json.dumps(revision_review.public_summary(r))
+        self.assertNotIn("PRIVATE", summary)
+        self.assertNotIn("local-id", summary)
+        self.assertNotIn("raw_dates", summary)
+
+    def test_missing_invalid_or_ambiguous_dates(self):
+        cases = [
+            (revision_review.NULL, "missing_modified"),
+            ("2026-10-12", "unsupported_modified_format"),
+            ("2026-10-12T10:15:00Z", "unsupported_modified_format"),
+            ("2026-02-30T10:00:00", "invalid_modified_date"),
+            ("1899-12-30T00:00:00", "unsupported_modified_date"),
+            ("2026-10-25T02:30:00", "ambiguous_local_time"),
+            ("2026-03-29T02:30:00", "nonexistent_local_time"),
+            ("2026-09-01T10:15:00", "modified_precedes_created"),
+        ]
+        for value, issue in cases:
+            with self.subTest(issue=issue):
+                r = self.check(self.fixture(gewijzigd=value))
+                self.assertIsNone(r["candidate_modified_at_utc"])
+                self.assertEqual(r["date_status"], "manual_review_required")
+                self.assertIn(issue, r["issues"])
+                self.assertIsNone(r["modified_origin"])
+        with self.assertRaises(revision_review.RevisionReviewError):
+            revision_review.review_metadata(self.fixture(), "a"*64, "Unknown/Timezone")
+
+    def test_multiple_headers_are_not_a_document_identity(self):
+        t = self.fixture()
+        t["calculaties"].append(dict(t["calculaties"][0]))
+        r = self.check(t)
+        self.assertEqual(r["issues"], ["multiple_header_scope_review_required"])
+        self.assertIsNone(r["candidate_modified_at_utc"])
+        t["calculaties"][1].update(projectnr="different", gewijzigd="2026-10-13T10:15:00")
+        r = self.check(t)
+        self.assertIn("conflicting_header_projectnr", r["issues"])
+        self.assertIn("conflicting_header_modified_dates", r["issues"])
+        self.assertEqual(len(r["header_evidence"]), 2)
+        self.assertFalse(r["canonical_identity_verified"])
+
+    def test_verified_reader_package(self):
+        import csv
+        import io
+        import sys
+        from unittest.mock import patch
+
+        tables = self.fixture()
+
+        class HeaderReader(FixtureReader):
+            def run(self, tool, args, directory):
+                if tool == "mdb-tables" and args != ["--version"]:
+                    return b"" if "-t" in args else b"dbspecs\ncalculaties\n"
+                if tool == "mdb-count":
+                    return str(len(tables[args[-1]])).encode()
+                if tool == "mdb-export":
+                    rows = tables[args[-1]]
+                    out = io.StringIO(newline="")
+                    writer = csv.DictWriter(out, fieldnames=list(rows[0]))
+                    writer.writeheader()
+                    writer.writerows(rows)
+                    return out.getvalue().encode()
+                return super().run(tool, args, directory)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "fixture.calc"
+            source.write_bytes(b"\x00\x01\x00\x00Standard Jet DB\x00" + b"\x00" * 100)
+            output = root / "review"
+            manifest = mod.review(source, output, HeaderReader())
+            with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]/"calc"), *sys.path]):
+                r = revision_review.read_package(output, "Europe/Amsterdam")
+                self.assertEqual(r["source_sha256"], manifest["source"]["sha256"])
+                self.assertEqual(r["candidate_modified_at_utc"], "2026-10-12T08:15:00Z")
+                table = output / manifest["tables"][1]["file"]
+                table.chmod(0o600)
+                table.write_bytes(table.read_bytes() + b"x")
+                with self.assertRaises(Exception):
+                    revision_review.read_package(output, "Europe/Amsterdam")
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False)
     if result.result.wasSuccessful():
