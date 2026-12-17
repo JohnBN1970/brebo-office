@@ -12,4 +12,9 @@ $panel = OfficeFinanceBankPanel::render([
 if (str_contains($panel,'<script>') || !str_contains($panel,'&lt;script&gt;')) throw new RuntimeException('Unsafe output');
 if (!str_contains($panel,'Niet beschikbaar') || !str_contains($panel,'Niet geverifieerd')) throw new RuntimeException('Unsafe balance/payment claim');
 if (!str_contains($panel, "Deze week (beperkte periode)")) throw new RuntimeException("Missing fallback coverage label");
+foreach ([$empty,$panel] as $html) {
+  if (!str_contains($html,'<h2>Bankgegevens</h2>') || str_contains($html,'<h2>Bankgegevens ·')) {
+    throw new RuntimeException('Bank heading must be provider neutral');
+  }
+}
 echo "OFFICE_FINANCE_BANK_PANEL_OK\n";

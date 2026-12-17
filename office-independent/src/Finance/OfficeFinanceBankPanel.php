@@ -8,7 +8,7 @@ final class OfficeFinanceBankPanel {
     return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
   }
   public static function render(?array $snapshot,?array $referenceCheck=null): string {
-    $html = '<section aria-label="Bankgegevens"><h2>Bankgegevens · Moneybird</h2>';
+    $html = '<section aria-label="Bankgegevens"><h2>Bankgegevens</h2>';
     if ($snapshot === null) {
       return $html . '<p>Bankgegevens nog niet verbonden. Geen saldo beschikbaar.</p></section>';
     }
