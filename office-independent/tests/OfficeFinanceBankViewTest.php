@@ -17,13 +17,26 @@ foreach ([null, false, 'true', 1] as $allowed) {
   if (str_contains($html, 'PRIVATE_BANK_MARKER') || str_contains($html, 'PRIVATE_IBAN_MARKER')
       || str_contains($html, 'aria-label="Bankgegevens"')) throw new RuntimeException('Unauthorized bank panel rendered');
 }
+$data['finance_unlinked_project'] = true;
+putenv('OFFICE_FINANCE_CENTER_ENABLED=enabled');
+$data['bank_read_allowed'] = false;
+$data['bank_read_state'] = 'permission_missing';
+$html = OfficeFinanceView::render($data, 'payments');
+if (!str_contains($html, 'Bankgegevens zijn voor jouw account niet beschikbaar.') || str_contains($html, 'nog niet geactiveerd')) throw new RuntimeException('Permission state missing or configuration leaked');
+$data['bank_read_state'] = 'disabled';
+$html = OfficeFinanceView::render($data, 'payments');
+if (!str_contains($html, 'bankkoppeling is nog niet geactiveerd') || str_contains($html, 'PRIVATE_BANK_MARKER')) throw new RuntimeException('Disabled bank state missing or bank data leaked');
+$data['bank_read_state'] = 'ready';
 $data['bank_read_allowed'] = true;
 $html = OfficeFinanceView::render($data, 'payments');
 if (!str_contains($html, 'PRIVATE_BANK_MARKER') || !str_contains($html, 'aria-label="Bankgegevens"')) throw new RuntimeException('Authorized bank panel or period missing');
 if (str_contains(OfficeFinanceView::render($data, 'dashboard'), 'PRIVATE_BANK_MARKER') || str_contains(OfficeFinanceView::render($data, 'dashboard'), 'PRIVATE_IBAN_MARKER')) throw new RuntimeException('Bank details must stay in payments, not dashboard');
 $data['project'] = ['office_project_id'=>7, 'title'=>'Project'];
 if (str_contains(OfficeFinanceView::render($data, 'dashboard'), 'PRIVATE_BANK_MARKER')) throw new RuntimeException('Organisation bank panel leaked into project overview');
+if (str_contains(OfficeFinanceView::render($data, 'payments'), 'PRIVATE_BANK_MARKER')) throw new RuntimeException('Organisation bank panel leaked into project payments');
 $data['project'] = null;
+unset($data['finance_unlinked_project'], $data['bank_read_state']);
+putenv('OFFICE_FINANCE_CENTER_ENABLED');
 putenv('OFFICE_BASE_PATH=/office');
 if (str_contains(OfficeFinanceView::render($data, 'payments'), 'PRIVATE_BANK_MARKER')) throw new RuntimeException('Bank panel in production');
 putenv('OFFICE_BASE_PATH=/office-test');
