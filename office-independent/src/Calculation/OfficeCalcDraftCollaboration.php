@@ -4,6 +4,8 @@ namespace Brebo\Office\Calculation;
 use PDO;
 use DomainException;
 
+require_once __DIR__.'/OfficeCalcVersionSelection.php';
+
 final class OfficeCalcDraftConflict extends DomainException {}
 
 /** Native CRM-draft collaboration adapter. Financial rows remain in the existing Calc tables. */
@@ -24,7 +26,7 @@ final class OfficeCalcDraftCollaboration
     {
         $q=$this->db->prepare('SELECT c.id,c.status FROM calculations c INNER JOIN office_calc_crm_drafts d ON d.calculation_id=c.office_calculation_id WHERE d.id=? AND c.office_project_id IS NULL');$q->execute([$draft]);$calculation=$q->fetch(PDO::FETCH_ASSOC)?:null;
         $version=null;$lines=[];
-        if($calculation!==null){$q=$this->db->prepare('SELECT * FROM calculation_versions WHERE calculation_id=? ORDER BY version_no DESC LIMIT 1');$q->execute([$calculation['id']]);$version=$q->fetch(PDO::FETCH_ASSOC)?:null;}
+        if($calculation!==null)$version=OfficeCalcVersionSelection::current($this->db,(int)$calculation['id']);
         if($version!==null){$q=$this->db->prepare('SELECT * FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');$q->execute([$version['id']]);$lines=$q->fetchAll(PDO::FETCH_ASSOC);}
         if(count($lines)>10000)throw new DomainException('Deze calculatie vraagt de volledige werkbank voor revisiebeheer.');
         $q=$this->db->prepare('SELECT COALESCE(MAX(id),0) FROM office_calc_crm_draft_changes WHERE draft_id=?');$q->execute([$draft]);$sequence=(int)$q->fetchColumn();

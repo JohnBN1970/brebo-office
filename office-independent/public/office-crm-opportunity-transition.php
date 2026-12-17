@@ -52,11 +52,92 @@ $next=$item['status']==='open' ? (\Brebo\Office\Crm\OfficeCrmFunnel::NEXT[$item[
 $directEnabled=\Brebo\Office\Intake\OfficeMount::isTest()
     && getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_ENABLED')==='enabled'
     && getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_SCHEMA_VERIFIED')==='enabled';
+// Test-only original .calc preview. Independent of calculation editor/launch flags.
+$calcPreviewAccess=false;
+if (\Brebo\Office\Intake\OfficeMount::isTest() && $operator->canEditCrm
+    && getenv('OFFICE_TEST_ARCHIVE_UPLOAD_ENABLED')==='enabled'
+    && getenv('OFFICE_TEST_CALC_EXTERNAL_PREVIEW_ENABLED')==='enabled'
+    && $item['status']==='open' && in_array($item['stage'],['prospect','opportunity','proposal','negotiation'],true)) {
+    require_once dirname(__DIR__).'/src/Approval/OfficeTestSiteAdministratorAccess.php';
+    require_once dirname(__DIR__).'/src/Documents/OfficeArchiveUpload.php';
+    try {
+        $archiveRoot=realpath(getenv('OFFICE_ARCHIVE_UPLOAD_ROOT')?:'/');
+        $calcRoot=realpath(getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')?:'/');
+        $separateRoot=is_string($archiveRoot)&&is_string($calcRoot)&&$archiveRoot!=='/'&&$calcRoot!=='/'
+            && $archiveRoot!==$calcRoot && !str_starts_with($calcRoot,$archiveRoot.'/')
+            && !str_starts_with($archiveRoot,$calcRoot.'/');
+        $calcPreviewAccess=$separateRoot && $db->query('SELECT DATABASE()')->fetchColumn()==='brebo_office_test'
+            && (new \Brebo\Office\Approval\OfficeTestSiteAdministratorAccess($db))->isAuthorized((string)$operator->operatorId,true);
+    } catch (Throwable $e) { $calcPreviewAccess=false; }
+}
+$calcConfirmAccess=$calcPreviewAccess
+    && getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')==='enabled'
+    && getenv('OFFICE_TEST_CALC_EXTERNAL_HISTORY_ENABLED')==='enabled'
+    && getenv('OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED')==='enabled'
+    && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
+    && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled';
 if ($method==='POST') {
     if (!is_string($_POST['csrf']??null) || !hash_equals((string)$_SESSION['crm_opportunity_csrf'],$_POST['csrf'])) {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='preview_external_calc') {
+        if (!$calcPreviewAccess) {http_response_code(403);exit('Externe calculatieproef niet vrijgegeven.');}
+        $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
+        $fetchSite=(string)($_SERVER['HTTP_SEC_FETCH_SITE']??'');
+        if (($origin!==''&&!hash_equals('https://'.$allowed,$origin))
+            || ($fetchSite!==''&&!in_array($fetchSite,['same-origin','none'],true))) {http_response_code(403);exit;}
+        $store=null;$job=null;$actor=(string)$operator->operatorId;
+        try {
+            $rev=filter_var($_POST['deal_revision']??null,FILTER_VALIDATE_INT);
+            $file=$_FILES['external_calc']??null;
+            if ($rev!==(int)$item['revision'] || !is_array($file) || ($file['error']??null)!==UPLOAD_ERR_OK
+                || !is_string($file['name']??null) || !is_string($file['tmp_name']??null)
+                || !is_int($file['size']??null) || $file['size']<24
+                || $file['size']>\Brebo\Office\Documents\OfficeArchiveUpload::MAX_CALC_PREVIEW_BYTES
+                || !is_uploaded_file($file['tmp_name'])) throw new DomainException('calc_upload_invalid');
+            $bytes=file_get_contents($file['tmp_name'],false,null,0,\Brebo\Office\Documents\OfficeArchiveUpload::MAX_CALC_PREVIEW_BYTES+1);
+            if (!is_string($bytes)||strlen($bytes)!==$file['size']||substr($bytes,0,19)!=="\x00\x01\x00\x00Standard Jet DB")
+                throw new DomainException('calc_source_invalid');
+            $store=new \Brebo\Office\Documents\OfficeArchiveUpload(getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')?:'');
+            $job=$store->beginCalcPreview($actor,$file['name'],strlen($bytes),$id,$rev);
+            $store->chunk($actor,$job['id'],0,$bytes,hash('sha256',$bytes));
+            $message='Bron ontvangen. De afgeschermde importworker voert de leesproef uit. Vernieuw dit tabblad om de uitslag te zien.';
+        } catch (Throwable $e) {
+            if ($store!==null && $job!==null) {
+                try { $store->cancel($actor,$job['id']); } catch (Throwable $ignored) {}
+            }
+            $message='De bron is niet bevestigd. Controleer het .calc-bestand (maximaal 8 MiB), de Deal-revisie en de importopslag.';
+        }
+        $_SESSION['external_calc_preview_notice']=['actor'=>$actor,'deal'=>$id,'message'=>$message];
+        $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+        header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=calculaties',true,303);exit;
+    }
+    if ($action==='confirm_external_calc') {
+        if (!$calcConfirmAccess) {http_response_code(403);exit('Externe bronvrijgave niet beschikbaar.');}
+        $origin=(string)($_SERVER['HTTP_ORIGIN']??'');$fetchSite=(string)($_SERVER['HTTP_SEC_FETCH_SITE']??'');
+        if (($origin!==''&&!hash_equals('https://'.$allowed,$origin))||($fetchSite!==''&&!in_array($fetchSite,['same-origin','none'],true))) {http_response_code(403);exit;}
+        try {
+            $revision=filter_var($_POST['deal_revision']??null,FILTER_VALIDATE_INT);
+            foreach(['job_id','review_sha256','source_modified_utc','source_sale_ex_vat'] as $name)
+                if(!is_string($_POST[$name]??null))throw new DomainException('Ongeldige bronbevestiging.');
+            if($revision!==(int)$item['revision']||($_POST['confirm_source']??null)!=='yes')throw new DomainException('Bevestiging of actuele Deal-revisie ontbreekt.');
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalHistoryStore.php';
+            $actor=(int)$operator->operatorId;
+            $uploads=new \Brebo\Office\Documents\OfficeArchiveUpload(getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')?:'');
+            $rights=static fn(PDO $db,int $reviewer,int $opportunity):bool=>$reviewer===$actor&&$opportunity===$id;
+            $result=(new \Brebo\Office\Calculation\OfficeCalcExternalHistoryStore($db))->importConfirmedUpload($id,$revision,$actor,
+                $_POST['job_id'],$_POST['review_sha256'],trim($_POST['source_modified_utc']),trim(str_replace(',','.',$_POST['source_sale_ex_vat'])),$rights,$uploads);
+            $_SESSION['quotation_number_notice']='Originele financiële bron bevestigd. Offerte- en klantacceptatie blijven afzonderlijke stappen.';
+            $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes&source_draft='.$result['draft_id'].'&source_version='.$result['version_no'],true,303);exit;
+        } catch (Throwable $e) {
+            $_SESSION['external_calc_preview_notice']=['actor'=>(string)$operator->operatorId,'deal'=>$id,
+                'message'=>'Bron niet vrijgegeven. Controleer bronidentiteit, originele wijzigingsdatum, verkoopwaarde, rechten en of de Deal-calculatie nog leeg is.'];
+            $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=calculaties',true,303);exit;
+        }
+    }
     if (in_array($action,['customer_intake_issue','customer_intake_send','customer_intake_revoke','customer_intake_review'],true)) {
         require_once dirname(__DIR__).'/src/Crm/OfficeDealCustomerIntakePanel.php';
         $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
@@ -856,6 +937,50 @@ if ($tab==='calculaties' && $item['status']==='open'
 }
 
 
+if ($tab==='calculaties' && $calcPreviewAccess) {
+    $actor=(string)$operator->operatorId;
+    echo '<section><h2>Bestaande .calc controleren</h2><p>Office-test · leesproef van het originele bestand, zonder actieve calculatie of projectaanmaak.</p>';
+    $notice=$_SESSION['external_calc_preview_notice']??null;
+    if (is_array($notice) && ($notice['actor']??null)===$actor && ($notice['deal']??null)===$id) {
+        echo '<p role="status">'.$h($notice['message']).'</p>';
+        unset($_SESSION['external_calc_preview_notice']);
+    }
+    try {
+        $store=new \Brebo\Office\Documents\OfficeArchiveUpload(getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')?:'');
+        $jobs=$store->listCalcPreviews($actor,$id);
+        echo '<form method="post" enctype="multipart/form-data" action="'.$h('/office-test/crm/verkoopkansen/fase?id='.$id.'&tab=calculaties').'">';
+        echo '<input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="preview_external_calc"><input type="hidden" name="deal_revision" value="'.$h($item['revision']).'">';
+        echo '<label>Origineel .calc-bestand (max. 8 MiB) <input type="file" name="external_calc" accept=".calc" required></label> <button type="submit">Bestand controleren</button></form>';
+        if ($jobs) echo '<p><a href="'.$h('/office-test/crm/verkoopkansen/fase?id='.$id.'&tab=calculaties').'">Status vernieuwen</a></p><ul>';
+        foreach ($jobs as $job) {
+            $r=$job['inventory'];$state=$r['state'];
+            $label=match($state) {
+                'awaiting_inventory'=>'Wacht op de importworker',
+                'processing'=>'Wordt gecontroleerd',
+                'calc_preview_ready'=>'Leesproef geslaagd · '.$r['record_count'].' bronrecords · '.$r['line_count'].' exact gecontroleerde prijsregels',
+                'blocked'=>'Geblokkeerd · aanvullende controle nodig ('.($r['reason']??'inventory_blocked').')',
+                'not_received'=>'Ontvangst onvolledig',
+                default=>'Status tijdelijk niet beschikbaar',
+            };
+            if ($state==='calc_preview_ready') {
+                $label.=' · '.$r['work_budget_line_count'].' financiële begrotingsregels gecontroleerd (niet vastgelegd) · directe kosten € '.$r['direct_total'].' · arbeidsuren '.$r['labor_hours']
+                    .' · verkoopwaarde bron excl. btw € '.$r['sale_ex_vat'].' · btw € '.$r['vat_amount']
+                    .' · incl. btw € '.$r['sale_incl_vat'].' · privé bronbewijs bewaard; nog niet vrijgegeven';
+            }
+            if ($job['deal_revision']!==(int)$item['revision']) $label.=' · eerdere Deal-revisie';
+            echo '<li>'.$h($job['name']).' — '.$h($label);
+            if ($calcConfirmAccess && $state==='calc_preview_ready' && $job['deal_revision']===(int)$item['revision']) {
+                echo '<form method="post" class="office-dossier-form"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="confirm_external_calc"><input type="hidden" name="deal_revision" value="'.$h($item['revision']).'"><input type="hidden" name="job_id" value="'.$h($job['id']).'"><input type="hidden" name="review_sha256" value="'.$h($r['review_sha256']).'">';
+                echo '<label>Originele bestandswijzigingsdatum in UTC <input name="source_modified_utc" placeholder="2026-10-05T12:00:00Z" maxlength="27" required></label><label>Bevestig verkoopwaarde excl. btw (€) <input name="source_sale_ex_vat" inputmode="decimal" maxlength="14" required></label>';
+                echo '<label><input type="checkbox" name="confirm_source" value="yes" required> Dit originele bestand hoort bij deze Deal; de brongegevens, prijs, datum en privé bewaarde tekst/hiërarchie zijn gecontroleerd. Bevestig alleen de financiële revisie, geen klantakkoord.</label><button type="submit">Financiële bron vastleggen</button></form>';
+            }
+            echo '</li>';
+        }
+        if ($jobs) echo '</ul>';
+    } catch (Throwable $e) { echo '<p role="status">Private importopslag niet beschikbaar.</p>'; }
+    echo '</section>';
+}
+
 // A won CRM stage alone is not proof of a created Office project.
 // Show only a persisted transfer; never invent a project link.
 if ($tab==='overzicht' && $item['stage']==='won') {
@@ -946,25 +1071,25 @@ if ($tab==='offertes') {
     if ($operator->canEditCrm && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled') {
         echo '<div class="panel"><h2>Calculaties als offertebron</h2>';
         try {
-            $sourceQuery=$db->prepare('SELECT d.id AS draft_id,c.id AS native_calculation_id,v.id AS native_version_id,v.version_no,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id WHERE d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL
+            $sourceQuery=$db->prepare('SELECT d.id AS draft_id,c.id AS native_calculation_id,v.id AS native_version_id,v.version_no,v.direct_cost,v.status AS version_status FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id WHERE d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL AND v.status<>\'external_history\'
                 AND (d.created_by=? OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=?)) ORDER BY d.id DESC,v.version_no DESC LIMIT 100');
             $sourceQuery->execute([$id,$operator->operatorId,$operator->operatorId]);
             $sources=$sourceQuery->fetchAll(PDO::FETCH_ASSOC);
             if ($sources===[]) echo '<p>Geen opgeslagen calculatieversies beschikbaar.</p>';
             else {
-                echo '<table><thead><tr><th>Calculatieconcept</th><th>Revisie</th><th>Directe kostprijs excl. btw</th><th>Werkbank</th></tr></thead><tbody>';
+                echo '<table><thead><tr><th>Calculatieconcept</th><th>Revisie</th><th>Directe kostprijs excl. btw</th><th>Bron</th></tr></thead><tbody>';
                 foreach ($sources as $source) {
                     $draftId=(int)$source['draft_id'];
                     $versionNo=(int)$source['version_no'];
                     $amount=number_format((float)$source['direct_cost'],2,',','.');
-                    echo '<tr><td>#'.$draftId.'</td><td>'.str_pad((string)$versionNo,2,'0',STR_PAD_LEFT).'</td><td>€ '.$h($amount).'</td><td><a href="/office-test/calculatie?draft_id='.$draftId.'">Open calculatie</a> · <a href="/office-test/crm/verkoopkansen/fase?id='.(int)$id.'&amp;tab=offertes&amp;source_draft='.$draftId.'&amp;source_version='.$versionNo.'">Controleer offertebron</a></td></tr>';
+                    echo '<tr><td>#'.$draftId.'</td><td>'.str_pad((string)$versionNo,2,'0',STR_PAD_LEFT).'</td><td>€ '.$h($amount).'</td><td>'.($source['version_status']==='external_confirmed'?'Bevestigde .calc (alleen lezen)':'<a href="/office-test/calculatie?draft_id='.$draftId.'">Open calculatie</a>').' · <a href="/office-test/crm/verkoopkansen/fase?id='.(int)$id.'&amp;tab=offertes&amp;source_draft='.$draftId.'&amp;source_version='.$versionNo.'">Controleer offertebron</a></td></tr>';
                 }
                 echo '</tbody></table>';
             }
             $selectedDraft=filter_var($_GET['source_draft']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             $selectedVersion=filter_var($_GET['source_version']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             if (is_int($selectedDraft) && is_int($selectedVersion)) {
-                $detailQuery=$db->prepare('SELECT c.id AS calculation_id,v.id AS version_id,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=? WHERE d.id=? AND d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL
+                $detailQuery=$db->prepare('SELECT c.id AS calculation_id,v.id AS version_id,v.direct_cost FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=? WHERE d.id=? AND d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL AND v.status<>\'external_history\'
                     AND (d.created_by=? OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=?)) LIMIT 1');
                 $detailQuery->execute([$selectedVersion,$selectedDraft,$id,$operator->operatorId,$operator->operatorId]);
                 $selected=$detailQuery->fetch(PDO::FETCH_ASSOC);

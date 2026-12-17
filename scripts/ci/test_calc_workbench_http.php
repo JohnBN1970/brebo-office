@@ -79,6 +79,10 @@ require_once $root.'/scripts/deployment/office_test_calc_units_migration.php';
 officeTestMigrateCalcUnits($db,$office);
 officeTestMigrateCalcUnits($db,$office);
 calcCheck((int)$db->query("SELECT COUNT(*) FROM office_development_migrations WHERE migration_id='calc-unit-catalog-20261212-v1'")->fetchColumn()===1,'unit_catalog_migration_idempotent');
+require_once $root.'/scripts/deployment/office_test_calc_external_history_migration.php';
+officeTestMigrateCalcExternalHistory($db,$office);
+officeTestMigrateCalcExternalHistory($db,$office);
+calcCheck((int)$db->query("SELECT COUNT(*) FROM office_development_migrations WHERE migration_id='calc-external-history-20261217-v1'")->fetchColumn()===1,'external_history_migration_idempotent');
 $db->exec('CREATE TABLE office_test_site_administrators(operator_id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
 $sql = preg_replace('/^--[^\n]*$/m', '', file_get_contents($office.'/deployment/vps/sql/office-calc-collaboration-REVIEW.sql'));
 foreach (explode(';', $sql) as $statement) if (trim($statement)!=='') $db->exec($statement);
@@ -826,7 +830,11 @@ try {
     [$status,$page]=$send('owner',$workbench);calcCheck($status===200 && str_contains($page,'Deal gewijzigd'),'changed_deal_keeps_workbench_access');
     [$status]=$send('owner',$workbench,$form('owner')+['action'=>'review_deal_revision','deal_revision'=>'2']);calcCheck($status===303,'deal_revision_reviewed');
     calcCheck((int)$db->query('SELECT reviewed_by FROM office_calc_deal_revision_reviews WHERE draft_id=1 AND deal_revision=2')->fetchColumn()===7,'review_actor_persisted');
-    $db->exec("UPDATE calculation_versions SET status='accepted'");
+    require_once __DIR__.'/test_calc_external_history.php';
+    exerciseExternalCalcHistory($db,1,7);
+    [$status,$page]=$send('owner',$workbench);
+    calcCheck($status===200&&!str_contains($page,'FICTIEF historische importregel'),'history_append_does_not_replace_active_workbench');
+    $db->exec("UPDATE calculation_versions SET status='accepted' WHERE status<>'external_history'");
     [$status]=$send('owner',$workbench);calcCheck($status===403,'accepted_version_locked');
     echo "CALC_WORKBENCH_REAL_LOGIN_HTTP=PASS\n";
 } finally {

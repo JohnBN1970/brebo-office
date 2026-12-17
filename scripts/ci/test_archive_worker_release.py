@@ -13,6 +13,10 @@ FILES = {
     "import_project_archive_inventory.py", "import_project_document_evidence.py",
     "prepare_archive_project_documents.py", "process_uploaded_archive.py",
     "process_uploaded_archive.php",
+    "import_access_financial_review.py", "import_access_revision_review.py",
+    "import_access_native_candidate.py", "import_access_commercial_review.py",
+    "import_access_structure_review.py", "review_native_calc_candidate.php",
+    "review_uploaded_calc.py",
 }
 
 
