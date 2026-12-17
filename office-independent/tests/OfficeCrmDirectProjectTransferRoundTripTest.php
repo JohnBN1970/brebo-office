@@ -22,14 +22,14 @@ CREATE TABLE office_project_contracts (
 CREATE TABLE office_order_number_series(id INTEGER PRIMARY KEY,calculation_id INTEGER UNIQUE,direct_project_id INTEGER UNIQUE);
 CREATE TABLE office_quotations(id INTEGER,opportunity_id INTEGER,status TEXT);
 CREATE TABLE office_calc_crm_drafts(id INTEGER,opportunity_id INTEGER);
-CREATE TABLE office_commercial_acceptances(opportunity_id INTEGER UNIQUE,quotation_id INTEGER,acceptance_kind TEXT,evidence_document_id INTEGER,accepted_by_operator_id INTEGER,accepted_at TEXT,contract_amount_ex_vat_cents INTEGER,idempotency_key TEXT UNIQUE);
+CREATE TABLE office_commercial_acceptances(opportunity_id INTEGER UNIQUE,quotation_id INTEGER,acceptance_kind TEXT,evidence_document_id INTEGER,evidence_reference TEXT,accepted_by_operator_id INTEGER,accepted_at TEXT,contract_amount_ex_vat_cents INTEGER,idempotency_key TEXT UNIQUE);
 CREATE TABLE office_documents(id INTEGER,original_id INTEGER,lifecycle_status TEXT);
 CREATE TABLE office_document_originals(id INTEGER,sha256 TEXT,byte_size INTEGER);
 CREATE TABLE office_document_contexts(document_id INTEGER,context_type TEXT,context_id TEXT,relation_role TEXT);
 INSERT INTO office_documents VALUES(20,21,'active');
 INSERT INTO office_document_originals VALUES(21,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',100);
 INSERT INTO office_document_contexts VALUES(20,'organization','5','contractual');
-INSERT INTO office_commercial_acceptances VALUES(1,NULL,'direct_order',20,7,CURRENT_TIMESTAMP,12500,'direct-1');
+INSERT INTO office_commercial_acceptances VALUES(1,NULL,'direct_order',20,NULL,7,CURRENT_TIMESTAMP,12500,'direct-1');
 SQL
 );
 $service=new OfficeCrmDirectProjectTransfer($db);
