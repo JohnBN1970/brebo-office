@@ -1,60 +1,45 @@
-# BREBO Office — centraal productie-deployprincipe
+# CompanyControl — centraal productie-releaseprincipe
 
-Status: vastgesteld architectuur- en ontwikkelprincipe.
+Status: vastgesteld architectuurprincipe, technische productie-releasegateway nog niet geverifieerd of aangesloten. Ontwerpbesluit #2485, 13 december 2026.
 
-## Doel
+## Eén ontwikkelstraat, twee omgevingen
 
-BREBO Office gebruikt één centrale, controleerbare productiedeployketen. Modules en features introduceren geen eigen alternatieve Hostinger-deploymethode.
+CompanyControl Sandbox (huidig office-test.brebobv.nl, beoogd ccsb.brebobv.nl) is de ontwikkel- en acceptatieomgeving. CompanyControl (huidig office.brebobv.nl, beoogd cc.brebobv.nl) is de liveproductie. De nieuwe domeinen zijn nog geen geverifieerde runtime-adressen.
 
-## Standaardketen
+De centrale keten is:
 
-featurebranch → pull request → CI/acceptance groen → merge naar `develop` → centrale GitHub Actions productiedeploy → Hostinger → Drupal database-updates → cache rebuild → live smoketest.
+featurebranch → functionele batch/PR → geïntegreerde CI → merge naar develop → bestaande centrale sandboxuitrol → ingelogde functionele acceptatie → immutable releasekandidaat met manifest → afzonderlijke productieaanvraag → onafhankelijke goedkeuring → productie-preflight en back-up → gecontroleerde activering → live healthcheck/acceptatie.
 
-De enige centrale productieworkflow is `.github/workflows/sboffice-deploy-develop.yml` met workflownaam **Deploy BREBO Office Production**.
+Een develop-merge of groene bronpoort is geen toestemming om productie te wijzigen. Het releasepakket moet exact de geteste sandboxbron en expliciet beoordeelde afhankelijkheden bevatten; geen nieuwste develop ophalen bij vrijgave. Migraties en runtime-instellingen krijgen hun eigen geverifieerde plan. Nooit sandboxrecords of testtransportinstellingen naar live kopiëren.
 
-Een wijziging geldt pas als afgerond wanneer alle relevante stappen groen zijn:
+## Historische productieworkflow: geblokkeerd in de bron
 
-1. CI en acceptance checks;
-2. productiedeploy;
-3. Drupal database-updates;
-4. Drupal cache rebuild;
-5. relevante live smoketests.
+De oude workflow `.github/workflows/sboffice-deploy-develop.yml` (Deploy BREBO Office Production) bevat een handmatige develop-dispatch en historische Drupal-archiefroute. De taak is in de quarantainebron onvoorwaardelijk geblokkeerd met `if: ${{ false }}`. Het oude pad is alleen bewaard voor inventarisatie; geen nieuw secretsgebruik, SSH-verbinding, updb, cache rebuild of upload.
 
-Bij een fout stopt de deployment. Automatische rollback wordt als volgende veiligheidslaag toegevoegd.
+De historische configuratie verwees naar `~/domains/brebobv.nl/public_html/sboffice` en de Drupal-webroot `sboffice/web`, met bestaande DEPLOY-secrets. Dit is geen bevestiging van de werkelijke huidige productie-installatie of van de geschiktheid voor de native Office-release. De runtime, toegang en daadwerkelijke workflow- en Environment-instellingen moeten door bevoegde beheerders worden vastgesteld.
 
-## Huidige Hostinger-infrastructuur
+De bronquarantaine is geen garantie dat oudere refs of historische reruns niet meer uitvoerbaar zijn. Vóór productiebediening moet bevoegd repository- en serverbeheer de oude workflow feitelijk uitgeschakeld houden, historische dispatch/rerun-risico's controleren, oude deploymentcredentials intrekken of aantoonbaar beperken, en de beschermde Environment-configuratie en servergrens verifiëren. Deze bronwijziging voert die acties niet uit.
 
-Gebruik de bestaande GitHub repository secrets:
+## Vrijgavevoorwaarden voor de toekomstige centrale gateway
 
-- `DEPLOY_HOST`
-- `DEPLOY_PORT`
-- `DEPLOY_USER`
-- `DEPLOY_SSH_KEY`
+- Exacte immutable release-identiteit (release-* tag, manifesthash en actief geteste SHA); geen dynamische ontwikkelbranch als productiebron.
+- Geverifieerde opgenomen batches, CI, review, functionele acceptatie, migraties, featureflags, website- en appcompatibiliteit.
+- Expliciete aanvraag vanuit de bevoegde bediening, gebonden aan dezelfde manifesthash, afzonderlijke menselijke goedkeurder, geen zelfgoedkeuring of beheerderbypass. Werkelijke branch-/tag-/Environmentbescherming verifiëren voordat de route beschikbaar komt.
+- Beperkte server-side gateway met aparte productie-identiteit, geen productie-SSH- of DB-geheim in Sandbox, geen willekeurige shell vanuit de browser. Idempotentie, concurrency, audit en actuele release-identiteit.
+- Preflight van echte productie, versie, schema/configdrift, gevalideerde back-up van live data/opslag/config en herstelplan. Alleen gecontroleerde migraties; codeactivering en herstel toetsen aan de actuele runtime in een veilige aparte omgeving.
+- Atomaire activering waar de vastgestelde productiearchitectuur dit ondersteunt, kritieke healthchecks, gebruikersacceptatie en beoordeelde rollback zonder verlies van echte bedrijfsgegevens. Geen automatische destructieve downmigraties.
 
-De actuele productie-layout is bewust zonder symlink:
+Gebruik de bestaande centrale ontwikkelstraat; geen module-specifieke productie-deploypipelines. Git blijft de bron voor applicatiecode. De ontwikkelinterface is provider-onafhankelijk; GitHub blijft voorlopig de technische integratieomgeving. Eigen broncodehosting is een afzonderlijke latere migratie.
 
-- Composer/applicatieroot: `~/domains/brebobv.nl/public_html/sboffice`
-- Drupal webroot: `~/domains/brebobv.nl/public_html/sboffice/web`
-- het publieke BREBO Office verkeer wordt door Hostinger naar deze `sboffice/web` webroot geleid.
+De uiteindelijke publicatieknop blijft uitgeschakeld totdat deze voorwaarden aantoonbaar zijn ingevuld. De eerste daadwerkelijke live-release vereist afzonderlijke expliciete toestemming.
 
-Het oude `sboffice_app`-pad en de oude symlink-architectuur zijn vervallen en mogen niet opnieuw als deployvoorwaarde worden geïntroduceerd.
 
-## Regels voor alle BREBO Office-ontwikkeling
+## Uitvoerbare beleidsproef (nog geen releasegateway)
 
-- Geen handmatige productie-release als normale werkwijze.
-- Geen module-specifieke alternatieve deploypipelines wanneer de centrale pipeline volstaat.
-- Nieuwe modules moeten deploybaar zijn via de centrale keten.
-- Module-specifieke acceptance gates mogen bestaan en voeden de centrale releasebeslissing.
-- Productiedeploys moeten reproduceerbaar en via GitHub Actions gelogd zijn.
-- `drush updb -y` en `drush cr` behoren tot de centrale releaseprocedure.
-- Na deploy worden kritieke live routes gecontroleerd; minimaal BREBO Office login/home en relevante gewijzigde modulepagina's.
-- Een mislukte database-update, cache rebuild of smoketest maakt de deployment rood.
-- Secrets worden uitsluitend via GitHub Secrets gebruikt en nooit in repositorybestanden opgeslagen.
-- De centrale workflow bewaart runtime `settings.php` en `services.yml`, gebruikt een deployment archive en exporteert na een geslaagde release de actieve Drupal-configuratie als artifact.
-- De centrale workflow controleert de echte `sboffice/web` webroot en niet een symlinkconstructie.
+`scripts/deployment/companycontrol_release_policy.py` bevat een zuivere, provider-neutrale beslisfunctie voor een Office-only kandidaat. De centrale CI gebruikt uitsluitend fictieve manifesten, observaties en twee fictieve goedkeurders. De componentlijst volgt het huidige VPS-bronpakket: Office, finance-core, mail-core, geselecteerde mail-gatewaycode en archive-worker. Een gekoppelde website-release is bewust niet ondersteund.
 
-## Architectuurprincipe
+De proef bindt de kandidaat, release-tag, livebasisversie, componenthashes, pakkethash, acceptatiehash, opgenomen batches en hashes van migratie-, configuratie-, compatibiliteits-, back-up- en herstelplannen aan één manifestidentiteit. Alle tien bewijsvoorwaarden moeten bevestigd zijn; gewijzigde versies/hashes, ontbrekend of ouder dan vijf minuten runtimebewijs, een dubbele of concurrerende aanvraag, zelfgoedkeuring, onjuiste rollen en een gewijzigde of verlopen goedkeuring blokkeren het plan. De proef geeft zelfs bij volledig groene fixture-invoer altijd `publication_allowed=false` en `actions_executed=0`.
 
-Git is de bron voor applicatiecode; `develop` is de integratiebasis voor productie-uitrol. Hostinger is een deployment target en geen alternatieve bron van waarheid voor applicatiecode.
+De invoer van deze functie is nadrukkelijk **niet** een vertrouwensgrens. Een toekomstige afzonderlijke, bevoegde verifier moet echte identiteiten, rechten, handtekeningen, Git/tagbescherming, bronintegriteit, CI/review, functionele acceptatie, daadwerkelijke runtime, planinhoud en actuele back-up/rollback-bewijzen onafhankelijk vaststellen. Het manifest maakt nog geen daadwerkelijk pakket, de fixture bewijst geen productiecompatibiliteit. De tijdgrenzen in de proef (5 minuten voor observaties, 60 minuten voor goedkeuring) zijn voorlopige veiligheidsdefaults en worden bij de echte gateway beoordeeld. De werkelijke gateway moet een exclusief en duurzaam idempotentieslot nemen, vlak vóór activering opnieuw verifiëren en status/audit teruggeven. Geen browserinvoer rechtstreeks als geverifieerd bewijs gebruiken.
 
-Dit principe geldt BREBO-breed voor alle huidige en toekomstige BREBO Office-modules.
+Er is geen server-, database-, shell-, netwerk- of deploymentaanroep in de beleidsfunctie. Geen liveknop, releasecredential of activering in deze batch.
