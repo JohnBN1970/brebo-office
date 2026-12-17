@@ -14,6 +14,7 @@ use PDO;
 final class OfficeCalcVersionSelection
 {
     public const EXTERNAL_HISTORY = 'external_history';
+    public const EXTERNAL_CONFIRMED = 'external_confirmed';
 
     public static function current(PDO $db,int $nativeCalculationId):?array
     {
