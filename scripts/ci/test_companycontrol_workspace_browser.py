@@ -210,10 +210,10 @@ window.addEventListener('load', () => setTimeout(() => {
     const primary = document.querySelector('nav.project-workspace-nav[aria-label="Projectdossier onderdelen"]');
     const work = document.querySelector('nav.project-workspace-nav.project-work-nav');
     const tiles = [...(primary?.querySelectorAll('a.project-workspace-tile') || [])];
-    const expected = ['Overzicht','Werkvoorbereiding','Uitvoering','Finance','Dossier'];
-    const columns = config.width > 1050 ? 5 : 2;
-    check(tiles.length === 5 && tiles.every((tile,i) => tile.querySelector('.project-workspace-tile-label')?.textContent === expected[i]), 'Five agreed project cards missing or in wrong order');
-    check(primary && getComputedStyle(primary).display === 'grid' && getComputedStyle(primary).gridTemplateColumns.split(' ').length === columns,'Project tiles do not use the responsive five/two column grid');
+    const expected = ['Overzicht','Werkvoorbereiding','Uitvoering','Arbeid','Finance','Dossier'];
+    const columns = config.width > 1050 ? 6 : 2;
+    check(tiles.length === 6 && tiles.every((tile,i) => tile.querySelector('.project-workspace-tile-label')?.textContent === expected[i]), 'Six agreed project cards missing or in wrong order');
+    check(primary && getComputedStyle(primary).display === 'grid' && getComputedStyle(primary).gridTemplateColumns.split(' ').length === columns,'Project tiles do not use the responsive six/two column grid');
     check(tiles.every(tile => visible(tile.querySelector('svg')) && visible(tile.querySelector('small')) && tile.getBoundingClientRect().height >= 85),'Project card icon, description or card height missing');
     check(primary?.querySelectorAll('[aria-current=page]').length === 1,'Project card selection ambiguous');
     check(!!document.querySelector('.project-workspace-heading .project-workspace-status'),'Compact project status header missing');
@@ -251,7 +251,7 @@ window.addEventListener('load', () => setTimeout(() => {
       check(!!grid && getComputedStyle(grid).display==='grid' && getComputedStyle(grid).gridTemplateColumns.split(' ').length===(config.width>650?2:1),'Dashboard card grid not responsive');
       check(!dashboard?.querySelector('[style]'),'Dashboard uses inline CSS');
     } else if (['project-handover','project-packages'].includes(config.fixture)) {
-      check(work?.querySelectorAll('a.project-workspace-tile').length === (config.fixture==='project-handover'?4:6),'Workflow section cards missing');
+      check(work?.querySelectorAll('a.project-workspace-tile').length === (config.fixture==='project-handover'?3:6),'Workflow section cards missing');
       check(work && getComputedStyle(work).display === 'grid' && getComputedStyle(work).gridTemplateColumns.split(' ').length === (config.width > 1050 ? 3 : 2),'Work cards are not the agreed three/two column grid');
       const selected=config.fixture==='project-handover'?'Oplevering':'Werkpakketten en instructies';
       check(work?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent === selected,'Work card selection incorrect');
@@ -312,6 +312,12 @@ window.addEventListener('load', () => setTimeout(() => {
     const singleLine = control.matches('input:not([type=checkbox]):not([type=radio])');
     check(control.scrollWidth <= control.clientWidth + 2 || singleLine || control.matches('select,input[type=checkbox],input[type=radio]'), 'Control content is clipped horizontally: ' + name(control));
     if (singleLine) check(control.scrollHeight <= control.clientHeight + 2, 'Control content is clipped vertically: ' + name(control));
+  }
+  if (config.fixture === 'projects') {
+    const labour = main?.querySelector('#arbeid-kpi');
+    check(visible(labour?.querySelector('.office-main-week-chart')), 'Portfolio labour chart missing');
+    check(labour?.querySelector('a[href*="tab=controle"][href*="week="]'), 'Dashboard has no direct week control link');
+    check(labour?.querySelector('.office-main-chart-scroll')?.getBoundingClientRect().right <= innerWidth + 1, 'Week chart escapes viewport');
   }
   if (config.fixture.startsWith('builder')) {
     check(controls.some(control => control.name === 'name'), 'Dashboard name field missing');
