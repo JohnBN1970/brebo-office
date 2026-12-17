@@ -121,11 +121,14 @@ SQL;
         $pairs=$c['pairs'];
         foreach ($saved as $index=>$row) {
             $original=$pairs[$index]['row'];
+            $prefix=bccomp($original['labour_unit_cost'],'0',4)>0?'L':'M';
+            self::require((int)$row['sort_order']===$index+1&&$row['parent_id']===null
+                &&$row['code']===$prefix.':ext-'.($index+1),'Native regelidentiteit gewijzigd.');
             foreach (['line_type','description','unit','source_details','calc_labor_driver'] as $key)
                 self::require($row[$key]===$original[$key],'Native bronveld wijkt af na opslag.');
             foreach (['quantity',...array_values(OfficeCalcLineRules::COSTS),'calc_labor_norm','calc_labor_hours','calc_labor_hourly_rate'] as $key) {
                 if ($original[$key]===null) self::require($row[$key]===null,'Native nullwaarde gewijzigd.');
-                else self::require($row[$key]!==null&&bccomp((string)$row[$key],$original[$key],8)===0,'Native precisie gewijzigd.');
+                else self::require($row[$key]!==null&&bccomp((string)$row[$key],$original[$key],24)===0,'Native precisie gewijzigd.');
                 $row[$key]=$original[$key]; // validated exact representation; PDO may omit trailing zeroes in fixtures
             }
             $pairs[$index]['row']=$row;
@@ -187,6 +190,7 @@ SQL;
             $c=$r['candidate'];
             self::require(($c['contract']??null)==='office-calc-access-native-candidate-v1'
                 &&($c['mapping_version']??null)==='access-v29-simple-direct-candidate-v1'
+                &&($c['rate_scope']??null)==='file_level_candidate_only'
                 &&($c['unprojected_data_ordinals']??null)===[]
                 &&is_array($c['pairs']??null)&&($c['source_row_count']??null)===count($c['pairs']),
                 'Onvolledige bronprojectie mag niet worden opgeslagen.');
