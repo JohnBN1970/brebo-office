@@ -72,6 +72,14 @@ def _candidate(tables, digest):
     for table in ("data", "staart", "uren"):
         require(all(r["docnr"] == doc for r in tables[table]), "core_document_scope_unresolved")
     require(not tables["uittrekstaten"], "quantity_reference_mapping_required")
+    # Some v29 exports have no rekenstring column at all. The verified
+    # CSV reader checks the full header and row shape; distinguish that
+    # source layout from a missing value in an otherwise present column.
+    # Other references still require explicit empty/NULL values, and any
+    # populated formula remains unsupported. Never infer a formula.
+    formula_columns = {"rekenstring" in row for row in tables["data"]}
+    require(len(formula_columns) == 1, "inconsistent_formula_column")
+    formula_column_present = True in formula_columns
     require(scope["table_scope"]["tarieven"]["distinct_nonempty_docnr"] == 1
             and not scope["table_scope"]["tarieven"]["missing_docnr"]
             and not scope["duplicate_rate_groups"]
@@ -110,7 +118,8 @@ def _candidate(tables, digest):
                     ("materieel", "onderaanneming", "stelpost", "vastbedrag")),
                 "special_cost_class_mapping_required")
         require(all(row.get(k) in ("", NULL) for k in
-                    ("recref", "objref", "usref", "celref", "postsoort", "rekenstring")),
+                    ("recref", "objref", "usref", "celref", "postsoort"))
+                and (not formula_column_present or row.get("rekenstring") in ("", NULL)),
                 "complex_rule_mapping_required")
         require(all(number(row, k, True) == 0 for k in
                     ("usaantal", "elaantal", "verbruik", "tarief", "procent",
@@ -173,6 +182,7 @@ def _candidate(tables, digest):
         "source_row_count": len(tables["data"]),
         "unprojected_data_ordinals": nonfinancial_ordinals,
         "rate_scope": "file_level_candidate_only",
+        "source_rekenstring_column_present": formula_column_present,
         "source_identity_verified": False, "source_rule_semantics_verified": False,
         "commercial_reconciled": False,
         "canonical_import_performed": False, "import_approved": False,
@@ -205,6 +215,7 @@ def summary(report):
             "priced_candidate_rows": len(report["pairs"]),
             "unprojected_source_rows": len(report["unprojected_data_ordinals"]),
             "source_commercial_trace_attached": "source_commercial_evidence" in report,
+            "source_rekenstring_column_present": report["source_rekenstring_column_present"],
             "commercial_reconciled": False, "source_identity_verified": False,
             "canonical_import_performed": False, "import_approved": False}
 
@@ -234,3 +245,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
