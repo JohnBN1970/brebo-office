@@ -659,7 +659,8 @@ class ExternalStructureTests(unittest.TestCase):
                         structure_review.structure(tables, "a"*64)
 
 
-    def test_verified_package_structure_and_financial_candidate(self):
+    def _checked_private_package(self, verify_native=False):
+
         import copy
         import csv
         import hashlib
@@ -755,6 +756,48 @@ class ExternalStructureTests(unittest.TestCase):
                                       capture_output=True, text=True, timeout=30)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertEqual(json.loads(proc.stdout), structure_review.summary(result))
+            if verify_native:
+                checker = Path(__file__).resolve().parents[1] / "calc/review_native_calc_candidate.php"
+                def check(payload):
+                    return subprocess.run(["php", str(checker)], input=json.dumps(payload),
+                                          capture_output=True, text=True, timeout=30)
+                accepted = check(result)
+                self.assertEqual(accepted.returncode, 0, accepted.stderr)
+                output = json.loads(accepted.stdout)
+                self.assertEqual(output["status"], "direct_costs_hours_reconciled_only")
+                self.assertEqual(output["line_count"], 7)
+                self.assertEqual(output["structure_record_inventory"], {
+                    "record_count": 55, "record_kinds": structure_review.summary(result)["record_kinds"],
+                })
+                self.assertTrue(output["structure_record_inventory_checked"])
+                self.assertTrue(output["source_commercial_trace_attached"])
+                self.assertFalse(output["structure_semantics_verified"])
+                self.assertFalse(output["import_approved"])
+                self.assertNotIn("PRIVATE", accepted.stdout)
+                self.assertNotIn(manifest["source"]["sha256"], accepted.stdout)
+                for mutate in (
+                    lambda p: p.update(source_sha256="b"*64),
+                    lambda p: p.pop("source_manifest_sha256"),
+                    lambda p: p.update(import_approved=True),
+                    lambda p: p["records"].pop(),
+                    lambda p: p["records"][1].update(ordinal=1),
+                    lambda p: p["records"][1].update(parent_ordinal=55),
+                    lambda p: p["records"][2].update(kind="nonfinancial_leaf_candidate"),
+                    lambda p: p["source_records"][0].update(rectype="08"),
+                    lambda p: p["source_records"][2].update(omschrijving="different"),
+                    lambda p: p["source_records"][3].update(prijs="1e-24"),
+                    lambda p: p["source_records"][3].update(volgnr=p["source_records"][2]["volgnr"]),
+                    lambda p: p["native_candidate"]["unprojected_data_ordinals"].pop(),
+                    lambda p: p["native_candidate"]["pairs"][0].update(source_key="data:1"),
+                    lambda p: p["native_candidate"]["pairs"][0]["row"].update(material_unit_cost="9.0000"),
+                    lambda p: p["native_candidate"].pop("source_commercial_evidence"),
+                ):
+                    bad = copy.deepcopy(result)
+                    mutate(bad)
+                    rejected = check(bad)
+                    self.assertNotEqual(rejected.returncode, 0)
+                    self.assertEqual(rejected.stdout, "")
+                    self.assertNotIn("PRIVATE", rejected.stderr)
             # Tampering anywhere in the original package cannot be accepted.
             exported = package / next(x["file"] for x in manifest["tables"] if x["table"] == "data")
             exported.chmod(0o600)
@@ -767,6 +810,12 @@ class ExternalStructureTests(unittest.TestCase):
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertNotIn("PRIVATE", proc.stderr)
                 self.assertEqual(proc.stdout, "")
+
+    def test_verified_package_structure_and_financial_candidate(self):
+        self._checked_private_package()
+
+    def test_verified_package_combined_native_gate(self):
+        self._checked_private_package(verify_native=True)
 
 
 if __name__ == "__main__":
