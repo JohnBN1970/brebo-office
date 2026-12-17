@@ -203,7 +203,9 @@ if (!is_string($previewScript) || !str_contains($previewScript, "brebo-office-ro
     || !str_contains($previewScript, "picker.addEventListener('change'")
     || !str_contains($previewScript, 'Voorbeeld: ')
     || !str_contains($out, 'id="office-role-preview"')
-    || !str_contains($out, 'id="office-role-preview-status"')) {
+    || !str_contains($out, 'id="office-role-preview-status"')
+    || !str_contains($out, 'data-office-nav-area="projecten"')
+    || !str_contains($out, 'value="RL-007" data-office-preview-groups="werkplek,directie,projecten,bedrijfsvoering,informatie"')) {
     throw new RuntimeException('Role preview selection is not wired to visible Office-test UI');
 }
 if (str_contains($out, '<script>(function(){document.addEventListener("DOMContentLoaded",function(){var picker=')) {

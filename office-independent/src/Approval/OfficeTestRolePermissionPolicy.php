@@ -32,6 +32,33 @@ final class OfficeTestRolePermissionPolicy {
     ];
     public static function roles(): array { return self::ROLES; }
 
+    /**
+     * Suggested menu focus, not a permission matrix. Only already authorized
+     * navigation groups can be displayed. Null means no filtering.
+     */
+    public static function previewGroups(string $role): ?array {
+        return match ($role) {
+            'medewerker'=>['werkplek','projecten','informatie'],
+            'RL-002'=>['werkplek','sales','relaties','gebouwen','projecten','resources','bedrijfsvoering','werkbanken','informatie','kennis'],
+            'RL-003'=>['werkplek','gebouwen','projecten','resources','informatie','kennis'],
+            'RL-004'=>['werkplek','gebouwen','projecten','resources','bedrijfsvoering','werkbanken','informatie'],
+            'RL-005'=>['werkplek','sales','relaties','resources','bedrijfsvoering','werkbanken','informatie'],
+            'RL-006'=>['werkplek','gebouwen','projecten','werkbanken','informatie','kennis'],
+            'RL-007'=>['werkplek','directie','projecten','bedrijfsvoering','informatie'],
+            'RL-008'=>['werkplek','relaties','bedrijfsvoering','informatie'],
+            'RL-009'=>['werkplek','directie','relaties','informatie'],
+            'RL-010'=>['werkplek','projecten','resources','informatie'],
+            'RL-011'=>['werkplek','sales','relaties','projecten','bedrijfsvoering','informatie'],
+            'RL-012'=>['werkplek','relaties','gebouwen','projecten','werkbanken','informatie','kennis'],
+            'RL-013'=>['werkplek','relaties','gebouwen','projecten','informatie'],
+            'RL-014'=>['werkplek','werkbanken','informatie','kennis','innovatie'],
+            'RL-015'=>['werkplek','directie','informatie','kennis','innovatie'],
+            'RL-016'=>['werkplek','directie','sales','relaties','projecten','informatie','kennis'],
+            'admin'=>['werkplek','informatie','kennis'],
+            default=>null,
+        };
+    }
+
     /** "yes" is expected workflow privilege; "no" is outside role scope.
      * "actual" has no role policy: it is determined by database grants.
      */

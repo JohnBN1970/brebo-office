@@ -55,10 +55,19 @@
       const option = picker.options[picker.selectedIndex];
       const label = option ? option.textContent.trim() : 'Eigen account';
       document.body.dataset.officePreviewRole = picker.value;
+      const groups = document.querySelectorAll('.office-global-nav-v2 [data-office-nav-area]');
+      const focus = option?.dataset.officePreviewGroups || '*';
+      const filter = picker.value !== 'actual' && focus !== '*';
+      const areas = new Set(focus.split(','));
+      for (const group of groups) {
+        // Keep the current route visible; never add links or alter authorization.
+        group.hidden = filter && !areas.has(group.dataset.officeNavArea)
+          && !group.querySelector('[aria-current="page"]');
+      }
       status.textContent = picker.value === 'actual'
         ? 'Eigen account · werkelijke rechten'
-        : 'Voorbeeld: ' + label + ' · rechten ongewijzigd';
-      status.title = 'Voorbeeldweergave; geen wijziging van toegangsrechten';
+        : 'Voorbeeld: ' + label + (groups.length ? (filter ? ' · menufocus' : ' · volledig menu') : ' · geen menufilter op deze pagina') + ' · rechten ongewijzigd';
+      status.title = 'Functiegerichte menufocus op bestaande toegang; geen wijziging van toegangsrechten';
       status.setAttribute('data-office-preview-active', String(picker.value !== 'actual'));
     };
     const restore = () => {
