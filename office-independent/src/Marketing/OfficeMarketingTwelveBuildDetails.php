@@ -101,6 +101,53 @@ final class OfficeMarketingTwelveBuildDetails
         return $html.'</div>';
     }
 
+    /** Project context from the same validated snapshot, without rendering documents. */
+    public static function renderProject(array $data, bool $leadView=false): string
+    {
+        $state=$data['state']??'unavailable';
+        $html='<section'.($leadView?'':' id="mk-provider-project"').' class="mk-panel" data-project-state="'.self::h($state).'"><h2>Project- en aanvraaggegevens</h2>';
+        if($state!=='available'){
+            $message=match($state){
+                'unverified'=>'De brongegevens zijn nog niet geverifieerd.',
+                'not_synced'=>'De projectgegevens zijn nog niet opgehaald bij 12Build.',
+                'stale'=>'De aanvraag is gewijzigd. Wacht op actualisering van de projectgegevens.',
+                default=>'De projectgegevens zijn tijdelijk niet beschikbaar.',
+            };
+            return $html.'<p class="mk-empty">'.self::h($message).'</p></section>';
+        }
+        $invitation=$data['payload']['invitation'];$project=$invitation['project'];$contractor=$invitation['contractor'];
+        $html.='<p class="mk-note">Laatste detailophaling: '
+            .self::h($data['fetched_at']).' UTC. Opgeslagen leesmoment, geen live verbindingscontrole.</p>'
+            .self::fields(['Opdrachtgever'=>$project['client'],'Projectnaam'=>$project['name'],'Projectnummer'=>$project['number'],
+                'Projectadres'=>$project['address'],'Postcode'=>$project['zip'],'Plaats'=>$project['city'],'Land'=>$project['countryCode'],
+                'Werkpakket'=>$invitation['messageGroup'],'Fase'=>$invitation['phase'],'Status (12Build)'=>$invitation['status'],
+                'Deadline'=>self::date($invitation['deadlineDate']),'Reden / broninformatie'=>$invitation['reason'],
+                'Geplande start'=>$project['plannedStart'],'Geplande oplevering'=>$project['plannedComplete'],'Projectmanager'=>$project['manager'],
+                'Architect'=>$project['architect'],'Constructeur'=>$project['constructor'],'Calculator'=>$project['calculator'],
+                'Inkoper'=>$project['purchaser'],'Planner'=>$project['planner'],'Sector'=>$project['buildingSector'],
+                'Activiteit'=>$project['buildingActivity'],'Functie'=>$project['buildingFunction']])
+            .'<details class="office-form-optional mk-provider-secondary"'.($leadView?' open':'').'><summary>Aannemer (bron)</summary>'.self::fields(['Naam'=>$contractor['name'],'KvK'=>$contractor['cocNumber'],'Telefoon'=>$contractor['phone'],
+                'Website'=>$contractor['website'],'Adres'=>$contractor['address'],'Postcode'=>$contractor['zip'],'Plaats'=>$contractor['city'],
+                'Land'=>$contractor['countryCode']]).'</details>';
+        if($leadView){
+            // A message sender is a source contact, not necessarily the client or verified CRM contact.
+            $contacts=[];
+            foreach($data['payload']['communication'] as $message){
+                $sender=$message['sender'];
+                if(!array_filter($sender,static fn($value):bool=>is_string($value)&&trim($value)!==''))continue;
+                $fields=['Bedrijf'=>$message['companyName'],'Afzender'=>$sender['contactName'],'E-mail'=>$sender['email'],
+                    'Telefoon'=>$sender['phone'],'Mobiel'=>$sender['mobile']];
+                $contacts[serialize($fields)]=$fields;
+            }
+            if($contacts!==[]){
+                $html.='<details class="office-form-optional mk-provider-secondary" open><summary>Contactpersonen uit correspondentie ('.count($contacts).')</summary>';
+                foreach($contacts as $fields)$html.=self::fields($fields);
+                $html.='</details>';
+            }
+        }
+        return $html.'</section>';
+    }
+
     public static function render(array $data, bool $documentsOnly=false): string
     {
         $state=$data['state']??'unavailable';
@@ -115,22 +162,11 @@ final class OfficeMarketingTwelveBuildDetails
                 .'<p class="mk-empty">'.self::h($message).'</p></section><section class="mk-panel" data-communication-state="'.self::h($state).'">'
                 .'<h2>Correspondentie</h2><p class="mk-empty">'.self::h($message).'</p></section>';
         }
-        $payload=$data['payload'];$invitation=$payload['invitation'];$project=$invitation['project'];$contractor=$invitation['contractor'];
+        $payload=$data['payload'];
         $fileUrl=is_callable($data['file_url']??null)?$data['file_url']:null;
         $html='';
         if (!$documentsOnly) $html='<nav class="mk-actions mk-provider-detail-nav" aria-label="Aanvraagonderdelen"><a href="#mk-provider-project">Projectgegevens</a><a href="#mk-provider-documents">Documenten ('.count($payload['documents']).')</a><a href="#mk-provider-communication">Correspondentie ('.count($payload['communication']).')</a></nav>'
-            .'<section id="mk-provider-project" class="mk-panel"><h2>Project- en aanvraaggegevens</h2><p class="mk-note">Laatste detailophaling: '
-            .self::h($data['fetched_at']).' UTC. Opgeslagen leesmoment, geen live verbindingscontrole.</p>'
-            .self::fields(['Werkpakket'=>$invitation['messageGroup'],'Fase'=>$invitation['phase'],'Deadline'=>self::date($invitation['deadlineDate']),
-                'Reden / broninformatie'=>$invitation['reason'],'Projectnummer'=>$project['number'],'Geplande start'=>$project['plannedStart'],
-                'Geplande oplevering'=>$project['plannedComplete'],'Opdrachtgever'=>$project['client'],'Projectmanager'=>$project['manager'],
-                'Architect'=>$project['architect'],'Constructeur'=>$project['constructor'],'Calculator'=>$project['calculator'],
-                'Inkoper'=>$project['purchaser'],'Planner'=>$project['planner'],'Sector'=>$project['buildingSector'],
-                'Activiteit'=>$project['buildingActivity'],'Functie'=>$project['buildingFunction'],'Projectadres'=>$project['address'],
-                'Postcode'=>$project['zip'],'Plaats'=>$project['city'],'Land'=>$project['countryCode']])
-            .'<details class="office-form-optional mk-provider-secondary"><summary>Aannemer (bron)</summary>'.self::fields(['Naam'=>$contractor['name'],'KvK'=>$contractor['cocNumber'],'Telefoon'=>$contractor['phone'],
-                'Website'=>$contractor['website'],'Adres'=>$contractor['address'],'Postcode'=>$contractor['zip'],'Plaats'=>$contractor['city'],
-                'Land'=>$contractor['countryCode']]).'</details></section>';
+            .self::renderProject($data);
         $html.='<section'.($documentsOnly?'':' id="mk-provider-documents"').' class="mk-panel mk-intake" data-documents-state="available"><h2>Projectdocumenten ('.count($payload['documents']).')</h2>'
             .'<p class="mk-note">Open een bestandsgroep om de documenten te zien. Gegroepeerd op opgeslagen bestandstype; bronmappen en bestandsdatums zijn nog niet geverifieerd. Bestandsinhoud wordt niet permanent gekopieerd. '
             .($fileUrl!==null?'Openen haalt het bestand uitsluitend op ter inzage.':'Openen volgt na verificatie van de downloadroute.').'</p>'
