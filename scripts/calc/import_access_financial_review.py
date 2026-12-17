@@ -138,8 +138,10 @@ def _diagnostic(tables):
         direct += q * cost
         hours += q * norm
 
-    source_parts = {k: number(base, k, True) for k in COMPONENTS}
-    checks = {k: rounded(parts[k]) == rounded(source_parts[k]) for k in COMPONENTS}
+    # The v29 tail has no separate fixed-cost column. Never fabricate one.
+    source_parts = {k: number(base, k, True) for k in COMPONENTS if k != "vastbedrag"}
+    checks = {k: rounded(parts[k]) == rounded(source_parts[k]) for k in source_parts}
+    checks["no_unrepresented_fixed_cost"] = parts["vastbedrag"] == 0
     checks["direct"] = rounded(direct) == rounded(number(base, "totaal"))
     checks["component_sum"] = rounded(sum(parts.values())) == rounded(direct)
     checks["source_component_sum"] = rounded(sum(source_parts.values())) == rounded(number(base, "totaal"))
