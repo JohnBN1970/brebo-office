@@ -17,6 +17,27 @@ final class OfficeCalcOrderedTailInput
         return (int)bcmul($value,'100',0);
     }
 
+    /** Display exact stored basis points / cents in the same Dutch editor. */
+    public static function formRows(array $rules):array
+    {
+        $rows=[];
+        foreach($rules as $rule){
+            if(!is_array($rule))throw new DomainException('Ongeldig opgeslagen staartblad.');
+            $row=$rule;
+            foreach(['basis_points'=>'percentage','amount_cents'=>'amount'] as $source=>$target){
+                if(array_key_exists($source,$rule)){
+                    if(!is_int($rule[$source]))throw new DomainException('Ongeldig opgeslagen bedrag.');
+                    $row[$target]=str_replace('.',',',bcdiv((string)$rule[$source],'100',2));
+                    unset($row[$source]);
+                }
+            }
+            $rows[]=$row;
+        }
+        // Reject malformed or non-roundtrippable data before rendering.
+        if(self::rules($rows)!==$rules)throw new DomainException('Ongeldig opgeslagen staartblad.');
+        return $rows;
+    }
+
     public static function rules(array $rows): array
     {
         if(!array_is_list($rows)||count($rows)>50)throw new DomainException('Maximaal 50 staartregels per voorvertoning.');
