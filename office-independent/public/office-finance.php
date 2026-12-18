@@ -187,6 +187,20 @@ try {
     if (!is_array($record) || ($record['id'] ?? '') !== $draftId || ($record['operator_id'] ?? null) != $operator->operatorId) throw new \OutOfBoundsException();
     $draftLock=\Brebo\Office\Finance\OfficeFinanceDraftExtraction::lock($root,$draftId);
     $record=\Brebo\Office\Finance\OfficeFinanceDraftExtraction::record($root,$draftId,(string)$operator->operatorId);
+    $registration = new \Brebo\Office\Finance\OfficeFinanceNativeRegistration($db);
+    if (($_POST['action'] ?? '') === 'register_native') {
+      if (($_POST['confirm_original_eur'] ?? '') !== '1' || !is_string($_POST['review_token'] ?? null)) throw new \DomainException();
+      try {
+        $invoiceId = $registration->registerLocked((string)$operator->operatorId,$root,$draftId,$_POST['review_token']);
+      } catch (\InvalidArgumentException $error) {
+        header('Location: '.\Brebo\Office\Intake\OfficeMount::route('finance/concept',['id'=>$draftId,'registration'=>'blocked']),true,303);exit;
+      }
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::route('finance/dossier',['id'=>$invoiceId]),true,303);exit;
+    }
+    if (\Brebo\Office\Finance\OfficeFinanceNativeSourceSchema::available($db)
+        && $registration->registeredId((string)$operator->operatorId,$record)!==null) {
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::route('finance/concept',['id'=>$draftId]),true,303);exit;
+    }
     if (($_POST['action'] ?? '') === 'extract') {
       try {
         \Brebo\Office\Finance\OfficeFinanceDraftExtraction::extractLocked($root,$record,\Brebo\Office\Finance\OfficeFinanceDraftExtraction::transport(...));
@@ -511,6 +525,26 @@ try {
     $data['draft']['review_lines'] = $record['review_lines'] ?? null;
     $data['draft']['script_nonce'] = $financeScriptNonce;
     $data['draft']['office_project_id'] = $record['office_project_id'] ?? null;
+    $data['draft']['registration_available'] = false;
+    if (\Brebo\Office\Finance\OfficeFinanceNativeSourceSchema::available($db)) {
+      $registration = new \Brebo\Office\Finance\OfficeFinanceNativeRegistration($db);
+      $registered = $registration->registeredId((string)$operator->operatorId,$record);
+      if ($registered !== null) {
+        $data['draft']['registered'] = true;
+        try {
+          (new \Brebo\Office\Finance\OfficeFinanceDraftRegister($db))->findVisible((string)$operator->operatorId,$registered);
+          $data['draft']['registered_invoice_id'] = $registered;
+        } catch (\DomainException|\OutOfBoundsException $ignored) {}
+      } elseif ($access->allows('draft_edit')) {
+        $data['draft']['registration_available'] = true;
+        if (($record['status'] ?? '') === 'manual_review_complete'
+          && (string)($record['reviewed_by'] ?? '') === (string)$operator->operatorId
+          && isset($projectChoices[(int)($record['office_project_id'] ?? 0)])
+          && \Brebo\Office\Finance\OfficeFinanceDraftCompleteness::isComplete($record)) {
+          $data['draft']['review_token'] = \Brebo\Office\Finance\OfficeFinanceNativeRegistration::reviewToken($record);
+        }
+      }
+    }
 
     $data['draft']['imported_duplicate_candidates'] = $number === '' ? [] :
       (new \Brebo\Office\Finance\OfficeFinanceApplication(
