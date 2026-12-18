@@ -62,7 +62,12 @@ final class OfficeLeadQualificationReview
     {
         if (($data['fit']??'')==='no') return 'Afwijzing overwegen — dienstverlening of capaciteit past niet. Medewerker beslist.';
         if (($data['fit']??'')!=='yes'||OfficeLeadQualification::services($data)===[]||empty($data['scope'])||empty($data['location'])||empty($data['planning'])||in_array($data['customer_type']??'unknown',['unknown',''],true)) return 'Informatie opvragen — essentiële intakegegevens ontbreken.';
-        return 'Passend op basis van de ingevulde intake. Medewerker beoordeelt eventuele kredietsignalen afzonderlijk.';
+        $cir=$data['cir_status']??'unknown'; $debtt=$data['debtt_status']??'unknown';
+        if (in_array($cir,['hit','uncertain','unavailable'],true)) return 'Inhoudelijk passend, maar er is een zakelijk kredietsignaal of de controle is onzeker/niet beschikbaar. Beoordeel dit handmatig; geen automatische afwijzing.';
+        if ($debtt==='requested'||$debtt==='unavailable') return 'Inhoudelijk passend; de tweede-lijns Debtt-controle is nog niet afgerond of niet beschikbaar. Beoordeel handmatig voordat verplichtingen worden aangegaan.';
+        if ($debtt==='completed') return 'Inhoudelijk passend; de handmatige Debtt-uitkomst is vastgelegd en vraagt menselijke beoordeling.';
+        if ($cir==='no_hit') return 'Passend op basis van de ingevulde intake. CIR gaf geen treffer; dat is geen bewijs van kredietwaardigheid. Medewerker beslist.';
+        return 'Passend op basis van de ingevulde intake. Medewerker beslist.';
     }
     public static function leadFingerprint(PDO $db,int $leadId): string
     {
@@ -93,7 +98,7 @@ final class OfficeLeadQualificationReview
         if(getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled'){
             $q=$db->query("SELECT a.opportunity_id,a.contract_amount_ex_vat_cents FROM office_commercial_acceptances a JOIN office_crm_opportunities o ON o.id=a.opportunity_id WHERE o.currency='EUR' AND o.stage='won' ORDER BY a.accepted_at DESC");
             foreach($q as $r){$id=(int)$r['opportunity_id'];$v=(string)$r['contract_amount_ex_vat_cents'];if(isset($matches[$id])&&!isset($amounts[$id])&&preg_match('/^[1-9][0-9]{0,13}$/D',$v)){$amounts[$id]=(int)$v;$source[$id]='contract';}}
-            $q=$db->query("SELECT q.opportunity_id,v.snapshot_json,v.snapshot_sha256 FROM office_quotations q JOIN office_quotation_versions v ON v.quotation_id=q.id AND v.version=q.version JOIN office_quotation_budget_bindings b ON b.quotation_id=q.id AND b.quotation_version=v.version AND b.opportunity_id=q.opportunity_id WHERE q.status IN ('approved','sent','accepted') AND q.approved_by IS NOT NULL AND q.approved_at IS NOT NULL ORDER BY q.id DESC");
+            $q=$db->query("SELECT q.opportunity_id,v.snapshot_json,v.snapshot_sha256 FROM office_quotations q JOIN office_crm_opportunities o ON o.id=q.opportunity_id AND o.stage='won' AND o.currency='EUR' JOIN office_quotation_versions v ON v.quotation_id=q.id AND v.version=q.version JOIN office_quotation_budget_bindings b ON b.quotation_id=q.id AND b.quotation_version=v.version AND b.opportunity_id=q.opportunity_id WHERE q.status='accepted' AND q.approved_by IS NOT NULL AND q.approved_at IS NOT NULL ORDER BY q.id DESC");
             foreach($q as $r){$id=(int)$r['opportunity_id'];if(!isset($matches[$id])||isset($amounts[$id]))continue;
                 $raw=(string)$r['snapshot_json'];if(!hash_equals(hash('sha256',$raw),(string)$r['snapshot_sha256']))continue;
                 $s=json_decode($raw,true);$v=(string)($s['amount_ex_vat_cents']??'');if(($s['currency']??'')==='EUR'&&preg_match('/^[1-9][0-9]{0,13}$/D',$v)){$amounts[$id]=(int)$v;$source[$id]='calc';}
@@ -109,7 +114,7 @@ final class OfficeLeadQualificationReview
                 $acl.=" OR (d.project_id IS NOT NULL AND (c.office_project_id IS NULL OR c.office_project_id=d.project_id) AND EXISTS (SELECT 1 FROM office_calc_crm_acceptance_transfers t WHERE t.office_project_id=d.project_id AND t.crm_opportunity_id=d.opportunity_id AND t.calculation_id=d.calculation_id) AND EXISTS (SELECT 1 FROM office_project_memberships m WHERE m.project_id=d.project_id AND m.operator_id=? AND m.permission IN ('read','manage')))";
                 $params[]=$actor;
             }
-            $q=$db->prepare("SELECT d.opportunity_id,s.version_id FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN office_calc_external_version_sources s ON s.calculation_id=c.id WHERE s.confirmed_by IS NOT NULL AND (".$acl.") ORDER BY s.modified_at_utc DESC,s.version_id DESC");
+            $q=$db->prepare("SELECT d.opportunity_id,s.version_id FROM office_calc_crm_drafts d JOIN office_crm_opportunities o ON o.id=d.opportunity_id AND o.stage='won' AND o.currency='EUR' JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN office_calc_external_version_sources s ON s.calculation_id=c.id WHERE s.confirmed_by IS NOT NULL AND (".$acl.") ORDER BY s.modified_at_utc DESC,s.version_id DESC");
             $q->execute($params);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
             $db->beginTransaction();
             try {
