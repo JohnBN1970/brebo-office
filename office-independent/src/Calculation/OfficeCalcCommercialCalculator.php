@@ -27,6 +27,79 @@ final class OfficeCalcCommercialCalculator
         return intdiv($cents * $basisPoints + 5000, 10000);
     }
 
+    /** Ordered native tail preview over exact canonical cost components.
+     * Each row changes the running sale once, or records a non-additive
+     * subtotal/note. No legacy AK/risk/profit or margin is added implicitly.
+     * Storage, authorization and quotation snapshot activation are separate.
+     */
+    public function calculateOrderedTail(array $components, array $rules): array
+    {
+        $costKinds=['labor','material','equipment','subcontract','other'];
+        if(count($components)!==count($costKinds)||!array_is_list($rules)||count($rules)>250)
+            throw new \InvalidArgumentException('Ongeldige staartopbouw.');
+        $direct=0;
+        foreach($costKinds as $kind){
+            $amount=$components[$kind]??null;
+            if(!is_int($amount)||$amount<0)throw new \InvalidArgumentException('Ongeldige kostensoort.');
+            $direct=self::add($direct,$amount);
+        }
+        $running=$direct;$seen=[];$checkpoints=[];$rows=[];
+        foreach($rules as $rule){
+            if(!is_array($rule))throw new \InvalidArgumentException('Ongeldige staartregel.');
+            $id=$rule['id']??null;$type=$rule['type']??null;$label=$rule['label']??null;
+            if(!is_string($id)||!preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,39}$/D',$id)||isset($seen[$id])
+                ||!is_string($label)||trim($label)===''||strlen($label)>400
+                ||!in_array($type,['percentage','fixed','subtotal','note'],true))
+                throw new \InvalidArgumentException('Ongeldige of dubbele staartregel.');
+            $seen[$id]=true;
+            $allowed=['id','type','label'];
+            $basis=null;$delta=0;
+            if($type==='percentage'){
+                $allowed=array_merge($allowed,['basis','basis_points']);
+                $rate=$rule['basis_points']??null;
+                if(!is_int($rate)||$rate < -10000||$rate > 10000)
+                    throw new \InvalidArgumentException('Ongeldig opslagpercentage.');
+                switch($rule['basis']??null){
+                    case 'direct':
+                        $basis=$direct;break;
+                    case 'running':
+                        $basis=$running;break;
+                    case 'components':
+                        $allowed[]='components';
+                        $selected=$rule['components']??null;
+                        if(!is_array($selected)||!array_is_list($selected)||$selected===[])
+                            throw new \InvalidArgumentException('Kies minstens één kostensoort.');
+                        $basis=0;$used=[];
+                        foreach($selected as $kind){
+                            if(!is_string($kind)||!in_array($kind,$costKinds,true)||isset($used[$kind]))
+                                throw new \InvalidArgumentException('Ongeldige of dubbele grondslag.');
+                            $used[$kind]=true;$basis=self::add($basis,$components[$kind]);
+                        }
+                        break;
+                    case 'subtotal':
+                        $allowed[]='subtotal_id';
+                        $ref=$rule['subtotal_id']??null;
+                        if(!is_string($ref)||!isset($checkpoints[$ref]))
+                            throw new \InvalidArgumentException('Kies een eerder subtotaal.');
+                        $basis=$checkpoints[$ref];break;
+                    default:
+                        throw new \InvalidArgumentException('Onbekende grondslag.');
+                }
+                $delta=self::percent($basis,abs($rate))*($rate<0?-1:1);
+            }elseif($type==='fixed'){
+                $allowed[]='amount_cents';$delta=$rule['amount_cents']??null;
+                if(!is_int($delta))throw new \InvalidArgumentException('Ongeldig vast bedrag.');
+            }
+            if(array_diff(array_keys($rule),$allowed)!==[])
+                throw new \InvalidArgumentException('Onbekende velden in staartregel.');
+            $running=self::add($running,$delta);
+            if($running<0)throw new \InvalidArgumentException('Verkoopwaarde mag niet negatief worden.');
+            if($type==='subtotal')$checkpoints[$id]=$running;
+            $rows[]=['rule'=>$rule,'basis_cents'=>$basis,'delta_cents'=>$delta,'running_cents'=>$running];
+        }
+        return ['components'=>$components,'direct_cents'=>$direct,'rows'=>$rows,'sale_cents'=>$running];
+    }
+
     public function calculate(array $defaults, array $recipes, int $adjustmentCents = 0, string $method = 'tail_costs', int $marginBasisPoints = 0): array
     {
         foreach (['ak', 'risk', 'profit'] as $key) {
