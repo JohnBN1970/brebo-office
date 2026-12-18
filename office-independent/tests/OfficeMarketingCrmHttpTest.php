@@ -264,6 +264,44 @@ try {
     [$status,$unavailable]=$request('/office-test/crm/aanvragen/detail?id=101');
     $must($status===200 && str_contains($unavailable,'Intakeherkomst tijdelijk niet beschikbaar.') && !str_contains($unavailable,'Nog geen gecontroleerde bronaanvraag'),'Missing source disguised as empty attribution');
     $db->exec('ALTER TABLE unavailable_attribution RENAME TO office_intake_attribution');
+    if ($mysql) {
+        // Qualification extension uses the real CRM detail/convert handler on
+        // the existing loopback MariaDB acceptance fixture, not a live database.
+        $db->exec("ALTER TABLE office_crm_relations ADD relation_kind VARCHAR(20), ADD legal_name VARCHAR(255), ADD chamber_of_commerce VARCHAR(20), ADD country_code VARCHAR(2), ADD phone VARCHAR(50)");
+        $db->exec("UPDATE office_crm_relations SET relation_kind='company',legal_name='Fictieve BV',chamber_of_commerce='12345678',country_code='NL' WHERE id=71");
+        $db->exec("CREATE TABLE office_crm_lead_fr201(lead_id INTEGER PRIMARY KEY,revision INTEGER,data_json LONGTEXT,updated_by VARCHAR(50))");
+        $db->exec("CREATE TABLE office_crm_lead_fr201_events(lead_id INTEGER,revision INTEGER,actor_operator_id VARCHAR(50),reason TEXT,data_json LONGTEXT)");
+        $db->exec("CREATE TABLE office_crm_deal_categories(opportunity_id INTEGER,category_code VARCHAR(50),assigned_by VARCHAR(50))");
+        $db->exec("CREATE TABLE office_crm_deal_intake(opportunity_id INTEGER PRIMARY KEY,revision INTEGER,data_json LONGTEXT,updated_by INTEGER)");
+        $db->exec("CREATE TABLE office_crm_deal_intake_events(opportunity_id INTEGER,revision INTEGER,actor_operator_id INTEGER,reason TEXT,data_json LONGTEXT)");
+        $db->exec("ALTER TABLE office_crm_opportunities MODIFY status VARCHAR(20) DEFAULT 'open', MODIFY revision INTEGER DEFAULT 1");
+        $flags(['OFFICE_TEST_FR201_SCHEMA_VERIFIED'=>'enabled','OFFICE_TEST_FR201_READINESS_ENABLED'=>'enabled','OFFICE_TEST_FR201_WRITE_ENABLED'=>'enabled','OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED'=>'enabled','OFFICE_CRM_DEAL_INTAKE_SCHEMA_VERIFIED'=>'enabled']);
+        $qualPath='/office-test/crm/aanvragen/detail?id=106&tab=kwalificatie';
+        [$status,$qual]=$request($qualPath);
+        $must($status===200 && str_contains($qual,'Menselijk kwalificatiebesluit'),'Qualification did not render');
+        $csrf=$xpath($qual)->query('//input[@name="csrf_token"]')->item(0)->getAttribute('value');
+        $post=['csrf_token'=>$csrf,'lead_id'=>'106','expected_revision'=>'0','fr201_action'=>'save_supplement','fr201_decision'=>'continue','change_reason'=>'Fictieve kwalificatie','fr201'=>['customer_type'=>'main_contractor','fit'=>'yes','qual_services'=>['montage'],'scope'=>'Fictieve montage','cir_entity'=>'yes','cir_status'=>'no_hit','cir_date'=>'2026-01-01','cir_reference'=>'Fictieve broncontrole','credit_doubt'=>'no','debtt_status'=>'unknown']];
+        [$status]=$request($qualPath,array_replace($post,['csrf_token'=>'wrong']));$must($status===403,'Qualification CSRF accepted');
+        [$status]=$request('/office-test/crm/aanvragen/detail?id=105&tab=kwalificatie',array_replace($post,['lead_id'=>'105']));$must($status===403,'Other owner qualification accepted');
+        [$status]=$request('/office-test/crm/aanvragen/detail?id=101',['csrf_token'=>$csrf,'lead_id'=>'101','lead_action'=>'convert']);$must($status===409,'Conversion without recorded decision accepted');
+        [$status]=$request($qualPath,$post);$must($status===303,'Qualification decision did not persist');
+        [$status,$qual]=$request($qualPath);
+        $must($status===200&&str_contains($qual,'Omzetten naar Deal')&&str_contains($qual,'Fictieve kwalificatie'),'Recorded decision and transfer action absent');
+        $csrf=$xpath($qual)->query('//input[@name="csrf_token"]')->item(0)->getAttribute('value');
+        [$status]=$request($qualPath,array_replace($post,['csrf_token'=>$csrf]));$must($status===409,'Stale qualification revision accepted');
+        $db->exec('UPDATE office_operator_accounts SET can_edit_crm=0 WHERE id=17');
+        [$status]=$request($qualPath,array_replace($post,['csrf_token'=>$csrf,'expected_revision'=>'1']));$must($status===403,'Read-only decision accepted');
+        $db->exec('UPDATE office_operator_accounts SET can_edit_crm=1 WHERE id=17');
+        [$status]=$request('/office-test/crm/aanvragen/detail?id=106',['csrf_token'=>$csrf,'lead_id'=>'106','lead_action'=>'convert']);$must($status===303,'Qualified lead did not transfer to Deal');
+        $dealId=(int)$db->query('SELECT converted_opportunity_id FROM office_crm_leads WHERE id=106')->fetchColumn();
+        $must($dealId>701&&(int)$db->query("SELECT COUNT(*) FROM office_crm_deal_categories WHERE opportunity_id=".$dealId." AND category_code='montage'")->fetchColumn()===1,'Qualification categories missing from Deal');
+        $saved=json_decode((string)$db->query('SELECT data_json FROM office_crm_deal_intake WHERE opportunity_id='.$dealId)->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+        $must(($saved['scope']??'')==='Fictieve montage','Intake facts not transferred');
+        [$status]=$request('/office-test/crm/aanvragen/detail?id=106',['csrf_token'=>$csrf,'lead_id'=>'106','lead_action'=>'convert']);
+        $must($status===303&&(int)$db->query('SELECT converted_opportunity_id FROM office_crm_leads WHERE id=106')->fetchColumn()===$dealId,'Repeated conversion duplicated Deal');
+        $flags([]);
+        echo "FR-201 qualification: authenticated MariaDB decision, CSRF, revision, owner, ACL and Deal transfer PASS\n";
+    }
     $db->exec('UPDATE office_operator_accounts SET can_edit_crm=0 WHERE id=17');
     [$status,$readOnly]=$request('/office-test/crm/aanvragen/detail?id=101');
     $must($status===200 && str_contains($readOnly,'winter_2026') && !str_contains($readOnly,'intake-koppelen'),'Read access or edit-link visibility changed');
@@ -281,3 +319,4 @@ try {
     foreach(glob($dir.'/*')?:[] as $file)unlink($file);
     rmdir($dir);
 }
+

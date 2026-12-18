@@ -71,3 +71,31 @@ checkGantt(str_contains($phases, 'portfolio-gantt-risk-panel'), 'accessible risk
 checkGantt(substr_count($phases, 'class="portfolio-gantt-row"') === 2, 'only header and project row');
 checkGantt(str_contains($phases, 'W'.(new DateTimeImmutable('monday this week'))->modify('-14 days')->format('W / o')), 'year included in timeline');
 echo "GANTT_RENDER_TEST_OK\n";
+
+
+$today=new DateTimeImmutable('2026-12-30',new DateTimeZone('Europe/Amsterdam'));
+$window=OfficeProjectPortfolioGantt::window(['from'=>'2026-12-28','weeks'=>'4','scope'=>'all','mode'=>'capacity'],$today);
+checkGantt($window['from']->format('Y-m-d')==='2026-12-28'&&$window['weeks']===4,'validated window');
+$compact=OfficeProjectPortfolioGantt::renderCompact([
+ ['id'=>21,'title'=>'Project <compact>','status'=>'active','planned_start'=>'2026-12-27','planned_end'=>'2027-01-03','critical_note'=>'<unsafe>'],
+ ['id'=>22,'title'=>'Onbekende planning','status'=>'active'],
+ ['id'=>23,'title'=>'Afgerond project','status'=>'completed','planned_start'=>'2026-12-29','planned_end'=>'2026-12-31'],
+],'/office-test',$window,[3600,0,null,7200]);
+checkGantt(str_contains($compact,'W53')&&str_contains($compact,'2027'),'ISO year boundary');
+checkGantt(str_contains($compact,'x1="2" x2="2"'),'standline actual day');
+checkGantt(str_contains($compact,'<rect x="0" y="9" width="7" height="14"/>'),'clipped inclusive dates');
+checkGantt(str_contains($compact,'overall-bar overall-red'),'critical source shown');
+checkGantt(str_contains($compact,'Project &lt;compact&gt;')&&!str_contains($compact,'<unsafe>'),'safe text');
+checkGantt(str_contains($compact,'Planning nog niet beschikbaar'),'missing source visible');
+checkGantt(str_contains($compact,'<td>1,0</td><td>0,0</td><td>—</td><td>2,0</td>'),'zero and unknown capacity distinct');
+checkGantt(!preg_match('/<style\b|\sstyle\s*=/i',$compact),'compact uses external CSS');
+$open=OfficeProjectPortfolioGantt::window(['from'=>'2026-02-30','weeks'=>999],$today);
+checkGantt($open['weeks']===13&&$open['from']->format('Y-m-d')==='2026-12-14','invalid range falls back');
+checkGantt(!str_contains(OfficeProjectPortfolioGantt::renderCompact([['id'=>23,'title'=>'Afgerond project','status'=>'completed']],'/office-test',$open),'Afgerond project'),'closed excluded by default');
+$outside=OfficeProjectPortfolioGantt::window(['from'=>'2027-03-01','weeks'=>4],$today);
+checkGantt(!str_contains(OfficeProjectPortfolioGantt::renderCompact($projects,'/office-test',$outside),'class="overall-standline"'),'no misleading standline outside period');
+checkGantt(!str_contains($compact,'<script'),'no script without page nonce');
+$interactive=OfficeProjectPortfolioGantt::renderCompact($projects,'/office-test',$open,null,false,'test-nonce');
+checkGantt(str_contains($interactive,'<script nonce="test-nonce">') && str_contains($interactive,"addEventListener('dblclick'"),'CSP protected row navigation');
+checkGantt(str_contains($interactive,'event.detail === 0') && str_contains($interactive,'event.preventDefault()'),'preserve keyboard links and select on mouse click');
+echo "OVERALL_PLANNING_RENDER_TEST_OK\n";
