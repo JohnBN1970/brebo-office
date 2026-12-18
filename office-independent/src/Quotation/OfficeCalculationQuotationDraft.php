@@ -201,8 +201,22 @@ final class OfficeCalculationQuotationDraft
         return $result;
     }
 
+    /** Local first draft: no external data transfer and no invented commercial terms. */
+    public static function initialCustomerText(array $snapshot,array $existing=[]): array
+    {
+        $text=self::customerText($existing);
+        $title=$snapshot['title']??null;
+        if (!is_string($title) || trim($title)==='' || mb_strlen($title)>500)
+            throw new DomainException('Een geldige projectomschrijving is vereist.');
+        $defaults=[
+            'introduction'=>'Hartelijk dank voor uw aanvraag. Hierbij ontvangt u onze offerte voor het project '.$title.'. In deze offerte vindt u de aangeboden werkzaamheden en de bijbehorende investering.',
+            'scope'=>'Deze offerte betreft '.$title.'. De aangeboden werkzaamheden zijn hieronder gespecificeerd.',
+        ];
+        return self::customerText($text+$defaults);
+    }
+
     /** Each commercial change creates a new quotation version; cost snapshot stays byte-identical. */
-    public static function setSalePrice(PDO $db,int $dealId,int $quotationId,int $version,int $actor,string $price,?string $termInput=null,?array $customerText=null): int
+    public static function setSalePrice(PDO $db,int $dealId,int $quotationId,int $version,int $actor,string $price,?string $termInput=null,?array $customerText=null,bool $generateCustomerText=false): int
     {
         if (min($dealId,$quotationId,$version,$actor)<1 || $db->inTransaction()
             || !preg_match('/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D',$price)) {
@@ -230,7 +244,7 @@ final class OfficeCalculationQuotationDraft
                 else unset($snapshot['term_schedule']);
             }
             if ($customerText!==null) {
-                $text=self::customerText($customerText);
+                $text=$generateCustomerText?self::initialCustomerText($snapshot,$customerText):self::customerText($customerText);
                 if ($text) $snapshot['customer_text']=$text;
                 else unset($snapshot['customer_text']);
             }
