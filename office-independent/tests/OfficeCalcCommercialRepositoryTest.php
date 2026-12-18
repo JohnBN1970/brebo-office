@@ -98,4 +98,18 @@ $empty=$repo->saveDefaults(3,7,['ak'=>'8','risk'=>'3','profit'=>'5'],$emptyRight
 $expect($empty['version_id']!==null && $empty['totals']['sale_cents']===0,'Central rates editable before first calculation row');
 putenv('OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED=disabled');
 $reject(fn()=>$repo->read(3,7,$emptyRights),'Unverified schema stays unavailable');
+require_once __DIR__.'/../src/Calculation/OfficeCalcOrderedTailInput.php';
+$formRows=[
+    ['id'=>'s1','type'=>'percentage','label'=>' Arbeidsopslag ','basis'=>'components','components'=>['labor'],'percentage'=>'12,50','amount'=>'0'],
+    ['id'=>'s2','type'=>'subtotal','label'=>'Tussenstand','basis'=>'direct','percentage'=>'0'],
+    ['id'=>'s3','type'=>'percentage','label'=>'Korting','basis'=>'subtotal','subtotal_id'=>'s2','percentage'=>'-2,25'],
+    ['id'=>'s4','type'=>'fixed','label'=>'Vast bedrag','amount'=>'-25,10'],
+    ['id'=>'s5','type'=>'note','label'=>'Toelichting'],
+];
+$parsed=\Brebo\Office\Calculation\OfficeCalcOrderedTailInput::rules($formRows);
+$expect($parsed[0]===['id'=>'s1','type'=>'percentage','label'=>'Arbeidsopslag','basis'=>'components','basis_points'=>1250,'components'=>['labor']],'Dutch percentage conversion and exact component basis');
+$expect($parsed[1]===['id'=>'s2','type'=>'subtotal','label'=>'Tussenstand']&&$parsed[2]['subtotal_id']==='s2'&&$parsed[2]['basis_points']===-225&&$parsed[3]['amount_cents']===-2510,'Subtotal reference and signed decimal conversion');
+$reject(fn()=>\Brebo\Office\Calculation\OfficeCalcOrderedTailInput::rules([['id'=>'s1','type'=>'fixed','label'=>'X','amount'=>'1.000,00']]),'Thousands separator must not be interpreted as a different amount');
+$reject(fn()=>\Brebo\Office\Calculation\OfficeCalcOrderedTailInput::rules([['id'=>'s1','type'=>'fixed','label'=>'X','amount'=>['1']]]),'Invalid field type denied');
+$reject(fn()=>\Brebo\Office\Calculation\OfficeCalcOrderedTailInput::rules(array_fill(0,51,$formRows[0])),'Preview row limit');
 echo "OFFICE_CALC_COMMERCIAL_REPOSITORY=PASS\n";
