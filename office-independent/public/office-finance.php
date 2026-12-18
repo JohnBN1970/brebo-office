@@ -31,6 +31,7 @@ try {
     require_once dirname(__DIR__) . '/src/Intake/' . $file;
   }
   require_once dirname(__DIR__) . '/src/Finance/bootstrap.php';
+  require_once dirname(__DIR__) . '/src/Finance/OfficeFinancePrivateStorageRoot.php';
   $db = new PDO(getenv('OFFICE_INTAKE_PDO_DSN') ?: '', getenv('OFFICE_INTAKE_DB_USER') ?: '', getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
   $operator = (new \Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider(new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db), $_COOKIE, time()))->currentOperator();
   if ($operator === null) {
@@ -177,10 +178,9 @@ try {
       || !hash_equals((string)$_SESSION['finance_upload_csrf'], (string)($_POST['csrf'] ?? ''))) throw new \DomainException();
     $draftId = $_GET['id'] ?? '';
     if (!is_string($draftId) || !preg_match('/^[a-f0-9]{32}$/D', $draftId)) throw new \OutOfBoundsException();
-    $storage = getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT') ?: '';
-    $root = realpath($storage);
-    $webroot = realpath($_SERVER['DOCUMENT_ROOT'] ?? '/');
-    if ($root === false || is_link($storage) || ($webroot !== false && ($root === $webroot || str_starts_with($root, $webroot . '/')))) throw new \OutOfBoundsException();
+    try { $root = \Brebo\Office\Finance\OfficeFinancePrivateStorageRoot::resolve(false); }
+    catch (\Throwable) { throw new \OutOfBoundsException(); }
+    if (!is_string($root)) throw new \OutOfBoundsException();
     $metaFile = $root . '/' . $draftId . '.json';
     if (!is_file($metaFile) || is_link($metaFile)) throw new \OutOfBoundsException();
     $record = json_decode((string)file_get_contents($metaFile), true);
@@ -282,9 +282,9 @@ try {
       exit('Upload geweigerd.');
     }
     if ($view === 'new') {
-      $storage=getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT')?:'';
-      $root=realpath($storage);$webroot=realpath($_SERVER['DOCUMENT_ROOT']??'/');
-      if($root===false||$webroot===false||is_link($storage)||$root===$webroot||str_starts_with($root,$webroot.'/')){http_response_code(503);exit('Private uploadopslag niet ingericht.');}
+      try { $root = \Brebo\Office\Finance\OfficeFinancePrivateStorageRoot::resolve(true); }
+      catch (\Throwable) { http_response_code(503); exit('Private uploadopslag niet ingericht.'); }
+      if (!is_string($root)) { http_response_code(503); exit('Private uploadopslag niet ingericht.'); }
       try{
         if(($_POST['action']??null)==='extract_batch'){
           $ids=$_POST['draft_ids']??null;
@@ -319,12 +319,9 @@ try {
       http_response_code(415);
       exit('Alleen PDF, JPG en PNG toegestaan.');
     }
-    $storage = getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT') ?: '';
-    if ($storage === '' || !is_dir($storage) || is_link($storage)
-      || !is_writable($storage) || str_starts_with(realpath($storage) ?: '', realpath($_SERVER['DOCUMENT_ROOT'] ?? '/') ?: '/')) {
-      http_response_code(503);
-      exit('Private uploadopslag niet ingericht.');
-    }
+    try { $storage = \Brebo\Office\Finance\OfficeFinancePrivateStorageRoot::resolve(true); }
+    catch (\Throwable) { http_response_code(503); exit('Private uploadopslag niet ingericht.'); }
+    if (!is_string($storage)) { http_response_code(503); exit('Private uploadopslag niet ingericht.'); }
     // Never serve uploads directly. Persist only a random file name; no posting to Moneybird.
     $name = bin2hex(random_bytes(24)) . '.' . $types[$mime];
     $destination = rtrim($storage, '/') . '/' . $name;
@@ -428,15 +425,9 @@ try {
       throw new \OutOfBoundsException();
     }
 
-    $storage = getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT') ?: '';
-    $root = realpath($storage);
-    $webroot = realpath($_SERVER['DOCUMENT_ROOT'] ?? '/');
-
-    if ($root === false || !is_dir($root) || is_link($storage)
-      || ($webroot !== false
-        && ($root === $webroot || str_starts_with($root, $webroot . '/')))) {
-      throw new \OutOfBoundsException();
-    }
+    try { $root = \Brebo\Office\Finance\OfficeFinancePrivateStorageRoot::resolve(false); }
+    catch (\Throwable) { throw new \OutOfBoundsException(); }
+    if (!is_string($root)) throw new \OutOfBoundsException();
 
     $file = $root . '/' . $filename;
 
@@ -461,10 +452,9 @@ try {
     if (!\Brebo\Office\Intake\OfficeMount::isTest()) throw new \OutOfBoundsException();
     $draftId = $_GET['id'] ?? '';
     if (!is_string($draftId) || !preg_match('/^[a-f0-9]{32}$/D', $draftId)) throw new \OutOfBoundsException();
-    $storage = getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT') ?: '';
-    $root = realpath($storage);
-    $webroot = realpath($_SERVER['DOCUMENT_ROOT'] ?? '/');
-    if ($root === false || !is_dir($root) || is_link($storage) || ($webroot !== false && ($root === $webroot || str_starts_with($root, $webroot . '/')))) throw new \OutOfBoundsException();
+    try { $root = \Brebo\Office\Finance\OfficeFinancePrivateStorageRoot::resolve(false); }
+    catch (\Throwable) { throw new \OutOfBoundsException(); }
+    if (!is_string($root)) throw new \OutOfBoundsException();
     $metaFile = $root . '/' . $draftId . '.json';
     if (!is_file($metaFile) || is_link($metaFile)) throw new \OutOfBoundsException();
     $record = json_decode((string)file_get_contents($metaFile), true);
@@ -541,7 +531,8 @@ try {
     }
   }
   if ($view === 'new') {
-    $storage = getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT') ?: '';
+    try { $storage = \Brebo\Office\Finance\OfficeFinancePrivateStorageRoot::resolve(false); }
+    catch (\Throwable) { $storage = null; }
     $drafts = [];
     $data['can_upload_drafts']=(new \Brebo\Office\Finance\OfficeFinanceAccess($db,$operator->operatorId))->allows('draft_edit');
     $data['extraction_queue_enabled']=\Brebo\Office\Finance\OfficeFinanceExtractionQueue::enabled();
@@ -553,7 +544,7 @@ try {
       try{$data['finance_mail_candidates']=(new \Brebo\Office\Finance\OfficeFinanceMailIntake($db))->candidates((string)$operator->operatorId);}
       catch(\Throwable $mailError){$data['finance_mail_candidates']=[];$data['finance_mail_unavailable']=true;}
     }
-    if ($storage !== '' && is_dir($storage) && !is_link($storage)) {
+    if (is_string($storage) && is_dir($storage) && !is_link($storage)) {
       foreach (glob(rtrim($storage, '/') . '/*.json') ?: [] as $metadataFile) {
         if (!is_file($metadataFile) || is_link($metadataFile)) continue;
         $record = json_decode((string)file_get_contents($metadataFile), true);
