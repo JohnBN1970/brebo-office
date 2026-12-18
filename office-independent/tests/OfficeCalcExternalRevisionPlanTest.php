@@ -18,6 +18,12 @@ require_once __DIR__.'/../src/Calculation/OfficeCalcExternalRevisionPlan.php';
         throw new RuntimeException('Invalid external revision evidence accepted');
     };
     $class=\Brebo\Office\Calculation\OfficeCalcExternalRevisionPlan::class;
+    $expect($class::embeddedDutchModified('2026-07-14T13:15:00')['modified_at_utc']==='2026-07-14T11:15:00Z','Summer UTC offset');
+    $expect($class::embeddedDutchModified('2026-01-02T13:15:00')['modified_at_utc']==='2026-01-02T12:15:00Z','Winter UTC offset');
+    $expect($class::embeddedDutchModified('__OFFICE_NULL_REVIEW__')===null,'Missing date fallback');
+    foreach(['2026-10-25T02:30:00','2026-03-29T02:30:00','2026-02-30T00:00:00','2026-01-01'] as $date)
+        $reject(fn()=>$class::embeddedDutchModified($date));
+    $reject(fn()=>$class::embeddedDutchModified('2026-01-01T10:00:00','2026-01-01T11:00:00'));
     $a=$make('a','2026-10-01T10:00:00Z');
     $b=$make('b','2026-10-02T10:00:00.1Z');
     $c=$make('c','2026-10-03T10:00:00Z');

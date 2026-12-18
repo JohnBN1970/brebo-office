@@ -17,6 +17,33 @@ final class OfficeCalcExternalRevisionPlan
     private const LIMIT = 10000;
     private const ORIGINS = ['embedded_modified', 'provider_modified', 'filesystem_modified'];
 
+    /** WpCalc v29 stores an unzoned wall-clock timestamp. The Dutch Office-test
+     * pilot explicitly uses Europe/Amsterdam, never the server timezone.
+     * Missing values permit the separately confirmed filesystem fallback;
+     * invalid or ambiguous values do not. */
+    public static function embeddedDutchModified(?string $modified, ?string $created=null): ?array
+    {
+        $missing=static fn(?string $v):bool=>in_array($v,[null,'','__OFFICE_NULL_REVIEW__'],true);
+        if($missing($modified)) return null;
+        $utc=new DateTimeZone('UTC');$zone=new DateTimeZone('Europe/Amsterdam');
+        $convert=static function(string $value)use($utc,$zone):string {
+            $naive=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s',$value,$utc);
+            if(!$naive||$naive->format('Y-m-d\TH:i:s')!==$value||(int)$naive->format('Y')<1900)
+                throw new DomainException('Ongeldige interne WpCalc-wijzigingsdatum.');
+            $epoch=$naive->getTimestamp();$candidates=[];
+            foreach($zone->getTransitions($epoch-172800,$epoch+172800) as $transition){
+                $candidate=(new DateTimeImmutable('@'.($epoch-$transition['offset'])))->setTimezone($zone);
+                if($candidate->format('Y-m-d\TH:i:s')===$value)$candidates[$candidate->getTimestamp()]=$candidate;
+            }
+            if(count($candidates)!==1)throw new DomainException('Interne WpCalc-tijd is dubbelzinnig of bestaat niet.');
+            return reset($candidates)->setTimezone($utc)->format('Y-m-d\TH:i:s\Z');
+        };
+        $normalized=$convert($modified);
+        if(!$missing($created)&&strlen($created)===19&&$convert($created)>$normalized)
+            throw new DomainException('WpCalc-wijziging ligt vóór aanmaak.');
+        return ['modified_at_utc'=>$normalized,'modified_origin'=>'embedded_modified'];
+    }
+
     private static function read(array $record, int $calculationId, bool $persisted): array
     {
         $sha=$record['source_sha256']??null;
