@@ -282,9 +282,23 @@ SQL;
             return $a<=>$b;
         };
         $ordered=[];
-        $walk=static function(int $parent)use(&$walk,&$ordered,$children,$nodes,$sort):void{
+        $walk=static function(int $parent)use(&$walk,&$ordered,$children,$nodes,$sort):array{
             $ids=$children[$parent]??[];usort($ids,$sort);
-            foreach($ids as $id){$ordered[]=$nodes[$id];$walk($id);}
+            $total='0.0000';$complete=true;
+            foreach($ids as $id){
+                $node=$nodes[$id];$position=count($ordered);$ordered[]=$node;
+                [$hours,$known]=$walk($id);
+                $line=$node['financial'];
+                if($line!==null){
+                    $value=$line['calc_labor_hours']??null;
+                    if($value!==null&&$value!=='')$hours=bcadd($hours,(string)$value,4);
+                    elseif(bccomp((string)$line['labour_unit_cost'],'0',4)!==0)$known=false;
+                }
+                $ordered[$position]['hours']=$hours;
+                $ordered[$position]['hours_complete']=$known;
+                $total=bcadd($total,$hours,4);$complete=$complete&&$known;
+            }
+            return [$total,$complete];
         };
         $walk(0);
         self::require(count($ordered)===count($nodes),'Bronstructuur is onvolledig.');
