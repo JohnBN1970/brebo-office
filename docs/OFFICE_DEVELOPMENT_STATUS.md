@@ -1,6 +1,10 @@
 # CompanyControl — centrale bouw- en ontwikkelstatus
 
+**18 december 2026 14:24 CET — gecombineerde controle #2643 en #2645.** WpCalc-upload en eigen goedkeuring van projectkennis. Beide afzonderlijke controles groen, gezamenlijke regressie en praktijkproeven open.
+
 **18 december 2026 — P0 .calc-webupload (#2615/#2616/#2629), geblokkeerd / herstelkandidaat.** Ingelogde Deal #14 laat de originele bestandscontrole zien; opdrachtgever meldt HTTP 403 na de browserwaarschuwing voor niet-opgeslagen wijzigingen. De opnieuw geopende Deal toont geen verwerkingstaak. #2629 meldt schema-activering; oorzaak van 403 nog niet via VPS-log bevestigd. Broncorrectie beperkt referrerpolicy tot same-origin op calculatietab (geen cross-site referrer), behoudt bestaande strikte Origin, Fetch-Site, CSRF, ACL en testschema; native expliciete bestandscontrole/bevestiging omzeilt uitsluitend eigen dirty-waarschuwing, niet andere onopgeslagen blokken. Bestaande contracttest uitgebreid. CI en ingelogde herproef nog vereist; geen productie of nieuwe bronverwerking.
+
+**18 december 2026 14:15 CET — Kennisbeheer in controle.** Opvolging #2642 op `feature/knowledge-own-approval-20261218`, basis 2a8da88d. Eigen revisie expliciet goedkeuren met afzonderlijk accountrecht binnen beheerde projecten. Geen automatische goedkeuring of rolvoorbeeld als autorisatie. Gecombineerde regressie, gecontroleerde schemawijziging en praktijkproef nog open.
 
 **18 december 2026 12:49 CET — MJOP, in controle.** Batch `feature/mjop-inspectie-revisies-20261218`, bron `59ff0aaec1e9765d49fe93a874a46c62558e9098` op develop `d67120e3`. #2455 (opslaan en doorgaan van bouwdeel naar gebrek en maatregel) en #2418 (onderhoudskennis reviseren als nieuw concept met onafhankelijke beoordeling) samengebracht. Actuele nacalculatie en accountbediening behouden. Eerdere afzonderlijke CI [inspectie](https://github.com/JohnBN1970/brebo-office/actions/runs/48966554290) en [kennis](https://github.com/JohnBN1970/brebo-office/actions/runs/48779539449) groen. Gecombineerde CI, review, uitrol en ingelogde controle met fictief gebouw nog open. Geen schemawijziging of productieactie.
 

@@ -413,6 +413,12 @@ require_once $candidate.'/src/Maintenance/OfficeMaintenanceSchema.php';
 \Brebo\Office\Maintenance\OfficeMaintenanceSchema::migrate($db);
 echo "OFFICE_TEST_MAINTENANCE_SCHEMA_PASS\n";
 
+if (($config['OFFICE_TEST_AI_KNOWLEDGE_ENABLED']??'')==='enabled'
+    && ($config['OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED']??'')==='enabled') {
+    require_once $candidate.'/src/Documents/OfficeKnowledgeApprovalSchema.php';
+    \Brebo\Office\Documents\OfficeKnowledgeApprovalSchema::migrate($db,true);
+}
+
 // The central report approval schema must already be present. Explicit opt-in
 // only; no automatic grants or runtime feature activation from this migration.
 if(($config['OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED']??'')==='enabled'){
