@@ -78,4 +78,17 @@ if (!preg_match('/\/Type \/Pages \/Kids \[[^\]]+\] \/Count ([0-9]+)/',$multi,$pa
     || str_contains($multi,'21.2300')) {
     throw new RuntimeException('Professional multi-page quotation lost content, price or pagination.');
 }
+$prose=$native;
+$prose['snapshot']['customer_text']=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::customerText([
+    'introduction'=>'Dank voor uw aanvraag.',
+    'scope'=>'Vervanging van de bestaande beglazing.',
+    'planning'=>'Planning in overleg.',
+]);
+$prosePdf=$render->invoke(null,$prose);
+foreach (['Dank voor uw aanvraag.','Vervanging van de bestaande beglazing.','Planning in overleg.','125,00'] as $expected) {
+    if (!str_contains($prosePdf,$expected)) throw new RuntimeException('Klanttekst of verkoopprijs ontbreekt.');
+}
+$prose['snapshot']['customer_text']['amount_ex_vat_cents']='999';
+rejects(fn()=>$render->invoke(null,$prose));
+rejects(fn()=>\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::customerText(['scope'=>['invalid']]));
 echo "ISSUED_QUOTATION_PDF_DISPATCH_GUARD=PASS\n";
