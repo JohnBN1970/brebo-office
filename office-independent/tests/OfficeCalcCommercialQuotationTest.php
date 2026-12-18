@@ -65,7 +65,7 @@ $next=OfficeCalculationQuotationDraft::setSalePrice($db,11,$quote,1,7,'1118.02',
 $expect($next===2,'Exact sale supports existing instalment version flow');
 $generated=json_decode($db->query('SELECT snapshot_json FROM office_quotation_versions WHERE version=2')->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
 $expect(str_contains($generated['customer_text']['introduction']??'',$generated['title']),'Local draft uses the exact quotation title');
-$expect(($generated['customer_text']['scope']??null)==='Vervanging van de bestaande kozijnen.' && !isset($generated['customer_text']['warranty'],$generated['customer_text']['planning']),'Local draft preserves human text and invents no terms');
+$expect(($generated['customer_text']['scope']??null)==='Vervanging van de bestaande kozijnen.' && !isset($generated['customer_text']['warranty']) && !isset($generated['customer_text']['planning']),'Local draft preserves human text and invents no terms');
 $expect($db->query('SELECT cost_sha256 FROM office_quotation_budget_bindings WHERE quotation_version=1')->fetchColumn()===$db->query('SELECT cost_sha256 FROM office_quotation_budget_bindings WHERE quotation_version=2')->fetchColumn(),'Customer prose cannot change cost binding');
 $reject(fn()=>OfficeCalculationQuotationDraft::approve($db,11,$quote,2,7),'Self approval remains forbidden');
 $reject(fn()=>OfficeCalculationQuotationDraft::approve($db,11,$quote,2,9),'Unassigned reviewer remains forbidden');
