@@ -125,12 +125,20 @@ final class OfficeInvoiceExtractionProposal {
       $dates = array_values(array_unique($dates));
       if (count($dates) === 1) $result[$key] = self::proposal($dates[0]);
     }
-    // A company name immediately after an explicit supplier label, ending
-    // in a legal form, is only a review suggestion, not a CRM identity match.
-    if (preg_match_all('/(?:^|\n|(?i:Factuur))(?i:Leverancier)[ \t]*:?[ \t]*([\p{L}\d][\p{L}\p{N} &.\x{2019}()\-]{1,110}?[ \t]+(?:B\.?V\.?|N\.?V\.?|V\.?O\.?F\.?))(?=\s|[A-Z][a-z]|$)/u', $text, $m)) {
-      $suppliers = array_values(array_unique($m[1]));
-      if (count($suppliers) === 1) $result['supplier_name'] = self::proposal(trim($suppliers[0]));
+    // A colon-labelled supplier followed immediately by another colon-labelled
+    // invoice field has explicit boundaries even in flattened PDF text.
+    // Legal form is not mandatory; no CRM identity is inferred.
+    $suppliers = [];
+    if (preg_match_all('/Leverancier[ \t]*:[ \t]*([\p{L}\p{N}][\p{L}\p{N} &.\x{0027}\x{2019}()\-]{1,110}?)[ \t]*(?:(?:\r?\n)[ \t]*)?(?=(?:Factuurnummer|Factuurnr\.|Factuurdatum|Vervaldatum)[ \t]*:)/iu', $text, $explicit)) {
+      foreach ($explicit[1] as $supplier) $suppliers[] = trim($supplier);
     }
+    // Preserve the established legal-form recognizer for older unseparated
+    // labels. When the two recognizers disagree, withhold the suggestion.
+    if (preg_match_all('/(?:^|\n|(?i:Factuur))(?i:Leverancier)[ \t]*:?[ \t]*([\p{L}\d][\p{L}\p{N} &.\x{2019}()\-]{1,110}?[ \t]+(?:B\.?V\.?|N\.?V\.?|V\.?O\.?F\.?))(?=\s|[A-Z][a-z]|$)/u', $text, $m)) {
+      foreach ($m[1] as $supplier) $suppliers[] = trim($supplier);
+    }
+    $suppliers = array_values(array_unique($suppliers));
+    if (count($suppliers) === 1) $result['supplier_name'] = self::proposal($suppliers[0]);
 
     // Only accept fully labelled net/VAT/gross triples that reconcile in
     // integer cents. In this pattern the VAT rate is a label, not a value

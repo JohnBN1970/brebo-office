@@ -54,6 +54,32 @@ final class OfficeInvoiceLineProposal {
         break;
       }
     }
+    // A flattened four-column table may have no separator between its
+    // header, one row and the net subtotal. Accept only the explicit format,
+    // a single unambiguous row, and exact matching quantity*price and subtotal.
+    if ($candidates === []) {
+      $money = '((?:\d{1,3}(?:\.\d{3})+|\d{1,10}),\d{2}|\d{1,10}\.\d{2})';
+      $pattern = '/Omschrijving[ \t]+Aantal[ \t]+Prijs[ \t]+excl(?:\.|usief)?[ \t]*BTW[ \t]+Bedrag[ \t]+excl(?:\.|usief)?(?:[ \t]+BTW)?[ \t]*(?:\r?\n[ \t]*)?'
+        .'([^\r\n:]{3,150}?)[ \t]+(\d{1,5}(?:[.,]\d{1,3})?)[ \t]+(?:EUR|€)?[ \t]*'.$money
+        .'[ \t]+(?:EUR|€)?[ \t]*'.$money
+        .'[ \t]*(?:\r?\n[ \t]*)?(?:Subtotaal|Totaal)[ \t]+excl(?:\.|usief)?[ \t]*BTW[ \t]*:?[ \t]*(?:EUR|€)?[ \t]*'.$money.'(?!\d)/iu';
+      if (preg_match_all($pattern, $text, $rows, PREG_SET_ORDER) === 1) {
+        $row = $rows[0];
+        $description = trim($row[1]);
+        $price = self::normalAmount($row[3]);
+        $amount = self::normalAmount($row[4]);
+        $net = self::normalAmount($row[5]);
+        // A decimal monetary token inside the description could be another
+        // flattened row. Do not guess where multi-row content begins.
+        if (preg_match('/\p{L}/u', $description)
+          && !preg_match('/(?:€|\d[.,]\d{2}(?!\d)|(?<![\p{L}\p{N}])(?:EUR|Totaal|Subtotaal|BTW)(?![\p{L}\p{N}]))/iu', $description)
+          && $price !== '' && $amount !== '' && $amount === $net
+          && self::exactLineTotal($row[2], $price, $amount)) {
+          $candidates[] = ['description'=>$description, 'quantity'=>$row[2], 'unit'=>'',
+            'unit_price'=>$price, 'vat_rate'=>'', 'line_total'=>$amount];
+        }
+      }
+    }
     // A three-column table can explicitly state description, quantity and
     // net amount without a unit or unit price. Suggest those fields only
     // for a single clear row whose amount equals the immediately labelled
@@ -77,6 +103,17 @@ final class OfficeInvoiceLineProposal {
       }
     }
     return $candidates;
+  }
+
+  private static function exactLineTotal(string $quantity, string $unitPrice, string $amount): bool {
+    $parts = explode('.', str_replace(',', '.', $quantity), 2);
+    $qtyMillis = (int)$parts[0] * 1000 + (int)str_pad($parts[1] ?? '', 3, '0');
+    $priceCents = (int)str_replace('.', '', $unitPrice);
+    $amountCents = (int)str_replace('.', '', $amount);
+    if ($qtyMillis <= 0 || $priceCents > intdiv(PHP_INT_MAX, $qtyMillis)) return false;
+    $product = $qtyMillis * $priceCents;
+    $rounded = intdiv($product, 1000) + ($product % 1000 >= 500 ? 1 : 0);
+    return $rounded === $amountCents;
   }
 
   private static function normalAmount(string $value): string {

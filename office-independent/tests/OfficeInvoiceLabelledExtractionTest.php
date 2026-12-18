@@ -34,4 +34,22 @@ checkValue(!isset(Header::fromText("FactuurnummerABC-12\nFactuurnummerDEF-34\n")
 checkValue((Header::fromText("Factuurnummer 123456\nTotaal incl. BTW: € 121,00\nBTW-bedrag: € 21,00")['invoice_number']['value']??null)==='123456', 'Preserve older numeric recognition');
 checkValue((Header::fromText("Factuurnummer EX-123\nVervaldatum 28-02-2026\n")['due_date']['value']??null)==='2026-02-28', 'Explicit due date');
 checkValue(Header::fromText("Bedrijf op regel zonder label\nEuro 42,00")===[], 'Do not guess unlabelled fields');
+// Forwarding a synthetic PDF through the functional test mailbox produced
+// colon-labelled fields and a table with all layout line breaks removed.
+$forward = "FICTIEVE TESTFACTUURUitsluitend test - niet betalen of boekenLeverancier: Voorbeeld ProefleverancierFactuurnummer: TEST-MAIL-20261218-02\nFactuurdatum: 18-12-2026\nVervaldatum: 01-01-2027\nValuta: EUR\nGeadresseerde: TestomgevingOmschrijving Aantal Prijs excl. btw Bedrag excl.Testdienst 1 50,00 50,00Subtotaal excl. btw: EUR 50,00\nBTW 21%: EUR 10,50Totaal incl. btw: EUR 60,50GEEN ECHTE FACTUUR";
+$forwardHeader=Header::fromText($forward);
+foreach (['supplier_name'=>'Voorbeeld Proefleverancier','invoice_number'=>'TEST-MAIL-20261218-02',
+    'invoice_date'=>'2026-12-18','due_date'=>'2027-01-01','amount_inc_vat'=>'60.50','vat_amount'=>'10.50'] as $key=>$expected) {
+    checkValue(($forwardHeader[$key]['value']??null)===$expected, 'Forwarded PDF review field: '.$key);
+}
+$forwardRows=Lines::fromText($forward);
+checkValue(count($forwardRows)===1 && $forwardRows[0]===['description'=>'Testdienst','quantity'=>'1',
+    'unit'=>'','unit_price'=>'50.00','vat_rate'=>'','line_total'=>'50.00'], 'Flattened four-column row');
+checkValue(Lines::fromText(str_replace('1 50,00 50,00','2 50,00 50,00',$forward))===[], 'Wrong quantity times price rejected');
+checkValue(Lines::fromText(str_replace('Subtotaal excl. btw: EUR 50,00','Subtotaal excl. btw: EUR 51,00',$forward))===[], 'Different net subtotal rejected');
+checkValue(Lines::fromText(str_replace('Testdienst 1 50,00 50,00','Eerste dienst 1 25,00 25,00Tweede dienst 1 50,00 50,00',$forward))===[], 'Flattened multiple rows not merged');
+checkValue(!isset(Header::fromText($forward."\nLeverancier: Andere leverancierFactuurnummer: TEST-MAIL-20261218-02\n")['supplier_name']), 'Conflicting explicit suppliers rejected');
+checkValue(!isset(Header::fromText('Leverancier: Onbegrensde tekst zonder volgend label')['supplier_name']), 'Unbounded supplier without legal form rejected');
+$decimal = str_replace(['1 50,00 50,00','Subtotaal excl. btw: EUR 50,00'],['1,005 10,00 10,05','Subtotaal excl. btw: EUR 10,05'],$forward);
+checkValue((Lines::fromText($decimal)[0]['line_total']??null)==='10.05','Exact decimal quantity');
 echo "OFFICE_INVOICE_LABELLED_EXTRACTION_PASS\n";
