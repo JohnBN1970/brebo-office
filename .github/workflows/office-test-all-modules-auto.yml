@@ -560,6 +560,7 @@ jobs:
           php office-independent/tests/OfficeFinanceIntegrationRegressionTest.php
           php office-independent/tests/OfficeFinanceSessionIntegrationTest.php
           php office-independent/tests/OfficeFinancePrivateStorageRootTest.php
+          php office-independent/tests/OfficeInvoiceLabelledExtractionTest.php
           php office-independent/tests/OfficeFinanceProjectAccessTest.php
           for test in OfficeFinanceBankViewTest OfficeFinanceCenterTest OfficeFinanceCostReadinessTest OfficeFinanceDashboardTest OfficeFinanceOverviewTest OfficeFinanceSalesOverviewTest OfficeSalesBillingTest OfficeSalesPdfTest OfficeSalesServiceTest OfficeNavigationV2Test OfficeFinanceNavigationAccessTest OfficeProjectContractServiceTest OfficeProjectFinanceControlsTest; do
             php "office-independent/tests/$test.php"
