@@ -102,7 +102,12 @@ final class OfficeInvoiceExtractionProposal {
     // The managed extractor may concatenate adjacent labelled fields. The
     // extra recognizers use original text, explicit labels and bounded values,
     // not speculative extraction or cross-column digit joining.
-    return array_replace($result, self::labelledFields($text));
+    $result = array_replace($result, self::labelledFields($text));
+    foreach (self::columnFields($text) as $key => $candidate) {
+      if (!isset($result[$key])) $result[$key] = $candidate;
+      elseif ($result[$key] !== $candidate) unset($result[$key]);
+    }
+    return $result;
   }
 
   private static function labelledFields(string $text): array {
@@ -125,12 +130,20 @@ final class OfficeInvoiceExtractionProposal {
       $dates = array_values(array_unique($dates));
       if (count($dates) === 1) $result[$key] = self::proposal($dates[0]);
     }
-    // A company name immediately after an explicit supplier label, ending
-    // in a legal form, is only a review suggestion, not a CRM identity match.
-    if (preg_match_all('/(?:^|\n|(?i:Factuur))(?i:Leverancier)[ \t]*:?[ \t]*([\p{L}\d][\p{L}\p{N} &.\x{2019}()\-]{1,110}?[ \t]+(?:B\.?V\.?|N\.?V\.?|V\.?O\.?F\.?))(?=\s|[A-Z][a-z]|$)/u', $text, $m)) {
-      $suppliers = array_values(array_unique($m[1]));
-      if (count($suppliers) === 1) $result['supplier_name'] = self::proposal(trim($suppliers[0]));
+    // A colon-labelled supplier followed immediately by another colon-labelled
+    // invoice field has explicit boundaries even in flattened PDF text.
+    // Legal form is not mandatory; no CRM identity is inferred.
+    $suppliers = [];
+    if (preg_match_all('/Leverancier[ \t]*:[ \t]*([\p{L}\p{N}][\p{L}\p{N} &.\x{0027}\x{2019}()\-]{1,110}?)[ \t]*(?:(?:\r?\n)[ \t]*)?(?=(?:Factuurnummer|Factuurnr\.|Factuurdatum|Vervaldatum)[ \t]*:)/iu', $text, $explicit)) {
+      foreach ($explicit[1] as $supplier) $suppliers[] = trim($supplier);
     }
+    // Preserve the established legal-form recognizer for older unseparated
+    // labels. When the two recognizers disagree, withhold the suggestion.
+    if (preg_match_all('/(?:^|\n|(?i:Factuur))(?i:Leverancier)[ \t]*:?[ \t]*([\p{L}\d][\p{L}\p{N} &.\x{2019}()\-]{1,110}?[ \t]+(?:B\.?V\.?|N\.?V\.?|V\.?O\.?F\.?))(?=\s|[A-Z][a-z]|$)/u', $text, $m)) {
+      foreach ($m[1] as $supplier) $suppliers[] = trim($supplier);
+    }
+    $suppliers = array_values(array_unique($suppliers));
+    if (count($suppliers) === 1) $result['supplier_name'] = self::proposal($suppliers[0]);
 
     // Only accept fully labelled net/VAT/gross triples that reconcile in
     // integer cents. In this pattern the VAT rate is a label, not a value
@@ -150,6 +163,52 @@ final class OfficeInvoiceExtractionProposal {
         $result['vat_amount'] = self::proposal($vat);
       }
     }
+    return $result;
+  }
+
+
+  /** Column-first PDF extraction: headers and their values are distinct blocks. */
+  private static function columnFields(string $text): array {
+    $result = [];
+    $date = '(\d{2})-(\d{2})-(\d{4})';
+    $pattern = '/Factuurdatum\s+Factuurnummer\s+Ordernummer\s+Debiteurnummer\s*:\s*:\s*:\s*:\s*Vervaldatum\s*:\s*Uw referentie\s*:\s*'
+      .$date.'\s+([A-Z0-9][A-Z0-9._\/-]{2,63})\s+([A-Z0-9][A-Z0-9._\/-]{0,63})\s+([A-Z0-9][A-Z0-9._\/-]{0,63})\s+'
+      .$date.'[ \t]*\n[ \t]*([^\r\n:]{1,120}?)(?=Pagina[ \t]*\/|\r?\nPagina[ \t]*\/)/iu';
+    if (preg_match_all($pattern, $text, $blocks, PREG_SET_ORDER) === 1) {
+      $m = $blocks[0];
+      if (checkdate((int)$m[2], (int)$m[1], (int)$m[3])
+        && checkdate((int)$m[8], (int)$m[7], (int)$m[9])
+        && preg_match('/\d/', $m[4])) {
+        $result['invoice_date'] = self::proposal(sprintf('%04d-%02d-%02d', (int)$m[3], (int)$m[2], (int)$m[1]));
+        $result['invoice_number'] = self::proposal($m[4]);
+        $result['due_date'] = self::proposal(sprintf('%04d-%02d-%02d', (int)$m[9], (int)$m[8], (int)$m[7]));
+        $result['reference'] = self::proposal(trim($m[10]));
+      }
+    }
+
+    // Some column-first PDFs put the net and gross amounts before the
+    // subtotal caption, with the VAT amount separately after its rate.
+    // Require a single bounded footer and exact cent arithmetic.
+    $money = '((?:\d{1,3}(?:\.\d{3})+|\d{1,10}),\d{2})';
+    $footer = '/(?:^|\n)[ \t]*'.$money.'\s*€[ \t]*'.$money.'\s*€[ \t]*Totalen[ \t]*Totaal[ \t]+excl\.?[ \t]+BTW'
+      .'[^€]{0,600}?BTW[ \t]+(\d{1,2})%[ \t]+'.$money.'[ \t]*€/iu';
+    if (preg_match_all($footer, $text, $footers, PREG_SET_ORDER) === 1) {
+      $m = $footers[0];
+      $net = self::amount($m[1]);
+      $gross = self::amount($m[2]);
+      $vat = self::amount($m[4]);
+      if ($net !== '' && $gross !== '' && $vat !== '') {
+        $n = (int)str_replace('.', '', $net);
+        $g = (int)str_replace('.', '', $gross);
+        $v = (int)str_replace('.', '', $vat);
+        // VAT may be rounded per row rather than on the document net total.
+        if ($n + $v === $g && (int)$m[3] <= 100) {
+          $result['amount_inc_vat'] = self::proposal($gross);
+          $result['vat_amount'] = self::proposal($vat);
+        }
+      }
+    }
+    // Recipient names are not supplier names. No supplier guess.
     return $result;
   }
 
