@@ -1,5 +1,7 @@
 # CompanyControl — centrale bouw- en ontwikkelstatus
 
+**18 december 2026 — P0 professionele offerte [#2658](https://github.com/JohnBN1970/brebo-office/issues/2658), in bouw:** bestaande uitgifte-PDF-renderer uitgebreid met woordafbreking, herkenbare koppen, investeringsblok en ruimtecontrole bij hoofdstukovergangen; bestaande BREBO-logo, nummer, bedragen, hashregistratie en interne kostenscheiding behouden. Meerpagina-regressie toegevoegd aan bestaande PDF-dispatchguard. CI en visuele acceptatie nog niet bewezen; projectspecifieke AI-tekst, bewerkbare voorwaarden en staartkostenafstemming volgen binnen bestaande offerteketen. Geen productie of verzending.
+
 **18 december 2026 — MJOP, MY REV naar kennisconcept.** #2650 op Office-test geaccepteerd ([controle](https://github.com/JohnBN1970/brebo-office/actions/runs/50309663454), cb7b4034). Vervolg in controle voor expliciete overname van exact gekoppelde activiteiten met cyclus en eenheid. Geen automatische prijs of goedkeuring. HTTP-proef en ingelogde acceptatie volgen.
 
 **18 december 2026 — WpCalc-getalweergave, in controle.** #2653 regulier gemerged en ingelogde bronweergave geaccepteerd, [Office-test-uitrol](https://github.com/JohnBN1970/brebo-office/actions/runs/50325748724) groen. Vervolg beperkt zich tot Nederlandse weergave van hoeveelheden, normen en uren zonder overtollige decimalen en bedragen op twee decimalen; oorspronkelijke rekenprecisie, bronbinding en offertebasis blijven intact. Lokale PHP-lint en werkbankcontracttests groen; centrale CI en uitrol nog te verifiëren. Geen productie.
