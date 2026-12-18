@@ -6,6 +6,8 @@ use PDO;
 use InvalidArgumentException;
 use DomainException;
 
+require_once __DIR__.'/OfficeLeadQualification.php';
+
 /** Additional questions in the existing FR-201 JSON and immutable event stream. */
 final class OfficeLeadQualificationReview
 {
