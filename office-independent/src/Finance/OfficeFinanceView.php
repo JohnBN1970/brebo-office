@@ -598,7 +598,7 @@ JS;
     }
     $proposals = $draft['proposals'] ?? [];
     if ($proposals !== []) {
-      $labels = ['invoice_number'=>'Factuurnummer','amount_inc_vat'=>'Totaal inclusief btw','vat_amount'=>'Btw-bedrag'];
+      $labels = ['supplier_name'=>'Leverancier','invoice_number'=>'Factuurnummer','invoice_date'=>'Factuurdatum','due_date'=>'Vervaldatum','amount_inc_vat'=>'Totaal inclusief btw','vat_amount'=>'Btw-bedrag'];
       $html .= '<h3>Herkenningsvoorstellen (niet gecontroleerd)</h3><p>Neem een waarde pas over nadat je deze met het originele document hebt vergeleken. Bestaande invoer wordt niet aangepast.</p><div class="table"><table><thead><tr><th>Veld</th><th>Voorstel</th><th>Controle</th></tr></thead><tbody>';
       foreach ($proposals as $key=>$proposal) {
         if (!isset($labels[$key])) continue;

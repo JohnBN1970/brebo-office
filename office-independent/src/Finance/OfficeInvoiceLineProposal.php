@@ -54,6 +54,33 @@ final class OfficeInvoiceLineProposal {
         break;
       }
     }
+    // A three-column table can explicitly state description, quantity and
+    // net amount without a unit or unit price. Suggest those fields only
+    // for a single clear row whose amount equals the immediately labelled
+    // net document total. Do not infer price, unit, or per-line VAT.
+    if ($candidates === []) {
+      $money = '((?:\d{1,3}(?:\.\d{3})+|\d{1,10}),\d{2}|\d{1,10}\.\d{2})';
+      $pattern = '/Omschrijving[ \t]+Aantal[ \t]+Bedrag[ \t]+excl(?:\.|usief)?[ \t]*BTW[ \t]*(?:\r?\n[ \t]*)?'
+        .'([^\r\n]{3,150}?)[ \t]+(\d{1,5}(?:[.,]\d{1,3})?)[ \t]+(?:EUR|€)[ \t]*'.$money
+        .'[ \t]*\r?\n[ \t]*Totaal[ \t]+excl(?:\.|usief)?[ \t]*BTW[ \t]*:?[ \t]*(?:EUR|€)?[ \t]*'.$money.'(?!\d)/iu';
+      if (preg_match_all($pattern, $text, $rows, PREG_SET_ORDER) === 1) {
+        $row = $rows[0];
+        $description = trim($row[1]);
+        $amount = self::normalAmount($row[3]);
+        $net = self::normalAmount($row[4]);
+        if ($description !== '' && !preg_match('/(?:€|(?<![\p{L}\p{N}])(?:EUR|Totaal|BTW)(?![\p{L}\p{N}]))/iu', $description)
+          && (float)str_replace(',', '.', $row[2]) > 0
+          && $amount !== '' && $amount === $net) {
+          $candidates[] = ['description'=>$description, 'quantity'=>$row[2], 'unit'=>'',
+            'unit_price'=>'', 'vat_rate'=>'', 'line_total'=>$amount];
+        }
+      }
+    }
     return $candidates;
+  }
+
+  private static function normalAmount(string $value): string {
+    if (str_contains($value, ',')) $value = str_replace(',', '.', str_replace('.', '', $value));
+    return preg_match('/^\d{1,10}\.\d{2}$/D', $value) ? $value : '';
   }
 }
