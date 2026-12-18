@@ -115,6 +115,9 @@ try {
         if($external!==null){
             if($method!=='GET')$deny(409,'EXTERNAL_READ_ONLY');
             $e=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalDisplayNumber.php';
+            $money=\Brebo\Office\Calculation\OfficeCalcExternalDisplayNumber::money(...);
+            $quantity=\Brebo\Office\Calculation\OfficeCalcExternalDisplayNumber::quantity(...);
             $summary=$external['summary'];$version=(int)$summary['calculation_version'];$deal=$external['deal_id'];
             header('Content-Type: text/html; charset=utf-8');
             header("Content-Security-Policy: default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'");
@@ -122,7 +125,7 @@ try {
             echo '<p><a href="/office-test/crm/verkoopkansen/fase?id='.$deal.'&amp;tab=calculaties">Terug naar Deal</a> · <a href="/office-test/crm/verkoopkansen/fase?id='.$deal.'&amp;tab=offertes&amp;source_draft='.$draft.'&amp;source_version='.$version.'">Controleer offertebron</a></p>';
             echo '<section class="panel"><h2>Bevestigde WpCalc-calculatie (alleen lezen)</h2><p>Financiële bron vastgelegd. De bronindeling wordt alleen getoond ter inzage; geen native herberekening. Geen klantakkoord of project.</p>';
             echo '<p>Bronrevisie: '.$e($external['revision']['modified_at_utc']).' · '.$e($external['revision']['modified_origin']==='embedded_modified'?'Interne WpCalc-datum (Nederlandse tijd)':'Bevestigde externe datum').'</p>';
-            echo '<dl><dt>Directe kosten</dt><dd>€ '.$e($summary['direct_cost_ex_vat']).'</dd><dt>Arbeidsuren</dt><dd>'.$e($external['hours']).'</dd><dt>Verkoop excl. btw</dt><dd>€ '.$e($summary['sales_price_ex_vat']).'</dd><dt>Btw</dt><dd>€ '.$e($summary['vat_amount']).'</dd><dt>Verkoop incl. btw</dt><dd>€ '.$e($summary['sale_incl_vat']).'</dd></dl></section>';
+            echo '<dl><dt>Directe kosten</dt><dd>€ '.$e($money($summary['direct_cost_ex_vat'])).'</dd><dt>Arbeidsuren</dt><dd>'.$e($quantity($external['hours'])).'</dd><dt>Verkoop excl. btw</dt><dd>€ '.$e($money($summary['sales_price_ex_vat'])).'</dd><dt>Btw</dt><dd>€ '.$e($money($summary['vat_amount'])).'</dd><dt>Verkoop incl. btw</dt><dd>€ '.$e($money($summary['sale_incl_vat'])).'</dd></dl></section>';
             echo '<section class="panel"><h2>'.($external['structure']===null?'Financiële calculatieregels':'Calculatieregels').'</h2><div class="table-wrap"><table><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Norm</th><th>Uren</th><th>Arbeid/eh</th><th>Materiaal/eh</th><th>Materieel/eh</th><th>Onderaanneming/eh</th><th>Overig/eh</th><th>Direct totaal</th></tr></thead><tbody>';
             if($external['structure']===null)echo '<tr><td colspan="11">Bronindeling niet beschikbaar voor deze sessie. Alleen bevestigde prijsregels worden getoond.</td></tr>';
             $display=$external['structure']??array_map(static fn(array $row):array=>['kind'=>'priced_leaf','financial'=>$row,'memo'=>''],$external['lines']);
@@ -141,8 +144,13 @@ try {
                     continue;
                 }
                 $unit='0.0000';foreach(['labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $key)$unit=bcadd($unit,(string)$row[$key],4);
-                echo '<tr>';foreach(['description','quantity','unit','calc_labor_norm','calc_labor_hours','labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $key)echo '<td>'.$e($row[$key]??'—').'</td>';
-                echo '<td>'.$e(bcmul((string)$row['quantity'],$unit,8)).'</td></tr>';
+                echo '<tr>';foreach(['description','quantity','unit','calc_labor_norm','calc_labor_hours','labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $key){
+                    $value=$row[$key]??null;
+                    if(in_array($key,['quantity','calc_labor_norm','calc_labor_hours'],true))$value=$quantity($value);
+                    elseif(str_ends_with($key,'_unit_cost'))$value=$money($value);
+                    echo '<td>'.$e($value??'—').'</td>';
+                }
+                echo '<td>'.$e($money(bcmul((string)$row['quantity'],$unit,8))).'</td></tr>';
                 if($item['memo']!=='')echo '<tr class="calc-external-text"><td colspan="11"><small>Memo</small><div>'.$e($item['memo']).'</div></td></tr>';
             }
             echo '</tbody></table></div></section></main></body></html>';exit;

@@ -54,6 +54,19 @@ if($externalStart===false||$externalEnd===false||$externalEnd<=$externalStart)th
 $externalView=substr($source,$externalStart,$externalEnd-$externalStart);
 if(!str_contains($externalView,"if(\$method!=='GET')\$deny(409,'EXTERNAL_READ_ONLY')")||str_contains($externalView,'<form'))
     throw new RuntimeException('Confirmed external view must not expose write controls');
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalDisplayNumber.php';
+foreach([
+    ['quantity','1.0000','1'],['quantity','44.0000','44'],['quantity','1.2345','1,2345'],
+    ['quantity','1000.0100','1.000,01'],['quantity',null,'—'],['quantity','0.0000','0'],
+    ['money','448.0000','448,00'],['money','14914.00000000','14.914,00'],
+    ['money','21661.49','21.661,49'],['money','0.0000','0,00'],
+    ['money','9.995','10,00'],['money','-0.005','-0,01'],['money',null,'—']
+] as [$method,$raw,$expected]){
+    if(\Brebo\Office\Calculation\OfficeCalcExternalDisplayNumber::$method($raw)!==$expected)
+        throw new RuntimeException('External Calc number display regression: '.$method);
+}
+foreach(['$money($summary[','$quantity($external[','$quantity($value)','$money($value)','$money(bcmul('] as $contract)
+    if(!str_contains($externalView,$contract))throw new RuntimeException('External Calc number display wiring missing: '.$contract);
 if(!str_contains($source,'colspan="21"')||!str_contains($source,'<th>Btw</th><th>Controle</th>'))throw new RuntimeException('Empty grid column count mismatch');
 foreach(['calc-inline-new','calc-inline-row','Verliesfactor %','name="material_loss_percent"'] as $inline)if(!str_contains($source,$inline))throw new RuntimeException('Inline entry missing: '.$inline);
 foreach(['calc-inline-material-picker','class="calc-element-select"','href="#calc-inline-new"','aria-current'] as $uiContract){
