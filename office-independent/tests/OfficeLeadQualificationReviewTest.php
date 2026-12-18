@@ -1,6 +1,5 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/../src/Process/OfficeLeadQualification.php';
 require_once __DIR__.'/../src/Process/OfficeLeadQualificationReview.php';
 require_once __DIR__.'/../src/Process/OfficeFr201Repository.php';
 require_once __DIR__.'/../src/Process/OfficeFr201FormView.php';
@@ -34,6 +33,9 @@ INSERT INTO office_quotation_budget_bindings VALUES(5,1,12),(6,1,10),(7,1,15),(8
 $q=$db->prepare('INSERT INTO office_quotation_versions VALUES(?,1,?,?)');
 $s=json_encode(['amount_ex_vat_cents'=>300000,'currency'=>'EUR'],JSON_THROW_ON_ERROR);
 $q->execute([5,$s,hash('sha256',$s)]);$q->execute([6,$s,hash('sha256',$s)]);$q->execute([7,$s,hash('sha256',$s)]);$q->execute([8,$s,hash('sha256',$s)]);$q->execute([9,$s,hash('sha256',$s)]);
+// Match a fresh qualification GET: estimate runs before repository writes or form rendering.
+putenv('OFFICE_CRM_DEAL_CATEGORIES_SCHEMA_VERIFIED=enabled');putenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED=enabled');
+check(Review::estimate($db,['qual_services'=>'montage'],1)['count']===3,'fresh GET loads qualification dependency and estimates');
 $r=new Repository($db);
 check(str_starts_with(Review::advice([]),'Informatie'),'missing facts');
 $data=['customer_type'=>'main_contractor','fit'=>'yes','qual_services'=>['montage'],'scope'=>'Montage','location'=>'Locatie','planning'=>'Later','cir_entity'=>'yes','cir_status'=>'no_hit','cir_date'=>'2026-01-01','cir_reference'=>'Fictieve controle','credit_doubt'=>'no','debtt_status'=>'unknown'];
