@@ -19,7 +19,7 @@ if (getenv('OFFICE_BASE_PATH')!=='/office-test'
     || getenv('OFFICE_TEST_CRM_ENABLED')!=='enabled'
     || getenv('OFFICE_CRM_AUTH_MODE')!=='session_only'
     || (!$collaborationEnabled&&(getenv('OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED')!=='enabled'||getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')!=='enabled'))) $deny(404);
-$orderedTailRows=[];$orderedTailPreview=null;$orderedTailError='';
+$orderedTailRows=[];$orderedTailPreview=null;$orderedTailError='';$orderedTailSaved=false;
 $conflict='';$actionError='';$writeAuthorized=false;$recipeGroups=[];$commercial=null;$materialSource=null;$catalog=null;$materialRows=[];$materialQuery='';$materialWarning='';
 $method=$_SERVER['REQUEST_METHOD']??'';
 if (!in_array($method,['GET','POST'],true)) $deny(405);
@@ -233,10 +233,16 @@ try {
                         $j=$i+($m[1]==='up'?-1:1);
                         if(isset($orderedTailRows[$j]))[$orderedTailRows[$i],$orderedTailRows[$j]]=[$orderedTailRows[$j],$orderedTailRows[$i]];
                     }
-                }elseif($command!=='calculate')throw new DomainException('Ongeldige actie.');
+                }elseif(!in_array($command,['calculate','save'],true))throw new DomainException('Ongeldige actie.');
                 if($command!=='add'){
                     $rules=\Brebo\Office\Calculation\OfficeCalcOrderedTailInput::rules($orderedTailRows);
-                    $orderedTailPreview=(new \Brebo\Office\Calculation\OfficeCalcCommercialRepository($db))->previewOrderedTail($draft,$actor,$rules,$rights,(string)($_POST['expected_revision']??''));
+                    $tailRepo=new \Brebo\Office\Calculation\OfficeCalcCommercialRepository($db);
+                    if($command==='save'){
+                        $orderedTailPreview=$tailRepo->saveOrderedTailDraft($draft,$actor,$rules,$rights,(string)($_POST['expected_revision']??''));
+                        $orderedTailSaved=true;
+                    }else{
+                        $orderedTailPreview=$tailRepo->previewOrderedTail($draft,$actor,$rules,$rights,(string)($_POST['expected_revision']??''));
+                    }
                 }
             }catch(DomainException $e){$orderedTailError=$e->getMessage();http_response_code(422);}
         }
