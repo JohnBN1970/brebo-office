@@ -203,9 +203,16 @@ SQL);
                 &&$view['revision']['modified_origin']==='embedded_modified'
                 &&$view['revision']['modified_at_utc']==='2026-01-02T12:00:00.000000Z'
                 &&bccomp($view['hours'],$candidate['source_totals']['labor_hours'],4)===0,'automatic_embedded_revision_and_read_only_workbench');
+            $ok($view['tail']===$candidate['source_commercial_evidence']['tail_rows']
+                &&!array_key_exists('commercial_json',$view['revision']),'workbench_exact_confirmed_tail_rows');
             $ok($view['structure']!==null&&count($view['structure'])===count($structure['records'])-count(array_filter($structure['records'],static fn($r)=>$r['kind']==='closure_candidate'))
                 &&count(array_filter($view['structure'],static fn($r)=>$r['financial']!==null))===count($candidate['pairs']),'workbench_complete_source_structure_no_double_count');
             $ok($view['structure'][0]['kind']==='group_candidate'&&$view['structure'][1]['kind']==='paragraph_candidate','workbench_chapter_paragraph_order');
+            $rootHours='0.0000';
+            foreach($view['structure'] as $node){
+                if($node['kind']==='group_candidate')$rootHours=bcadd($rootHours,$node['hours'],4);
+            }
+            $ok(bccomp($rootHours,$view['hours'],4)===0,'workbench_chapter_hours_reconcile');
             if(count($structure['records'])===6){
                 $ok($view['structure'][2]['source_code']==='/'&&$view['structure'][2]['memo']==='FICTIEF memo'
                     &&$view['structure'][3]['kind']==='priced_leaf'&&$view['structure'][4]['source_code']===chr(92),'workbench_text_codes_memos_position');
