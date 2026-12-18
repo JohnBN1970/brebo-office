@@ -8,6 +8,7 @@ use DomainException;
 use PDO;
 
 require_once __DIR__.'/OfficeQuotationTermSchedule.php';
+require_once __DIR__.'/OfficeCalculationQuotationDraft.php';
 require_once __DIR__.'/../Calculation/OfficeCalcLineRules.php';
 
 require_once dirname(__DIR__).'/Documents/OfficePdfWriter.php';
@@ -68,7 +69,7 @@ final class OfficeIssuedQuotationPdf
         $calculationSource=array_key_exists('source',$snapshot);
         $allowed=$calculationSource
             ? ['source','title','currency','direct_cost_ex_vat','commercial_sale_price_ex_vat',
-                'status','lines','amount_ex_vat_cents','term_schedule','commercial_breakdown','execution_snapshot_schema']
+                'status','lines','amount_ex_vat_cents','term_schedule','commercial_breakdown','execution_snapshot_schema','customer_text']
             : ['title','sections','amount_ex_vat_cents','currency'];
         if (array_diff(array_keys($snapshot),$allowed)) {
             throw new DomainException('Offertemodel bevat niet-ondersteunde onderdelen.');
@@ -155,6 +156,15 @@ final class OfficeIssuedQuotationPdf
         };
         $line($snapshot['title'],true);
         if ($calculationSource) {
+            $customerText=$snapshot['customer_text']??[];
+            if (!is_array($customerText) || OfficeCalculationQuotationDraft::customerText($customerText)!==$customerText)
+                throw new DomainException('Ongeldige vastgelegde offertetekst.');
+            foreach (['introduction','scope'] as $key) {
+                if (isset($customerText[$key])) {
+                    $section(OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS[$key]);
+                    $line($customerText[$key]);
+                }
+            }
             $section('Werkzaamheden');
             foreach ($snapshot['lines'] as $entry) {
                 $type=$entry['rule_type']??'normal';
@@ -176,6 +186,14 @@ final class OfficeIssuedQuotationPdf
             foreach ($snapshot['sections'] as $label=>$body) {
                 if (!is_string($label) || !is_string($body)) throw new DomainException('Onbekend offertehoofdstuk.');
                 $section($label);$line($body);
+            }
+        }
+        if ($calculationSource) {
+            foreach (['technical','exclusions','planning','validity','warranty','acceptance'] as $key) {
+                if (isset($customerText[$key])) {
+                    $section(OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS[$key]);
+                    $line($customerText[$key]);
+                }
             }
         }
         $section('Investering');
