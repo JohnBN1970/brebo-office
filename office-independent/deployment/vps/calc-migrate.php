@@ -18,8 +18,9 @@ if (PHP_SAPI !== 'cli' || !function_exists('posix_geteuid') || posix_geteuid() !
 }
 $requestedMode = $argv[1] ?? '';
 $externalOnly = in_array($requestedMode,['--plan-external','--apply-external','--verify-external'],true);
-$mode = $externalOnly ? substr($requestedMode,0,-9) : $requestedMode;
-$requiredConfirmation = $externalOnly ? 'CONFIRM-OFFICE-TEST-CALC-EXTERNAL' : 'CONFIRM-OFFICE-TEST-CALC';
+$orderedTailOnly = in_array($requestedMode,['--plan-ordered-tail','--apply-ordered-tail','--verify-ordered-tail'],true);
+$mode = $externalOnly ? substr($requestedMode,0,-9) : ($orderedTailOnly ? substr($requestedMode,0,-13) : $requestedMode);
+$requiredConfirmation = $externalOnly ? 'CONFIRM-OFFICE-TEST-CALC-EXTERNAL' : ($orderedTailOnly ? 'CONFIRM-OFFICE-TEST-CALC-ORDERED-TAIL' : 'CONFIRM-OFFICE-TEST-CALC');
 $expectedSha = $argv[2] ?? '';
 $confirmation = $argv[3] ?? '';
 if (!in_array($mode, ['--plan', '--apply', '--verify'], true)
@@ -123,6 +124,10 @@ try {
         $features=['external_labor','external_history'];
         $flagMap=['external_labor'=>['OFFICE_CALC_LABOR_SCHEMA_VERIFIED'],
             'external_history'=>['OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED']];
+    }
+    if($orderedTailOnly){
+        $features=['ordered_tail'];
+        $flagMap=['ordered_tail'=>['OFFICE_CALC_ORDERED_TAIL_SCHEMA_VERIFIED']];
     }
     $states=OfficeCalcWorkbenchSchemaPlan::plan($db,$release,$features);
     foreach ($features as $feature) {
