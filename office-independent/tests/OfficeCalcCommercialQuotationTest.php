@@ -61,8 +61,9 @@ $snapshot=json_decode($row['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
 $expect($snapshot['commercial_sale_price_ex_vat']==='1118.02' && $snapshot['amount_ex_vat_cents']===111802,'Cent-exact sales price copied from calculation');
 $expect($snapshot['commercial_breakdown']['totals']['direct_cents']===100000 && $snapshot['commercial_breakdown']['totals']['commercial_adjustment_cents']===-5000,'Costs and commercial correction separately recorded');
 $reject(fn()=>OfficeCalculationQuotationDraft::setSalePrice($db,11,$quote,1,7,'1200'),'Cannot create a second manual price truth');
-$next=OfficeCalculationQuotationDraft::setSalePrice($db,11,$quote,1,7,'1118.02',"20% Bij opdracht\n80% Bij oplevering");
+$next=OfficeCalculationQuotationDraft::setSalePrice($db,11,$quote,1,7,'1118.02',"20% Bij opdracht\n80% Bij oplevering",['scope'=>'Vervanging van de bestaande kozijnen.']);
 $expect($next===2,'Exact sale supports existing instalment version flow');
+$expect($db->query('SELECT cost_sha256 FROM office_quotation_budget_bindings WHERE quotation_version=1')->fetchColumn()===$db->query('SELECT cost_sha256 FROM office_quotation_budget_bindings WHERE quotation_version=2')->fetchColumn(),'Customer prose cannot change cost binding');
 $reject(fn()=>OfficeCalculationQuotationDraft::approve($db,11,$quote,2,7),'Self approval remains forbidden');
 $reject(fn()=>OfficeCalculationQuotationDraft::approve($db,11,$quote,2,9),'Unassigned reviewer remains forbidden');
 $repo=new OfficeCalcCommercialRepository($db);
@@ -85,6 +86,7 @@ if (!$mysql) $db->exec("UPDATE calculation_lines SET quantity='16' WHERE id=61")
 OfficeCalculationQuotationDraft::approve($db,11,$quote,3,8);
 $expect((string)$db->query('SELECT status FROM office_quotations')->fetchColumn()==='approved','Second authorized actor approves exact current calculation');
 $render=new ReflectionMethod(OfficeIssuedQuotationPdf::class,'render');
+$expect(($latest['customer_text']['scope']??null)==='Vervanging van de bestaande kozijnen.','Reviewed draft text survives calculation refresh for renewed approval');
 $document=['snapshot'=>$latest,'deal_id'=>11,'calculation_version'=>1,'quotation_version'=>3,'document_number'=>'O-CI-0001'];
 $pdf=$render->invoke(null,$document);
 $expect(str_starts_with($pdf,'%PDF') && str_contains($pdf,'1.152,04'),'Issued PDF accepts protected commercial snapshot and exact sale');
