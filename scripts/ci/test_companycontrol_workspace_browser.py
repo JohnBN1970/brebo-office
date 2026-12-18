@@ -39,7 +39,7 @@ FIXTURES = (
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
     for name in (
-        "office-dashboard.css", "office-finance-dashboard.css", "office-navigation.css",
+        "office-dashboard.css", "office-finance.css", "office-finance-dashboard.css", "office-navigation.css",
         "office-theme.css", "office-theme.js", "office-forms.css", "office-marketing.css", "office-marketing-editor.js", "office-project.css", "office-sales.css",
     )
 }
@@ -663,6 +663,92 @@ window.addEventListener('load', () => {
         print(f"COMPANYCONTROL_LOGIN_{orientation} {width}x{height}=PASS")
 
 
+
+def check_bank_mutation_layout(browser: str, php: str, work: Path) -> None:
+    """Render the native bank panel with deliberately wide fictitious text."""
+    php_source = (
+        "require 'office-independent/src/Finance/OfficeFinanceBankPanel.php';"
+        "echo Brebo\\Office\\Finance\\OfficeFinanceBankPanel::render(["
+        "'provider'=>'moneybird','balances_available'=>false,'period'=>'this_month',"
+        "'accounts'=>[],'transactions'=>["
+        "['booking_date'=>'2026-12-17','description'=>str_repeat('FICTIEVEOMSCHRIJVING',30),"
+        "'amount'=>'-1234.5678','currency'=>'EUR'],"
+        "['booking_date'=>'2026-12-16','description'=>str_repeat('Fictieve lange omschrijving ',50),"
+        "'amount'=>'50.00','currency'=>'EUR','transaction_id'=>'moneybird:fixture:paid'],"
+        "['booking_date'=>'2026-12-16','description'=>'Fictieve deelbetaling','amount'=>'25.00','currency'=>'EUR',"
+        "'transaction_id'=>'moneybird:fixture:partial']]],['rows'=>["
+        "['status'=>'not_verifiable'],"
+        "['status'=>'exact','reference'=>'moneybird:fixture:paid','mutation'=>['cents'=>5000,'date'=>'2026-12-16'],"
+        "'target'=>['type'=>'sale','id'=>1],'payment_state'=>'paid'],"
+        "['status'=>'partially_allocated','reference'=>'moneybird:fixture:partial','mutation'=>['cents'=>2500,'date'=>'2026-12-16'],"
+        "'target'=>['type'=>'sale','id'=>2],'payment_state'=>'partially_paid']]],null,'fixture');"
+    )
+    panel = subprocess.check_output([php, "-r", php_source], cwd=ROOT, text=True)
+    checks = r"""
+<script>
+window.addEventListener('load', () => {
+  const failures = [];
+  const check = (condition, message) => { if (!condition) failures.push(message); };
+  const wrap = document.querySelector('.office-bank-transactions');
+  const table = wrap?.querySelector('table');
+  const headers = [...(table?.querySelectorAll('th') || [])].map(th => th.textContent);
+  check(headers.join('|') === 'Datum|Bedrag|Omschrijving|Office-bankreferentie|Controle', 'Amount must precede long descriptions');
+  check(!!wrap && !!table && getComputedStyle(table).tableLayout === 'fixed', 'Bank-specific table layout missing');
+  const cells = [...(table?.querySelectorAll('tbody td.office-bank-amount') || [])];
+  check(cells.map(cell => cell.textContent).join('|') === '-€ 1.234,5678|€ 50,00|€ 25,00', 'Exact signed amount changed');
+  const paid = table?.querySelector('tr.office-bank-paid'), partial = table?.querySelector('tr.office-bank-partial');
+  check(!!paid && !!partial && paid.textContent.includes('Volledig gekoppeld') && partial.textContent.includes('Gedeeltelijk gekoppeld'), 'Paid/partial row labels missing');
+  check(paid && partial && getComputedStyle(paid.cells[1]).backgroundColor !== getComputedStyle(partial.cells[1]).backgroundColor, 'Distinct visible row colours missing');
+  check(!!paid?.querySelector('a.office-bank-link') && paid.dataset.bankLink === paid.querySelector('a.office-bank-link').getAttribute('href'), 'Keyboard and double-click route mismatch');
+  check(table?.querySelectorAll('tr[data-bank-link]').length === 2, 'Unverifiable bank row must not become linkable');
+  if (wrap) {
+    const viewport = wrap.getBoundingClientRect();
+    for (const cell of cells) {
+      const rect = cell.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const text = range.getBoundingClientRect();
+      check(rect.left >= viewport.left - 1 && rect.right <= viewport.right + 1 &&
+            text.width > 0 && text.left >= rect.left - 1 && text.right <= rect.right + 1 &&
+            text.right <= innerWidth + 1 && wrap.scrollLeft === 0, 'Mutation amount starts outside visible table');
+    }
+    if (innerWidth >= 1363) check(wrap.scrollWidth <= wrap.clientWidth + 2, 'Long description creates desktop horizontal scrolling');
+  }
+  check(document.documentElement.scrollWidth <= innerWidth + 2, 'Bank panel overflows page');
+  parent.postMessage({kind: 'companycontrol-workspace-fixture', report: {failures, viewport: innerWidth}}, '*');
+});
+</script>
+"""
+    for width in (1363, 390, 320):
+        for theme in ("day", "night"):
+            case = f"bank-mutations-{width}-{theme}"
+            source = (
+                f'<!doctype html><html lang="nl" data-office-theme="{theme}"><head><meta charset="utf-8">'
+                '<link rel="stylesheet" href="/office-test/assets/office-finance.css">'
+                '<link rel="stylesheet" href="/office-test/assets/office-theme.css"></head>'
+                '<body class="office-ui"><div class="office-shell"><aside class="office-sidebar"></aside>'
+                '<main>' + panel + '</main></div>' + checks + '</body></html>'
+            )
+            page = work / f"{case}.html"
+            page.write_text(inline_assets(source))
+            wrapper = work / f"{case}-viewport.html"
+            wrapper.write_text(wrapper_for(page, width, theme))
+            command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--disable-background-networking",
+                       "--force-device-scale-factor=1", f"--window-size={max(500, width)},1200",
+                       "--virtual-time-budget=1500", "--dump-dom", "--user-data-dir=" + str(work / f"profile-{case}")]
+            if os.getuid() == 0:
+                command.append("--no-sandbox")
+            result = subprocess.run(command + [wrapper.as_uri()], cwd=ROOT, capture_output=True, text=True, timeout=60)
+            parser = ResultParser()
+            parser.feed(result.stdout)
+            if result.returncode or not parser.result:
+                raise AssertionError(f"{case}: no valid browser result (exit {result.returncode})")
+            report = json.loads(parser.result)
+            if report["failures"] or report["viewport"] != width:
+                raise AssertionError(f"{case}: {report}")
+            print(f"COMPANYCONTROL_BANK_AMOUNTS {width} {theme}=PASS")
+
+
 def main() -> None:
     browser = os.environ.get("OFFICE_WORKSPACE_BROWSER") or shutil.which("google-chrome") or shutil.which("chromium")
     if not browser:
@@ -678,6 +764,7 @@ def main() -> None:
     failures = []
     with tempfile.TemporaryDirectory(prefix="companycontrol-browser-") as temporary:
         work = Path(temporary)
+        check_bank_mutation_layout(browser, php, work)
         check_responsive_login(browser, php, work, artifacts)
         fixtures = work / "http-fixtures"
         for route_test in ("OfficePersonalDashboardRouteTest.php", "OfficeMarketingAuthenticatedHttpTest.php", "OfficeMarketingEditorialHttpTest.php", "OfficeCalcExecutionHandoffReadModelTest.php", "OfficeWorkspaceLinksHttpTest.php"):

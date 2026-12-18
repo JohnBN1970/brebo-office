@@ -43,7 +43,7 @@ final class OfficeFinanceView {
     if ($view === 'dashboard' && OfficeMount::isTest()) $html .= self::overview($data, $url);
     if ($view === 'dashboard' && OfficeMount::isTest()) return $html . '</main></div></body></html>';
     if ($view === 'payments' && OfficeMount::isTest() && $project===null && ($data['bank_read_allowed'] ?? false) === true) {
-      $html .= OfficeFinanceBankPanel::render($data['bank_snapshot'] ?? null,$data['bank_reference_check']??null);
+      $html .= OfficeFinanceBankPanel::render($data['bank_snapshot'] ?? null,$data['bank_reference_check']??null,$data['bank_link_review']??null,$data['finance_script_nonce']??null,$data['bank_match_results']??null);
     }
     if ($view === 'payments' && $centerEnabled && !empty($data['finance_unlinked_project'])) {
       if ($project===null && ($data['bank_read_allowed'] ?? false) !== true) {
@@ -76,6 +76,7 @@ final class OfficeFinanceView {
       }
       $html .= '</section></div><div class="finance-dossier-details">';
       $invoice = $dossier['invoice'];
+      if(!empty($data['can_bank_match']))$html.='<p><a href="/office-test/finance/betaalcentrum?match_type=draft&amp;match_id='.(int)$invoice['id'].'#bank-matches">Zoek bankmutaties bij dit inkoopdocument / bon</a></p>';
       $html .= '<section><h2>Inkoopfactuur '.$e($invoice['invoice_number']).'</h2>';
       $html .= '<p class="muted">Office-test · Concept · Niet geboekt of betaalbaar.</p><div class="finance-dossier-total"><span>Factuurtotaal incl. btw</span><strong>'.$e($invoice['currency']??'EUR').' '.$e(number_format((float)$invoice['total'],2,',','.')).'</strong></div>';
       if(!empty($data['can_import_materials']))$html.='<p><a href="'.$e(OfficeMount::route('materialen',['invoice_id'=>(int)$invoice['id']])).'">Materiaalregels naar de vaste prijslijst</a></p>';

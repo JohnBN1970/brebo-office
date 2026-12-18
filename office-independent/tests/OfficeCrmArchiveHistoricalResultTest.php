@@ -15,7 +15,7 @@ foreach ([
 "CREATE TABLE office_finance_sales_context(invoice_id INTEGER,g_cents INTEGER)",
 "CREATE TABLE office_finance_postings(id INTEGER,operator_id INTEGER,booking_date TEXT,revision INTEGER,status TEXT,source_kind TEXT)",
 "CREATE TABLE office_finance_posting_lines(id INTEGER,posting_id INTEGER,office_project_id INTEGER,category TEXT,net_cents INTEGER)",
-"CREATE TABLE office_finance_invoices(id INTEGER,supplier_name TEXT,invoice_number TEXT,invoice_date TEXT,total TEXT,status TEXT,created_by INTEGER)",
+"CREATE TABLE office_finance_invoices(id INTEGER,supplier_name TEXT,invoice_number TEXT,invoice_date TEXT,due_date TEXT,currency TEXT,total TEXT,status TEXT,created_by INTEGER)",
 "CREATE TABLE office_finance_invoice_lines(invoice_id INTEGER,office_project_id INTEGER)",
 "CREATE TABLE office_inzet_approved_hours(id INTEGER,person_id INTEGER,project_id INTEGER,approved_seconds INTEGER,approved_at TEXT,work_date TEXT,source_sha256 CHAR(64))",
 "CREATE TABLE office_inzet_actual_labour_costs(id INTEGER,approved_hours_id INTEGER,project_id INTEGER,work_date TEXT,amount_cents INTEGER,source_sha256 CHAR(64),approved_seconds INTEGER,person_id INTEGER)",

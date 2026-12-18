@@ -33,10 +33,11 @@ $q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
 $q->execute([hash('sha256',$token),'17',gmdate('Y-m-d H:i:s',time()+3600)]);
 $root=realpath(__DIR__.'/..');
 $router='<?php $_SERVER["HTTPS"]="on"; $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH); '
-  .'$routes=["/office-test/"=>"office-home.php","/office-test/gebouwen"=>"office-buildings.php","/office-test/documenten"=>"office-documents.php","/office-test/documenten/nieuw"=>"office-documents.php","/office-test/calculatie/start"=>"office-calc-crm-start.php","/office-test/projecten"=>"office-projects.php","/office-test/email"=>"office-email.php","/office-test/projecten/onsite-meldingen"=>"office-onsite-project-reports.php","/office-test/projecten/werkpakketten"=>"office-onsite-work-package-management.php"]; '
+  .'$routes=["/office-test/"=>"office-home.php","/office-test/gebouwen"=>"office-buildings.php","/office-test/documenten"=>"office-documents.php","/office-test/documenten/nieuw"=>"office-documents.php","/office-test/calculatie/start"=>"office-calc-crm-start.php","/office-test/crm/verkoopkansen"=>"office-crm-opportunities.php","/office-test/projecten"=>"office-projects.php","/office-test/email"=>"office-email.php","/office-test/projecten/onsite-meldingen"=>"office-onsite-project-reports.php","/office-test/projecten/werkpakketten"=>"office-onsite-work-package-management.php"]; '
   .'if(!isset($routes[$path])){http_response_code(404);exit;} '
   .'if(in_array($path,["/office-test/projecten/onsite-meldingen","/office-test/projecten/werkpakketten"],true)){putenv("OFFICE_PUBLIC_HOST=office-test.brebobv.nl");foreach(["OFFICE_ONSITE_SCHEMA_VERIFIED","OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED","OFFICE_TEST_ONSITE_WORKPACKAGES_SCHEMA_VERIFIED","OFFICE_TEST_ONSITE_WORKPACKAGES_ENABLED","OFFICE_TEST_ONSITE_REPORTS_SCHEMA_VERIFIED","OFFICE_TEST_ONSITE_REPORTS_ENABLED"] as $flag)putenv($flag."=enabled");} '
   .'if($path==="/office-test/projecten"){putenv("OFFICE_TEST_INZET_SHIFTS_ENABLED=enabled");putenv("OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED=enabled");putenv("OFFICE_TEST_INZET_SHIFT_FORM_PREVIEW=enabled");putenv("OFFICE_TEST_INZET_SHIFT_WRITE_ENABLED=disabled");putenv("OFFICE_ONSITE_SCHEMA_VERIFIED=disabled");putenv("OFFICE_TEST_INZET_CLOSED_HOLIDAYS=");} '
+  .'if(in_array($path,["/office-test/","/office-test/crm/verkoopkansen"],true)){putenv("OFFICE_LOGIN_ENABLED=enabled");putenv("OFFICE_QUOTATIONS_SCHEMA_VERIFIED=enabled");putenv("OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED=enabled");} '
   .'if($path==="/office-test/calculatie/start"){putenv("OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED=enabled");putenv("OFFICE_CALC_CRM_SCHEMA_VERIFIED=enabled");putenv("OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED=enabled");} '
   .'if($path==="/office-test/email"){putenv("OFFICE_NATIVE_MAIL_SCHEMA_VERIFIED=enabled");putenv("OFFICE_MAIL_BOARD_SCHEMA_VERIFIED=enabled");putenv("OFFICE_MAIL_BOARD_CSRF_SECRET=fictitious-local-fixture-key-32-chars");putenv("OFFICE_MAIL_STATES_SCHEMA_VERIFIED=disabled");putenv("OFFICE_MAIL_DRAFTS_SCHEMA_VERIFIED=disabled");putenv("OFFICE_TEST_MAIL_CONTEXT_LINKS_ENABLED=disabled");putenv("OFFICE_MAIL_OUTBOUND_ENABLED=disabled");putenv("OFFICE_MAIL_TRANSPORT_ENABLED=disabled");putenv("OFFICE_TEST_CRM_ENABLED=disabled");putenv("OFFICE_NATIVE_PROJECTS_ENABLED=disabled");putenv("OFFICE_TEST_AI_PROPOSALS_ENABLED=enabled");putenv("OFFICE_TEST_AI_MAIL_ENABLED=enabled");putenv("OFFICE_TEST_AI_MAIL_PRIVACY_VERIFIED=enabled");putenv("OFFICE_TEST_AI_MAIL_PDF_ENABLED=disabled");putenv("OFFICE_INTEGRATION_SHARED_SECRET=");putenv("DOCUMENT_EXTRACTION_TOKEN=");putenv("BREBO_DOCUMENT_EXTRACTION_ENDPOINT=");} '
   .'require '.var_export($root.'/src/Intake/OfficeNavigation.php',true).'; '
@@ -110,12 +111,27 @@ try{
   echo "ONSITE_NOTIFICATION_HTTP_GUARD=PASS\n";
   [$status,$home,$headers]=$request('/office-test/',$token);
   $must($status===200&&str_contains($home,'</html>'),'Authenticated home did not render completely');
-  $must(str_contains($home,'Welkom in CompanyControl')&&str_contains($home,'href="/office-test/assets/office-home.css"'),'Home branding or external styling missing');
+  $must(str_contains($home,'<h1>Welkom in CompanyControl</h1>')&&str_contains($home,'href="/office-test/assets/office-home.css"'),'Home branding or external styling missing');
   $must(str_contains(implode(' ',$headers),"style-src 'self'")&&!str_contains($home,'<style>'),'Home CSP or inline styling regressed');
   $must(substr_count($home,'<h2>Mijn projecten</h2>')===1,'Home repeats the project KPI');
+  $must(substr_count($home,'data-commercial-kpi=')===4&&str_contains($home,'data-commercial-kpi="leads" data-data-state="unavailable"'),'Commercial cards missing or absent source displayed as zero');
   $must(str_contains($home,'Toegestaan &lt;project&gt;')&&!str_contains($home,'Verborgen projectnaam'),'Home project visibility or escaping failed');
   foreach(['/office-test/gebouwen','/office-test/calculatie','/office-test/crm/relaties']as$url)$must(str_contains($home,'href="'.$url.'"'),'Home lost existing entrypoint '.$url);
   foreach(['/office-test/crm/bedrijven','/office-test/calculatie-offertes','/office-test/informatie']as$url)$must(!str_contains($home,'href="'.$url.'"'),'Home advertises an unavailable destination');
+
+  // Personal greeting uses the own active personnel link; never a requested/other account name.
+  $db->exec("CREATE TABLE office_inzet_people(id INTEGER PRIMARY KEY,display_name TEXT,active INTEGER);
+    CREATE TABLE office_account_personnel_links(operator_id INTEGER PRIMARY KEY,person_id INTEGER UNIQUE);
+    INSERT INTO office_inzet_people VALUES(701,'Fictief<&> Voorbeeld',1),(702,'VerborgenNaam Voorbeeld',1);
+    INSERT INTO office_account_personnel_links VALUES(17,701),(18,702);");
+  [$greetingStatus,$personalHome]=$request('/office-test/?operator_id=18',$token);
+  $must($greetingStatus===200&&str_contains($personalHome,'<h1>Welkom in CompanyControl, Fictief&lt;&amp;&gt;</h1>')
+    &&!str_contains($personalHome,'VerborgenNaam'),'Personal greeting must use own active profile and escape its given name');
+  $db->exec('UPDATE office_inzet_people SET active=0 WHERE id=701');
+  [$greetingStatus,$inactiveHome]=$request('/office-test/',$token);
+  $must($greetingStatus===200&&str_contains($inactiveHome,'<h1>Welkom in CompanyControl</h1>'),'Inactive profile must use generic greeting');
+  $db->exec('DROP TABLE office_account_personnel_links; DROP TABLE office_inzet_people;');
+  echo "HOME_PERSONAL_GREETING_HTTP_CONTRACT=PASS\n";
 
   [$mailStatus,$mailInbox]=$request('/office-test/email',$token);
   $must($mailStatus===200&&str_contains($mailInbox,'office-mail-page')&&str_contains($mailInbox,'Factuur &lt;proef&gt;'),'Authorized native Mail inbox fixture missing');
@@ -251,6 +267,36 @@ try{
     $must(file_put_contents($fixtureDir.'/calc-start.html',$fixture)!==false,'Cannot write calculation start browser fixture');
   }
 
+  // Complete the existing isolated Deal fixture and read the actual management row.
+  $db->exec("CREATE TABLE office_crm_relations(id INTEGER PRIMARY KEY,display_name TEXT);
+    INSERT INTO office_crm_relations VALUES(1,'Fictieve relatie');
+    ALTER TABLE office_crm_opportunities ADD COLUMN relation_id INTEGER;
+    ALTER TABLE office_crm_opportunities ADD COLUMN next_action TEXT;
+    ALTER TABLE office_crm_opportunities ADD COLUMN next_action_at TEXT;
+    UPDATE office_crm_opportunities SET relation_id=1;
+    INSERT INTO office_crm_opportunities(id,title,revision,stage,status,relation_id) VALUES(202,'Afgesloten deal',1,'won','closed',1);
+    CREATE TABLE office_crm_leads(id INTEGER PRIMARY KEY,status TEXT,stage TEXT,converted_opportunity_id INTEGER);
+    INSERT INTO office_crm_leads VALUES(1,'active','new',NULL),(2,'active','contacted',NULL);
+    CREATE TABLE office_calc_crm_draft_collaborators(draft_id INTEGER,operator_id INTEGER);
+    INSERT INTO office_calc_crm_drafts VALUES(303,201,1,18,NULL,403);
+    ALTER TABLE office_quotations ADD COLUMN opportunity_id INTEGER;
+    ALTER TABLE office_quotations ADD COLUMN title TEXT;
+    ALTER TABLE office_quotations ADD COLUMN version INTEGER;
+    UPDATE office_quotations SET opportunity_id=201,title='Offerte <proef>',version=2;
+    CREATE TABLE office_quotation_versions(quotation_id INTEGER,version INTEGER);
+    INSERT INTO office_quotation_versions VALUES(701,1),(701,2);");
+  [$status,$commercialHome]=$request('/office-test/',$token);
+  $must($status===200,'Home unavailable with completed commercial sources');
+  foreach(['leads'=>1,'deals'=>1,'calculations'=>2,'quotations'=>1] as $key=>$value){
+    $must(preg_match('~data-commercial-kpi="'.$key.'" data-data-state="available"><h2>[^<]+</h2><div class="number">'.$value.'</div>~',$commercialHome)===1,'Incorrect native commercial KPI: '.$key);
+  }
+  $must(strpos($commercialHome,'data-commercial-kpi="leads"')<strpos($commercialHome,'id="arbeid-kpi"'),'Commercial cards must precede labour');
+  [$status,$openDeals]=$request('/office-test/crm/verkoopkansen?view=list&scope=open',$token);
+  $must($status===200&&str_contains($openDeals,'1 open deals')&&str_contains($openDeals,'FICTIEVE calculatie &lt;Deal&gt;')&&!str_contains($openDeals,'Afgesloten deal'),'Open deal worklist not matched');
+  [$status,$openQuotes]=$request('/office-test/crm/verkoopkansen?view=offertes',$token);
+  $must($status===200&&str_contains($openQuotes,'1 open offertes')&&str_contains($openQuotes,'Offerte &lt;proef&gt;')&&str_contains($openQuotes,'fase?id=201&amp;tab=offertes'),'Direct existing Deal quotation worklist lost');
+  [$status]=$request('/office-test/crm/verkoopkansen?view=offertes',null);
+  $must($status===302,'Anonymous quotation worklist exposed');
   $db->exec('ALTER TABLE office_projects RENAME TO unavailable_projects');
   [$status,$building]=$request('/office-test/gebouwen?id=11',$token);
   $must($status===200&&str_contains($building,'Gekoppelde projecten zijn tijdelijk niet beschikbaar.'),'Project source failure broke building or fabricated an empty relation');
