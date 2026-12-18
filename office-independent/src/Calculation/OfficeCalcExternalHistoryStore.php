@@ -199,7 +199,7 @@ SQL;
 
     /** Verified read-only view of the existing canonical external version.
      * Caller establishes session/CRM access; no alternate source or mutation. */
-    public static function confirmedWorkbench(PDO $db,int $draft,int $actor,callable $rights):?array
+    public static function confirmedWorkbench(PDO $db,int $draft,int $actor,callable $rights,?\Brebo\Office\Documents\OfficeArchiveUpload $uploads=null):?array
     {
         require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
         (new OfficeCalcCrmDraftAccess($db))->assertCanManage($actor,$draft,$rights);
@@ -212,7 +212,7 @@ SQL;
             if(($version['status']??null)!==OfficeCalcVersionSelection::EXTERNAL_CONFIRMED){$db->commit();return null;}
             $versionId=(int)$version['id'];
             $summary=self::confirmedCommercialSnapshot($db,$versionId);
-            $q=$db->prepare('SELECT modified_at_utc,modified_origin FROM office_calc_external_version_sources WHERE version_id=?');
+            $q=$db->prepare('SELECT modified_at_utc,modified_origin,reviewed_by,confirmed_by FROM office_calc_external_version_sources WHERE version_id=?');
             $q->execute([$versionId]);$revision=$q->fetch(PDO::FETCH_ASSOC);
             $q=$db->prepare('SELECT * FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');
             $q->execute([$versionId]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
@@ -221,8 +221,67 @@ SQL;
             $hours='0.0000';
             foreach($rows as $row){$hours=bcadd($hours,(string)($row['calc_labor_hours']??'0'),4);}
             $db->commit();
-            return ['summary'=>$summary,'revision'=>$revision,'lines'=>$rows,'hours'=>$hours,'deal_id'=>(int)$identity['opportunity_id']];
+            $structure=null;
+            // Financial visibility is not expanded into permission to read source
+            // text belonging to another uploader. Missing evidence is explicit.
+            if((int)$revision['reviewed_by']===$actor&&(int)$revision['confirmed_by']===$actor){
+                try {
+                    if($uploads===null&&getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')){
+                        require_once __DIR__.'/../Documents/OfficeArchiveUpload.php';
+                        $uploads=new \Brebo\Office\Documents\OfficeArchiveUpload(getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT'));
+                    }
+                    $review=$uploads?->readCalcConfirmation((string)$actor,(int)$identity['opportunity_id'],$summary['external_source']['review_sha256']);
+                    if($review!==null)$structure=self::workbenchStructure($review,$summary['external_source'],$draft,(int)$identity['id'],$rows);
+                } catch(\DomainException|\RuntimeException|\JsonException $e){$structure=null;}
+            }
+            unset($revision['reviewed_by'],$revision['confirmed_by']);
+            return ['summary'=>$summary,'revision'=>$revision,'lines'=>$rows,'hours'=>$hours,'deal_id'=>(int)$identity['opportunity_id'],'structure'=>$structure];
         } catch(\Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    }
+
+    /** Source-only presentation; does not add financial or editable native rows. */
+    private static function workbenchStructure(array $review,array $binding,int $draft,int $native,array $rows):array
+    {
+        $source=$review['structure_evidence']??null;
+        self::require(($review['contract']??null)==='office-calc-confirmed-external-structure-archive-v1'
+            &&($review['draft_id']??null)===$draft&&($review['native_calculation_id']??null)===$native
+            &&($review['structure_archive_confirmed']??null)===true&&is_array($source)
+            &&($source['source_sha256']??null)===$binding['source_sha256']
+            &&($source['source_manifest_sha256']??null)===$binding['source_manifest_sha256'],'Bronstructuur wijkt af.');
+        OfficeCalcExternalImportPreflight::reviewStructure($source);
+        $pairs=$source['native_candidate']['pairs'];
+        self::require(count($pairs)===count($rows),'Bronregels ontbreken.');
+        $price=[];
+        foreach($pairs as $i=>$pair){
+            $row=$rows[$i];$prefix=bccomp($pair['row']['labour_unit_cost'],'0',4)>0?'L':'M';
+            self::require($row['code']===$prefix.':ext-'.($i+1)&&$row['description']===$pair['row']['description'],'Bronregel wijkt af.');
+            $price[(int)substr($pair['source_key'],5)]=$row;
+        }
+        $clean=static fn(string $v):string=>$v==='__OFFICE_NULL_REVIEW__'?'':$v;
+        $nodes=[];$children=[];
+        foreach($source['records'] as $link){
+            $id=$link['ordinal'];$r=$source['source_records'][$id-1];$kind=$link['kind'];
+            if($kind==='closure_candidate')continue;
+            $nodes[$id]=['kind'=>$kind,'description'=>$clean($r['omschrijving']??''),'memo'=>$clean($r['memotekst']??''),
+                'source_code'=>$clean($r['stuurcode']??''),'group'=>$r['groep'],'paragraph'=>$r['paragraaf'],
+                'position'=>$clean($r['volgnr']??''),'tabs'=>$clean($r['tabs']??''),'financial'=>$price[$id]??null];
+            $children[$link['parent_ordinal']??0][]=$id;
+        }
+        $sort=static function(int $a,int $b)use($nodes):int{
+            $x=$nodes[$a];$y=$nodes[$b];
+            foreach(['group','paragraph','position','tabs'] as $key){
+                $c=strnatcmp($x[$key],$y[$key]);if($c!==0)return $c;
+            }
+            return $a<=>$b;
+        };
+        $ordered=[];
+        $walk=static function(int $parent)use(&$walk,&$ordered,$children,$nodes,$sort):void{
+            $ids=$children[$parent]??[];usort($ids,$sort);
+            foreach($ids as $id){$ordered[]=$nodes[$id];$walk($id);}
+        };
+        $walk(0);
+        self::require(count($ordered)===count($nodes),'Bronstructuur is onvolledig.');
+        return $ordered;
     }
 
     /** Authenticated Deal controller only: exact received upload + explicit
