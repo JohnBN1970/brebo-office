@@ -162,6 +162,27 @@ try{
         &&$request(701,$url,$fourth+['knowledge_rule'=>array_replace($fields,['cycle_years'=>'8'])])[0]===303,'Approved source can be revised as a new draft');
     $check($store->approved('701','project','901','inspection')===[]&&count($store->history('701','project','901',$id))===4,'No silent fallback to previously approved source');
     foreach(['../public/index.php','../deployment/hostinger/office-test-index.php'] as $file)$check(str_contains((string)file_get_contents(__DIR__.'/'.$file),"'/office-test/beheer/ai-kennis' => 'office-ai-knowledge.php'"),'Existing router registration '.$file);
+    require_once __DIR__.'/../src/Documents/OfficeKnowledgeApprovalSchema.php';
+    $schema=\Brebo\Office\Documents\OfficeKnowledgeApprovalSchema::class;
+    $check(in_array($schema::migrate($db),['PLANNED','VERIFIED'],true),'Schema preflight');
+    $check($schema::migrate($db,true)==='VERIFIED' && $schema::migrate($db,true)==='VERIFIED','Repeatable migration');
+    $db->exec("DELETE FROM office_module_permissions WHERE operator_id=701 AND permission='review'");
+    $grant="INSERT INTO office_module_permissions VALUES(701,'ai_knowledge','approve_own')";
+    $db->exec($grant);
+    [$status,$html]=$request(701,$url);
+    $own=$form($html,'approve_own');
+    $check($status===200 && ($own['revision']??'')==='4' && $form($html)===[],'Separate own approval');
+    $check($request(702,$url,$own)[0]===403,'Other reviewer cannot use own action');
+    $check($request(701,$url,array_replace($own,['csrf'=>str_repeat('0',64)]))[0]===403,'Own token required');
+    $db->exec("DELETE FROM office_module_permissions WHERE operator_id=701 AND permission='approve_own'");
+    $check($request(701,$url,$own)[0]===403,'Revoked grant');
+    $db->exec($grant);
+    $check($request(701,$url,$own)[0]===303 && $request(701,$url,$own)[0]===409,'Own approval once');
+    $published=$store->approved('701','project','901','inspection');
+    $check(count($published)===1 && (int)$published[0]['self_approved']===1
+        && $published[0]['approved_by']==='701' && $published[0]['authored_by']==='701'
+        && (int)$published[0]['revision']===4,'Author identity retained');
+    $check(str_contains($request(701,$url)[1],'Eigen revisie goedgekeurd'),'History identifies own approval');
     echo "OFFICE_KNOWLEDGE_REVIEW_HTTP_PASS checks=$n\n";
 } catch(Throwable $e){fwrite(STDERR,substr((string)@file_get_contents($dir.'/server.log'),-3000)."\n");throw $e;}
 finally{
