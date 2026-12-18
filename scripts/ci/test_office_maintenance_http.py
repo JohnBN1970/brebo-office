@@ -496,6 +496,16 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                              "advice_basis": "maintenance", "advice_year": "2020"}
             before_advice = persisted()
             revision_before_advice = controls()["revision"]
+            matches = {k: v for k, v in advice_query.items() if k != "knowledge_source"}
+            status, _, page = request(query=matches, accept="text/html")
+            demand(status == 200 and page.count(b"Voorstel bekijken") == 1
+                   and b"CI bronmaatregel" in page and b"Elke 10 jaar" in page and b"Prijspeil 2027" in page
+                   and (rule_hash + "#mjop-advice").encode() in page
+                   and b"unit_cost_cents" not in page and b"123,45" not in page, "Suggestion missing or unconfirmed cost exposed")
+            status, _, page = request(query={**matches, "edit": "new-measure:" + element}, accept="text/html")
+            demand(status == 200 and b"Voorstel bekijken" not in page and b"CI bronmaatregel" not in page,
+                   "Defect rule suggested without a defect")
+            demand(persisted() == before_advice, "Suggestion modified dossier")
             status, _, body = request(query=advice_query)
             demand(status == 200 and json.loads(body)["maintenance_advice"]["calculated"] is False,
                    "Unconfirmed source produced advice")

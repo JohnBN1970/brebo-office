@@ -1,5 +1,7 @@
 # CompanyControl — centrale bouw- en ontwikkelstatus
 
+**18 december 2026 — MJOP.** Inspectie #2642 en eigen goedkeuring #2645 ingelogd met fictieve gegevens gecontroleerd. Nieuwe stap voor maatregelvoorstellen op exacte bouwdeel- en gebrekcode binnen de gekozen projectbronnen. HTTP-regressie en praktijkcontrole van de voorstellen volgen in de bijbehorende PR.
+
 **18 december 2026 14:24 CET — gecombineerde controle #2643 en #2645.** WpCalc-upload en eigen goedkeuring van projectkennis. Beide afzonderlijke controles groen, gezamenlijke regressie en praktijkproeven open.
 
 **18 december 2026 — P0 .calc-webupload (#2615/#2616/#2629), geblokkeerd / herstelkandidaat.** Ingelogde Deal #14 laat de originele bestandscontrole zien; opdrachtgever meldt HTTP 403 na de browserwaarschuwing voor niet-opgeslagen wijzigingen. De opnieuw geopende Deal toont geen verwerkingstaak. #2629 meldt schema-activering; oorzaak van 403 nog niet via VPS-log bevestigd. Broncorrectie beperkt referrerpolicy tot same-origin op calculatietab (geen cross-site referrer), behoudt bestaande strikte Origin, Fetch-Site, CSRF, ACL en testschema; native expliciete bestandscontrole/bevestiging omzeilt uitsluitend eigen dirty-waarschuwing, niet andere onopgeslagen blokken. Bestaande contracttest uitgebreid. CI en ingelogde herproef nog vereist; geen productie of nieuwe bronverwerking.
