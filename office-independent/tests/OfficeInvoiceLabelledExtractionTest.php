@@ -21,6 +21,10 @@ checkValue(!isset($header['due_date']), 'No due date should be invented');
 $rows=Lines::fromText($text);
 checkValue(count($rows)===1 && $rows[0]['description']==='Fictieve bouwmaterialen voor test' && $rows[0]['quantity']==='1'
     && $rows[0]['line_total']==='1000.00' && $rows[0]['unit_price']==='' && $rows[0]['unit']==='' && $rows[0]['vat_rate']==='', 'Only explicitly stated line fields');
+foreach (['Deurkozijn', 'Montage door monteur'] as $description) {
+    $example=Lines::fromText(str_replace('Fictieve bouwmaterialen voor test',$description,$text));
+    checkValue(count($example)===1 && $example[0]['description']===$description, 'Ordinary Dutch words must not be currency markers');
+}
 $broken=str_replace('1.210,00','1.220,00',$text);
 $bad=Header::fromText($broken);
 checkValue(!isset($bad['amount_inc_vat'],$bad['vat_amount']) && !isset($bad['amount_inc_vat']) && !isset($bad['vat_amount']), 'Non-reconciling new footer rejected');

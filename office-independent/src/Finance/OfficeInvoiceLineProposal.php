@@ -68,7 +68,7 @@ final class OfficeInvoiceLineProposal {
         $description = trim($row[1]);
         $amount = self::normalAmount($row[3]);
         $net = self::normalAmount($row[4]);
-        if ($description !== '' && !preg_match('/(?:EUR|€|Totaal|BTW)/iu', $description)
+        if ($description !== '' && !preg_match('/(?:€|(?<![\p{L}\p{N}])(?:EUR|Totaal|BTW)(?![\p{L}\p{N}]))/iu', $description)
           && (float)str_replace(',', '.', $row[2]) > 0
           && $amount !== '' && $amount === $net) {
           $candidates[] = ['description'=>$description, 'quantity'=>$row[2], 'unit'=>'',
