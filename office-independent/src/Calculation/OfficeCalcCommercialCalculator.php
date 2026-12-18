@@ -59,6 +59,7 @@ final class OfficeCalcCommercialCalculator
                 $rate=$rule['basis_points']??null;
                 if(!is_int($rate)||$rate < -10000||$rate > 10000)
                     throw new \InvalidArgumentException('Ongeldig opslagpercentage.');
+                if(!is_string($rule['basis']??null))throw new \InvalidArgumentException('Onbekende grondslag.');
                 switch($rule['basis']??null){
                     case 'direct':
                         $basis=$direct;break;
