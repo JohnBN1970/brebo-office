@@ -469,3 +469,6 @@ html[data-office-theme=night] .office-project-page .project-workspace-tile[aria-
 .office-portfolio-page .overall-grid tfoot td{text-align:center;font-variant-numeric:tabular-nums;font-size:12px}
 .office-portfolio-page .overall-scroll:focus-visible{outline:2px solid var(--office-blue,#175a91);outline-offset:2px}
 @media(max-width:600px){.office-portfolio-page .overall-project-col{width:155px}.office-portfolio-page .overall-scroll{max-height:65vh}}
+
+.office-portfolio-page .overall-project-row{cursor:pointer}
+.office-portfolio-page .overall-project-row.is-selected>:is(th,td){box-shadow:inset 0 2px #398bdb,inset 0 -2px #398bdb, inset 0 0 0 100vmax rgba(57,139,219,.13)}

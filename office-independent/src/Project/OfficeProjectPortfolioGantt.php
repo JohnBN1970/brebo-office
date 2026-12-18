@@ -113,7 +113,7 @@ final class OfficeProjectPortfolioGantt {
   }
 
   /** Portfolio-specific compact view; existing dashboard and legacy view unchanged. */
-  public static function renderCompact(array $projects,string $base,array $window,?array $capacity=null,bool $demo=false):string {
+  public static function renderCompact(array $projects,string $base,array $window,?array $capacity=null,bool $demo=false,?string $nonce=null):string {
     require_once __DIR__.'/OfficeProjectTrafficLight.php';
     require_once __DIR__.'/OfficeProjectPageStructure.php';
     require_once __DIR__.'/OfficeProjectPlanReader.php';
@@ -172,7 +172,7 @@ final class OfficeProjectPortfolioGantt {
       foreach($options as$value=>$label)$html.='<option value="'.$value.'"'.($window[$key]===$value?' selected':'').'>'.$e($label).'</option>';
       $html.='</select></label>';
     }
-    $html.='<button type="submit">Toepassen</button></form></div><div class="overall-meta"><strong>'.$e($from->format('d-m-Y').' – '.$end->format('d-m-Y')).'</strong><span>'.count($visible).' van '.count($projects).' toegankelijke projecten</span>'
+    $html.='<button type="submit">Toepassen</button></form></div><div class="overall-meta"><span>Klik om te selecteren · Dubbelklik of tik om te openen</span><strong>'.$e($from->format('d-m-Y').' – '.$end->format('d-m-Y')).'</strong><span>'.count($visible).' van '.count($projects).' toegankelijke projecten</span>'
       .'<span class="overall-key overall-green">Op schema</span><span class="overall-key overall-red">Kritiek</span><span class="overall-key overall-orange">Aandacht</span><span class="overall-key overall-gray">Onbekend / afgesloten</span><span class="overall-key overall-today-key">Vandaag</span></div>';
     $html.='<div class="overall-scroll" role="region" aria-label="Overallplanning projecten" tabindex="0"><table class="overall-grid overall-weeks-'.$weeks.'"><colgroup><col class="overall-project-col"><col class="overall-date-col">';
     for($i=0;$i<$weeks;$i++)$html.='<col>';
@@ -219,7 +219,38 @@ final class OfficeProjectPortfolioGantt {
       for($i=0;$i<$weeks;$i++)$html.='<td>'.(isset($capacity[$i])&&is_int($capacity[$i])?$e(number_format($capacity[$i]/3600,1,',','.')):'—').'</td>';
       $html.='</tr></tfoot>';
     }
-    $html.='</table></div><script>(function(){var board=document.querySelector(".overall-planning");if(!board)return;board.addEventListener("click",function(ev){var row=ev.target.closest("tr.overall-project-row");if(!row||!board.contains(row))return;board.querySelectorAll("tr.overall-project-row.is-selected").forEach(function(r){if(r!==row)r.classList.remove("is-selected")});row.classList.add("is-selected")});board.addEventListener("dblclick",function(ev){if(ev.target.closest("a,button,input,select,textarea,summary,details"))return;var row=ev.target.closest("tr.overall-project-row");if(row&&board.contains(row)&&row.dataset.projectUrl)window.location.assign(row.dataset.projectUrl)})})();</script>';
+    $html.='</table></div>';
+    if ($nonce !== null && $nonce !== '') {
+      $html.='<script nonce="'.$e($nonce).'">';
+      $html.=<<<'JS'
+(() => {
+  const board = document.currentScript.closest('.overall-planning');
+  let pointer = '';
+  board.addEventListener('pointerdown', event => { pointer = event.pointerType; });
+  function projectRow(event) {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.shiftKey ||
+        event.altKey || event.metaKey || event.target.closest('details,button,input,select,textarea')) return null;
+    return event.target.closest('tr.overall-project-row');
+  }
+  board.addEventListener('click', event => {
+    const row = projectRow(event);
+    if (!row || event.detail === 0) return;
+    event.preventDefault();
+    if ((event.pointerType || pointer) === 'touch') {
+      window.location.assign(row.dataset.projectUrl);
+      return;
+    }
+    board.querySelector('.is-selected')?.classList.remove('is-selected');
+    row.classList.add('is-selected');
+  });
+  board.addEventListener('dblclick', event => {
+    const row = projectRow(event);
+    if (row) window.location.assign(row.dataset.projectUrl);
+  });
+})();
+JS;
+      $html.='</script>';
+    }
     if($window['mode']==='capacity')$html.='<p class="portfolio-gantt-note">Bruto geplande diensturen uit Inzet, voor alle toegankelijke projecten, onafhankelijk van de projectfilter. — = bron niet beschikbaar. Benodigde en beschikbare medewerkers zijn nog niet vastgesteld.</p>';
     return $html.'</div>';
   }

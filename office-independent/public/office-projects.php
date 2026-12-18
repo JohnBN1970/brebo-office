@@ -699,13 +699,15 @@ if ($inzetView) {
   }
 }
 if (!$inzetView) {
-  if(($ganttView||$kanbanView)&&\Brebo\Office\Intake\OfficeMount::isTest()
+  if((($ganttView&&!$compactOverall)||$kanbanView)&&\Brebo\Office\Intake\OfficeMount::isTest()
     &&($_GET['demo']??'')!=='1'&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
     require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
     echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
   }
-if (!$inzetView) {
+if ($externalPortfolio) {
   echo '<nav aria-label="Projectweergaven" class="office-view-switch"><a href="' . $escape($base . '/projecten?view=gantt') . '"' . ($ganttView ? ' aria-current="page"' : '') . '>Overallplanning</a><a href="' . $escape($base . '/projecten?view=list') . '"' . (!$ganttView && !$kanbanView ? ' aria-current="page"' : '') . '>Lijst</a><a href="' . $escape($base . '/projecten?view=kanban') . '"' . ($kanbanView ? ' aria-current="page"' : '') . '>Planbord</a></nav>';
+} else {
+  echo '<nav aria-label="Projectweergaven" class="office-view-switch"><a href="' . $escape($base . '/projecten') . '">Lijst</a><a href="' . $escape($base . '/projecten?view=gantt') . '">Planschema</a><a href="' . $escape($base . '/projecten?view=kanban') . '">Planbord</a></nav>';
 }
 if ($kanbanView) {
   require_once dirname(__DIR__) . '/src/Project/OfficeProjectTrafficLight.php';
@@ -740,7 +742,11 @@ if ($kanbanView) {
         }
       } catch (Throwable $unavailable) { $capacity = null; }
     }
-    echo \Brebo\Office\Project\OfficeProjectPortfolioGantt::renderCompact($projects, $base, $window, $capacity, $demo);
+    echo \Brebo\Office\Project\OfficeProjectPortfolioGantt::renderCompact($projects, $base, $window, $capacity, $demo, $liveClockNonce);
+    if (!$demo && getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
+      require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+      echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
+    }
   } else {
   $criticalOnly = ($_GET['filter'] ?? '') === 'kritiek';
   $sortOptions = ['name_asc'=>'Naam A-Z','name_desc'=>'Naam Z-A','newest'=>'Nieuwste eerst','oldest'=>'Oudste eerst','status'=>'Status','buildings'=>'Meeste gebouwen'];
