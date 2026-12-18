@@ -15,11 +15,19 @@ $commercialFields=static function()use($draft,$csrf,$expectedRevision,$h):string
 // An explicit non-binding worksheet preview. Existing pricing and offer
 // snapshots remain authoritative until the ordered model is integrated.
 echo '<details class="calc-commercial-part"'.((($_POST['action']??'')==='preview_ordered_tail')?' open':'').'><summary>Vrij staartblad · proefberekening</summary>';
-echo '<p>Stel de gewenste staartopbouw samen. Dit is een proefberekening: opslaan en gebruik in een offerte zijn nog niet beschikbaar. De bestaande verkoopprijs verandert niet.</p>';
+$tailStorageReady=\Brebo\Office\Calculation\OfficeCalcCommercialRepository::orderedTailStorageAvailable()&&!empty($commercial['version_id']);
+echo '<p>Stel de gewenste staartopbouw samen. '.($tailStorageReady?'Je kunt deze opbouw als concept bewaren. Gebruik in een offerte is nog niet beschikbaar.':'Dit is een proefberekening: opslaan en gebruik in een offerte zijn nog niet beschikbaar.').' De bestaande verkoopprijs verandert niet.</p>';
+if($orderedTailSaved??false)echo '<p role="status">Staartbladconcept opgeslagen bij deze calculatierevisie.</p>';
 if(($orderedTailError??'')!=='')echo '<p role="alert" class="calc-alert">'.$h($orderedTailError).'</p>';
 echo '<form method="post" action="'.$workbenchUrl.'#calc-tail">'.$commercialFields().'<input type="hidden" name="action" value="preview_ordered_tail">';
 $tailRows=$orderedTailRows??[];
-if($tailRows===[]&&($_POST['action']??'')!=='preview_ordered_tail')$tailRows=[['id'=>'s1','type'=>'percentage','label'=>'Algemene kosten','basis'=>'direct','percentage'=>'0']];
+if(($_POST['action']??'')!=='preview_ordered_tail'){
+    if($tailStorageReady&&is_array($commercial['ordered_tail_draft']??null)){
+        require_once dirname(__DIR__).'/src/Calculation/OfficeCalcOrderedTailInput.php';
+        try{$tailRows=\Brebo\Office\Calculation\OfficeCalcOrderedTailInput::formRows($commercial['ordered_tail_draft']);}
+        catch(DomainException $e){echo '<p class="calc-alert" role="alert">'.$h($e->getMessage()).'</p>';$tailStorageReady=false;}
+    }elseif($tailRows===[])$tailRows=[['id'=>'s1','type'=>'percentage','label'=>'Algemene kosten','basis'=>'direct','percentage'=>'0']];
+}
 $tailTypes=['percentage'=>'Percentage','fixed'=>'Vast bedrag / korting','subtotal'=>'Subtotaal','note'=>'Notitie'];
 $tailBases=['direct'=>'Directe kosten','components'=>'Kostensoorten','running'=>'Lopend totaal','subtotal'=>'Eerder subtotaal'];
 $tailKinds=['labor'=>'Arbeid','material'=>'Materiaal','equipment'=>'Materieel','subcontract'=>'Onderaanneming','other'=>'Overig'];
@@ -39,11 +47,11 @@ foreach($tailRows as $i=>$row){
     echo '<td><label>Percentage (%) <input name="'.$prefix.'[percentage]" inputmode="decimal" maxlength="8" value="'.$h($tailValue($row,'percentage','0')).'"></label><label>Vast bedrag (€) <input name="'.$prefix.'[amount]" inputmode="decimal" maxlength="16" value="'.$h($tailValue($row,'amount','0')).'"></label></td>';
     echo '<td><button type="submit" name="tail_command" value="up:'.$i.'"'.($i===0?' disabled':'').' aria-label="Regel omhoog">↑</button> <button type="submit" name="tail_command" value="down:'.$i.'"'.($i===count($tailRows)-1?' disabled':'').' aria-label="Regel omlaag">↓</button> <button type="submit" name="tail_command" value="remove:'.$i.'">Verwijder</button></td></tr>';
 }
-echo '</tbody></table></div><div class="calc-form-actions"><button type="submit" name="tail_command" value="add"'.(count($tailRows)>=50?' disabled':'').'>+ Staartregel</button> <button type="submit" name="tail_command" value="calculate">Bereken proefprijs</button></div></form>';
+echo '</tbody></table></div><div class="calc-form-actions"><button type="submit" name="tail_command" value="add"'.(count($tailRows)>=50?' disabled':'').'>+ Staartregel</button> <button type="submit" name="tail_command" value="calculate">Bereken proefprijs</button>'.($tailStorageReady?' <button type="submit" name="tail_command" value="save">Concept opslaan</button>':'').'</div></form>';
 if(is_array($orderedTailPreview??null)){
     echo '<h3>Proefresultaat · exclusief btw</h3><p>Directe kosten: <strong>'.$commercialMoney($orderedTailPreview['direct_cents']).'</strong></p><div class="calc-scroll"><table class="calc-commercial-table"><thead><tr><th>Staartregel</th><th>Grondslag</th><th>Opslag / korting</th><th>Lopend totaal</th></tr></thead><tbody>';
     foreach($orderedTailPreview['rows'] as $r)echo '<tr><td>'.$h($r['rule']['label']).'</td><td>'.($r['basis_cents']===null?'—':$commercialMoney($r['basis_cents'])).'</td><td>'.$commercialMoney($r['delta_cents']).'</td><td>'.$commercialMoney($r['running_cents']).'</td></tr>';
-    echo '</tbody></table></div><p>Proefverkoopprijs: <strong>'.$commercialMoney($orderedTailPreview['sale_cents']).'</strong> · niet opgeslagen.</p>';
+    echo '</tbody></table></div><p>Proefverkoopprijs: <strong>'.$commercialMoney($orderedTailPreview['sale_cents']).'</strong> · '.(($orderedTailSaved??false)?'concept opgeslagen, verkoopprijs ongewijzigd.':'niet opgeslagen.').'</p>';
 }
 echo '</details>';
 $labels=['ak'=>'Algemene kosten','risk'=>'Risico / onvoorzien','profit'=>'Winst'];
