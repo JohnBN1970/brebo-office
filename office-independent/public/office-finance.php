@@ -386,27 +386,33 @@ try {
       (new \Brebo\Office\Finance\OfficeFinanceDraftRegister($db))
       ->findVisible($operator->operatorId, (int)$dossierId);
 
-    require_once dirname(__DIR__) . '/src/Questions/OfficeConversationAccess.php';
+    // Document authorization is the native dossier ACL above, independent of the optional conversation store.
+    if (!isset($_GET['document'])) {
+      require_once dirname(__DIR__) . '/src/Questions/OfficeConversationAccess.php';
       require_once dirname(__DIR__) . '/src/Questions/OfficeFinanceConversationAccess.php';
       require_once dirname(__DIR__) . '/src/Questions/OfficeQuestionService.php';
-    $data['invoice_questions'] =
-      (new \Brebo\Office\Questions\OfficeQuestionService(
-          $db,
-          \Brebo\Office\Questions\OfficeFinanceConversationAccess::create($db)
-        ))
-      ->listForEntity(
-          $operator->operatorId,
-          'finance',
-          'invoice',
-          (int)$dossierId
-        );
-    $data['question_recipients'] = [];
-    if ((new \Brebo\Office\Finance\OfficeFinanceAccess(
-        $db, $operator->operatorId
-    ))->allows('draft_edit')) {
-      $data['question_recipients'] = $db->query(
-        'SELECT id FROM office_operator_accounts WHERE active=1 ORDER BY id'
-      )->fetchAll(PDO::FETCH_COLUMN);
+      $data['question_recipients'] = [];
+      try {
+        $data['invoice_questions'] =
+          (new \Brebo\Office\Questions\OfficeQuestionService(
+              $db,
+              \Brebo\Office\Questions\OfficeFinanceConversationAccess::create($db)
+            ))
+          ->listForEntity($operator->operatorId,'finance','invoice',(int)$dossierId);
+        if ((new \Brebo\Office\Finance\OfficeFinanceAccess($db,$operator->operatorId))->allows('draft_edit')) {
+          $data['question_recipients'] = $db->query(
+            'SELECT id FROM office_operator_accounts WHERE active=1 ORDER BY id'
+          )->fetchAll(PDO::FETCH_COLUMN);
+        }
+      } catch (\PDOException $questionError) {
+        // Missing optional conversation tables in a partially provisioned test environment.
+        // Do not suppress authorization failures or other database failures.
+        if ((string)$questionError->getCode() !== '42S02') throw $questionError;
+        $data['invoice_questions_unavailable'] = true;
+        unset($data['invoice_questions']);
+        $data['question_recipients'] = [];
+        error_log('OFFICE_FINANCE_QUESTIONS_SCHEMA_MISSING');
+      }
     }
 
     $financeAccess =

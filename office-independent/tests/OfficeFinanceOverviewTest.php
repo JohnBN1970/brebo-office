@@ -34,6 +34,14 @@ if (str_contains($html, 'Financiële stuurinformatie') || str_contains($html,'ar
 putenv('OFFICE_BASE_PATH=/office-test');
 $dossier=['registered_dossier'=>['invoice'=>['id'=>42,'invoice_number'=>'SYNTH-42','supplier_name'=>'<script>supplier</script>','invoice_date'=>'2026-12-01','due_date'=>'2026-12-31','currency'=>'EUR','project_ids'=>[4],'subtotal'=>'100.00','vat_total'=>'21.00','total'=>'121.00'],'documents'=>[[]],'lines'=>[],'events'=>[]],'can_edit_dossier'=>true,'upload_csrf'=>'fixture','editable_projects'=>[]];
 $detail=OfficeFinanceView::render($dossier,'dossier');
+$questionsDown=OfficeFinanceView::render($dossier+['invoice_questions_unavailable'=>true,'invoice_questions'=>[['subject'=>'MUST NOT RENDER']]],'dossier');
+if(!str_contains($questionsDown,'Vragen en opmerkingen zijn tijdelijk niet beschikbaar')
+  ||!str_contains($questionsDown,'Originele factuur bekijken')
+  ||str_contains($questionsDown,'name="action" value="create_question"')
+  ||str_contains($questionsDown,'name="action" value="reply_question"')
+  ||str_contains($questionsDown,'Er zijn nog geen vragen of opmerkingen')
+  ||str_contains($questionsDown,'MUST NOT RENDER'))throw new RuntimeException('Missing optional conversation store must not hide native dossier or enable question actions');
+
 foreach(['finance-dossier-layout','finance-dossier-header-grid','finance-dossier-total','document=1','Terug naar inkoopregister','name="action" value="save_header"','name="action" value="save_lines"'] as $expected)if(!str_contains($detail,$expected))throw new RuntimeException('Missing purchase detail: '.$expected);
 if(str_contains($detail,'<script>supplier</script>')||strpos($detail,'finance-dossier-pdf')>strpos($detail,'finance-dossier-details'))throw new RuntimeException('Purchase detail escaping or pane order');
 $dossier['can_edit_dossier']=false;
