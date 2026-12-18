@@ -75,6 +75,58 @@ final class OfficeCalcCommercialRepository
 
     public static function money(int $cents): string { return bcdiv((string)$cents, '100', 2); }
 
+    /** Deterministically distribute fractional cents across the canonical
+     * cost categories, never round the component totals independently.
+     * The sum equals the one rounded canonical direct cost. */
+    public static function orderedTailBasis(array $rows, string $direct): array
+    {
+        $summary=OfficeCalcLineRules::summarize($rows);
+        if(bccomp($summary['direct_total'],$direct,8)!==0)
+            throw new DomainException('De kostensoorten wijken af van de directe kosten.');
+        $components=[];$remainders=[];$floorSum=0;
+        $directCents=self::cents($summary['direct_total']);
+        foreach($summary['component_totals'] as $kind=>$amount){
+            if(bccomp($amount,'0',8)<0)throw new DomainException('Negatieve kostengrondslag.');
+            $scaled=bcmul($amount,'100',8);
+            $components[$kind]=(int)bcadd($scaled,'0',0);
+            $floorSum+=$components[$kind];
+            $remainders[$kind]=bcsub($scaled,(string)$components[$kind],8);
+        }
+        uksort($remainders,static function(string $a,string $b)use($remainders):int{
+            $cmp=bccomp($remainders[$b],$remainders[$a],8);
+            return $cmp!==0?$cmp:strcmp($a,$b);
+        });
+        $left=$directCents-$floorSum;
+        if($left<0||$left>count($components))throw new DomainException('Onjuiste centenverdeling.');
+        foreach($remainders as $kind=>$_){if($left===0)break;$components[$kind]++;$left--;}
+        return ['components'=>$components,'exact_components'=>$summary['component_totals'],
+            'direct_cents'=>$directCents,'direct_decimal'=>$summary['direct_total']];
+    }
+
+    /** Preview only: read the current authorized canonical draft under the
+     * same lock and optimistic revision check as commercial saves.
+     * No commercial state or sales price is written by this method. */
+    public function previewOrderedTail(int $draft,int $actor,array $rules,callable $rights,string $expected):array
+    {
+        return $this->locked($draft,$actor,$rights,function()use($draft,$rules,$expected):array{
+            $audit=new OfficeCalcDraftCollaboration($this->db);
+            $state=$audit->state($draft);
+            $audit->expect($expected,$state);
+            if($state['version']===null||($state['calculation']['status']??null)!=='draft')
+                throw new DomainException('Maak eerst een bewerkbaar calculatieconcept.');
+            $this->assertMutable($state['version']);
+            $rows=array_values(array_filter($state['lines'],static fn(array $row):bool=>($row['line_type']??null)==='item'));
+            $basis=self::orderedTailBasis($rows,(string)$state['version']['direct_cost']);
+            try{
+                $result=(new OfficeCalcCommercialCalculator())->calculateOrderedTail($basis['components'],$rules);
+            }catch(\InvalidArgumentException $e){throw new DomainException($e->getMessage(),0,$e);}
+            if($result['sale_cents']>999999999999)throw new DomainException('De verkoopprijs valt buiten het ondersteunde bereik.');
+            return $result+['version_id'=>(int)$state['version']['id'],'token'=>$audit->token($state),
+                'exact_components'=>$basis['exact_components']];
+        });
+    }
+
+
     private static function reason(string $reason): string
     {
         $reason = trim($reason);
