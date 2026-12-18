@@ -127,6 +127,8 @@ final class OfficeCalculationQuotationDraft
                 $oldSnapshot = json_decode((string)$found['snapshot_json'], true, 512, JSON_THROW_ON_ERROR);
                 // Preserve the negotiated instalment schedule when refreshing a concept.
                 if (isset($oldSnapshot['term_schedule'])) $snapshot['term_schedule'] = $oldSnapshot['term_schedule'];
+                // Preserve reviewed draft prose for the next human review, never issue automatically.
+                if (isset($oldSnapshot['customer_text'])) $snapshot['customer_text']=self::customerText($oldSnapshot['customer_text']);
                 if ($manualExisting) {
                     $snapshot['commercial_sale_price_ex_vat']=$oldSnapshot['commercial_sale_price_ex_vat']??null;
                     if (isset($oldSnapshot['amount_ex_vat_cents'])) $snapshot['amount_ex_vat_cents']=$oldSnapshot['amount_ex_vat_cents'];
@@ -168,8 +170,39 @@ final class OfficeCalculationQuotationDraft
             throw $e;
         }
     }
+    /** Customer text is deliberately separate from quantities, prices and internal cost evidence. */
+    public const CUSTOMER_TEXT_LABELS = [
+        'introduction'=>'Inleiding',
+        'scope'=>'Projectomschrijving',
+        'technical'=>'Technische uitgangspunten',
+        'exclusions'=>'Afbakening en uitsluitingen',
+        'planning'=>'Planning',
+        'validity'=>'Geldigheid',
+        'warranty'=>'Garantie en voorwaarden',
+        'acceptance'=>'Akkoord',
+    ];
+
+    public static function customerText(array $input): array
+    {
+        if (array_diff(array_keys($input),array_keys(self::CUSTOMER_TEXT_LABELS))) {
+            throw new DomainException('Onbekend onderdeel van de offertetekst.');
+        }
+        $result=[];
+        foreach (self::CUSTOMER_TEXT_LABELS as $key=>$label) {
+            if (!array_key_exists($key,$input)) continue;
+            $value=$input[$key];
+            if (!is_string($value) || !mb_check_encoding($value,'UTF-8') || mb_strlen($value)>4000
+                || preg_match('/[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]/',$value)) {
+                throw new DomainException('Ongeldige offertetekst: '.$label);
+            }
+            $value=trim(str_replace(["\r\n","\r"],"\n",$value));
+            if ($value!=='') $result[$key]=$value;
+        }
+        return $result;
+    }
+
     /** Each commercial change creates a new quotation version; cost snapshot stays byte-identical. */
-    public static function setSalePrice(PDO $db,int $dealId,int $quotationId,int $version,int $actor,string $price,?string $termInput=null): int
+    public static function setSalePrice(PDO $db,int $dealId,int $quotationId,int $version,int $actor,string $price,?string $termInput=null,?array $customerText=null): int
     {
         if (min($dealId,$quotationId,$version,$actor)<1 || $db->inTransaction()
             || !preg_match('/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D',$price)) {
@@ -195,6 +228,11 @@ final class OfficeCalculationQuotationDraft
                 $schedule = OfficeQuotationTermSchedule::parse($termInput);
                 if ($schedule) $snapshot['term_schedule'] = $schedule;
                 else unset($snapshot['term_schedule']);
+            }
+            if ($customerText!==null) {
+                $text=self::customerText($customerText);
+                if ($text) $snapshot['customer_text']=$text;
+                else unset($snapshot['customer_text']);
             }
             $next=$version+1;
             $json=json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
