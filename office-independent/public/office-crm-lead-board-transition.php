@@ -30,6 +30,7 @@ try {
  $target=$_POST['stage']??null;
  $next=['new'=>['contacted','onhold','rejected','junk'],'contacted'=>['new','qualified','onhold','rejected','junk'],'onhold'=>['new','contacted','qualified','rejected','junk'],'qualified'=>['contacted','onhold','rejected','junk'],'rejected'=>['contacted'],'junk'=>['new'],'accepted'=>['qualified']];
  if (!$id || !is_string($target) || !in_array($target,array_keys($next),true)) { http_response_code(400); exit; }
+ if (getenv('OFFICE_TEST_FR201_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_TEST_FR201_WRITE_ENABLED')==='enabled' && getenv('OFFICE_TEST_FR201_READINESS_ENABLED')==='enabled' && in_array($target,['qualified','onhold','rejected'],true)) { http_response_code(409); echo json_encode(['error'=>'Leg het menselijke besluit vast in de kwalificatietab.']); exit; }
  $db->beginTransaction();
  $stmt=$db->prepare('SELECT stage,status,converted_opportunity_id FROM office_crm_leads WHERE id=? FOR UPDATE');
  $stmt->execute([$id]); $lead=$stmt->fetch(PDO::FETCH_ASSOC);
@@ -41,3 +42,4 @@ try {
  $stmt->execute([$id,(string)$operator->operatorId,$lead['stage'],$target]);
  $db->commit(); echo json_encode(['ok'=>true]);
 } catch (Throwable $e) { if (isset($db) && $db->inTransaction()) $db->rollBack(); error_log('CRM lead board transition failed: '.$e->getMessage()); http_response_code(503); echo json_encode(['error'=>'Opslaan mislukt; controleer serverlog']); }
+
