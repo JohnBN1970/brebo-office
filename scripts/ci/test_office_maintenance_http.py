@@ -395,27 +395,51 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             demand(request(data={**stale, "action": "save_settings", "entity": {"title": "Verouderde wijziging"}})[0] == 409,
                    "Stale revision overwrote an already saved dossier")
 
-            save("save_element", {"code": "GEVEL-01", "name": "Fictieve gevel", "classification": "21", "source_element_id": 101,
+            status, headers, body = request(query={"tab": "inspection"}, accept="text/html",
+                data={**controls(), "action": "save_element", "next_step": "defects",
+                      "entity": {"code": "GEVEL-01", "name": "Fictieve gevel", "classification": "21", "source_element_id": 101,
                                  "zone_id": 1001, "zone": "Voorgevel", "discipline": "Bouwkundig",
                                  "quantity": 100, "unit": "m2", "inspection_coverage": "inspected",
                                  "condition_score": 4, "condition_verified": True, "inspection_date": "2026-12-09",
-                                 "inspector": "Fictieve inspecteur", "norm_reference": "Eigen inspectiebeoordeling; normbron geregistreerd"})
+                                 "inspector": "Fictieve inspecteur", "norm_reference": "Eigen inspectiebeoordeling; normbron geregistreerd"}})
+            demand(status == 303, "Save and continue inventory failed")
+            inventory_next = urlsplit(headers["Location"])
+            inventory_query = {key: values[0] for key, values in parse_qs(inventory_next.query).items()}
 
             def persisted():
                 return json.loads(db.execute("SELECT payload FROM office_maintenance_dossiers WHERE building_id=10").fetchone()[0])
 
             element = persisted()["elements"][0]["id"]
+            demand(inventory_next.fragment == "mjop-inspection-workspace" and inventory_query["part"] == element
+                   and inventory_query["tab"] == "inspection" and inventory_query["edit"] == "new-defect:" + element,
+                   "Inventory continuation did not use the saved physical part")
+            status, _, page = request(query=inventory_query, accept="text/html")
+            demand(status == 200 and b'data-mjop-step="defects" open' in page
+                   and b'name="next_step" value="measures"' in page and b"CI brongebrek" in page,
+                   "Saved inventory cannot open contextual defect editor and library")
             fields = controls()
             before_revision = int(fields["revision"])
             status, _, _ = request(data={**fields, "action": "save_element", "entity": {
                 "code": "CROSS-BUILDING", "name": "Verkeerd gekoppeld", "source_element_id": 201}})
             demand(status in (400, 403, 422), "Foreign building's source element accepted")
             demand(int(controls()["revision"]) == before_revision, "Rejected reference incremented revision")
-            save("save_defect", {"element_id": element, "code": "CI-SCHEUR", "description": "Fictieve scheurvorming", "severity": "serieus",
+            status, headers, body = request(query={"tab": "inspection", "part": element}, accept="text/html",
+                data={**controls(), "action": "save_defect", "next_step": "measures",
+                      "entity": {"element_id": element, "code": "CI-SCHEUR", "description": "Fictieve scheurvorming", "severity": "serieus",
                                 "intensity": "gevorderd", "extent_percent": 12, "observed_quantity": 12,
                                 "reference_quantity": 100, "risk": "high", "latest_year": 2027, "photo_document_id": 100,
-                                "photo_caption": "Fictieve foto voor de technische controle"})
+                                "photo_caption": "Fictieve foto voor de technische controle"}})
+            demand(status == 303, "Save and continue defect failed")
             defect = persisted()["defects"][0]["id"]
+            defect_next = urlsplit(headers["Location"])
+            defect_query = {key: values[0] for key, values in parse_qs(defect_next.query).items()}
+            demand(defect_next.fragment == "mjop-inspection-workspace" and defect_query["part"] == element
+                   and defect_query["edit"] == "new-measure-for-defect:" + defect,
+                   "Defect continuation did not retain the saved defect")
+            status, _, page = request(query=defect_query, accept="text/html")
+            demand(status == 200 and b'data-mjop-step="measures" open' in page and b"CI bronactiviteit" in page
+                   and ('value="' + defect + '" selected').encode() in page,
+                   "Saved defect cannot open linked measure editor and library")
 
             # Source choices are read-only previews using real building/defect context.
             saved_before_reference = persisted()
