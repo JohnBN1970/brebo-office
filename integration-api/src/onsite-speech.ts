@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { canonicalLanguage, languageContentSchema, previewLanguage, speechNeedsReview } from "./onsite-language";
+import { canonicalLanguage, languageContentSchema, previewLanguage, speechNeedsReview, employeeSpeechNeedsReview } from "./onsite-language";
 import { ProviderResponseError, ProviderTimeoutError, translateOnSiteText } from "./openai";
 
 // A deliberately narrow test transport: metadata-free PCM WAV, mono, 16 kHz,
@@ -38,11 +38,17 @@ const providerSchema = z.object({
   languages: z.array(z.object({code:z.string().max(64)})).max(32).optional(),
 });
 
-export async function speechPreview(input: Pick<SpeechRequest, "target_language"> & {source_language_hint?: string | undefined}, audio: Uint8Array<ArrayBuffer>, env: Env) {
+export async function speechPreview(input: Pick<SpeechRequest, "target_language"> & {source_language_hint?: string | undefined; contract?: string}, audio: Uint8Array<ArrayBuffer>, env: Env) {
   const form = new FormData();
   form.set("file", new Blob([audio.buffer], {type:"audio/wav"}), "sample.wav");
   form.set("model", "gpt-transcribe");
   form.set("response_format","json");
+  const employee = input.contract === "onsite-employee-language-v1";
+  // A preference is a hint, never a forced language or a detection result.
+  const preferred = canonicalLanguage(input.source_language_hint ?? "")?.split("-")[0];
+  if (employee && preferred && ["nl","pl","uk","cs","ro","tr","en"].includes(preferred)) {
+    for (const tag of new Set([preferred,"nl"])) form.append("languages[]",tag);
+  }
   // Spelling hints only. Never suggest example measurements or force a language.
   for (const word of ["kozijn", "stelkozijn", "negge", "glaslat", "ościeżnica", "склопакет",
                       "zárubeň", "tâmplărie", "doğrama", "glazing bead"]) {
@@ -76,7 +82,9 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
   // Some providers return only text; in that case ask the existing text
   // translator to identify its language, preserving the original transcript.
   let result: ReturnType<typeof previewLanguage> | null = null;
-  if (translation.success && (detected.length===1 || parsed.data.languages===undefined)) {
+  const needsReview = employee ? employeeSpeechNeedsReview : speechNeedsReview;
+  const hold = employee && needsReview(text);
+  if (!hold && translation.success && (detected.length===1 || parsed.data.languages===undefined)) {
     try {
       const independentInput = {
         ...translation.data,
@@ -92,7 +100,7 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
         : text;
       const checked = previewLanguage({...translation.data, text:comparison}, independentResult);
       result = checked.status === "translated" &&
-        (speechNeedsReview(text) || speechNeedsReview(checked.translated_text ?? ""))
+        (needsReview(text) || needsReview(checked.translated_text ?? ""))
         ? {...checked, status:"uncertain", translated_text:null, warning:"Check spoken dimensions and terminology against the recording."}
         : checked;
       if (parsed.data.languages===undefined && result.detected_language!==null)
@@ -105,6 +113,6 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
   return {contract:"onsite-speech-v1",source_text:translation.success?text:null,detected_languages:detected,
     target_language:canonicalLanguage(input.target_language),status:result?.status??"uncertain",
     translated_text:result?.translated_text??null,
-    warning:result?.warning??(result?null:"Speech or source language requires manual review."),
+    warning:hold ? "Check spoken measurements against the recording." : result?.warning??(result?null:"Speech or source language requires manual review."),
     human_review_required:true,stored:false,sent:false};
 }

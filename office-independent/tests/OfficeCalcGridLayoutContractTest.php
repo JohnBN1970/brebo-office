@@ -45,7 +45,41 @@ foreach([
  if(!str_contains($source,$contract))throw new RuntimeException('Calc grid regression: '.$contract);
 }
 if(!str_contains($styles,'grid-template-columns:minmax(0,1fr) 300px') && !str_contains($styles,'.gridlayout{display:block}'))throw new RuntimeException('Grid layout missing');
-if(substr_count($source,"echo '<!doctype")!==2)throw new RuntimeException('List and draft views must both exist');
+if(substr_count($source,"echo '<!doctype")!==3)throw new RuntimeException('List, editable draft and confirmed external views must exist');
+foreach(['Gezamenlijke calculaties','Bevestigde WpCalc-calculatie (alleen lezen)','Financiële calculatieregels','OfficeCalcExternalHistoryStore::confirmedWorkbench','EXTERNAL_READ_ONLY'] as $required)
+    if(!str_contains($source,$required))throw new RuntimeException('Calc view contract missing: '.$required);
+$externalStart=strpos($source,'$external=\\Brebo\\Office\\Calculation\\OfficeCalcExternalHistoryStore::confirmedWorkbench');
+$externalEnd=strpos($source,'$lines=$repo->list',$externalStart===false?0:$externalStart);
+if($externalStart===false||$externalEnd===false||$externalEnd<=$externalStart)throw new RuntimeException('External view must be dispatched before editable draft');
+$externalView=substr($source,$externalStart,$externalEnd-$externalStart);
+if(!str_contains($externalView,"if(\$method!=='GET')\$deny(409,'EXTERNAL_READ_ONLY')")||str_contains($externalView,'<form'))
+    throw new RuntimeException('Confirmed external view must not expose write controls');
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalDisplayNumber.php';
+foreach([
+    ['quantity','1.0000','1'],['quantity','44.0000','44'],['quantity','1.2345','1,2345'],
+    ['quantity','1000.0100','1.000,01'],['quantity',null,'—'],['quantity','0.0000','0'],
+    ['money','448.0000','448,00'],['money','14914.00000000','14.914,00'],
+    ['money','21661.49','21.661,49'],['money','0.0000','0,00'],
+    ['money','9.995','10,00'],['money','-0.005','-0,01'],['money',null,'—']
+] as [$method,$raw,$expected]){
+    if(\Brebo\Office\Calculation\OfficeCalcExternalDisplayNumber::$method($raw)!==$expected)
+        throw new RuntimeException('External Calc number display regression: '.$method);
+}
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalTailView.php';
+$tailHtml=\Brebo\Office\Calculation\OfficeCalcExternalTailView::render([
+    ['itemtype'=>'32','volgnr'=>'0','loon'=>'4.48e2','materiaal'=>'__OFFICE_NULL_REVIEW__','totaal'=>'448.0000'],
+    ['itemtype'=>'1','volgnr'=>'1','percentage'=>'1e-1','subtotaal'=>'44.8'],
+    ['itemtype'=>'8','percentage'=>'0.02','bedrag'=>'492.80','subtotaal'=>'9.856'],
+    ['itemtype'=>'64','totaal'=>'502.656'],
+]);
+foreach(['Staartblad · originele bron','448,00','10%','2%','492,80','9,86','502,66','—'] as $required)
+    if(!str_contains($tailHtml,$required))throw new RuntimeException('Source tail display missing: '.$required);
+if(str_contains($tailHtml,'<form')||str_contains($tailHtml,'__OFFICE_NULL_REVIEW__'))throw new RuntimeException('Source tail must be read-only and hide null sentinel');
+foreach(['OfficeCalcExternalTailView::render','calc_labor_hourly_rate','hours_complete'] as $required)
+    if(!str_contains($externalView,$required))throw new RuntimeException('Source tail/hours view wiring missing: '.$required);
+if(!str_contains($source,'OfficeCalcProjectLaborTotal::byHeading'))throw new RuntimeException('Native heading hours wiring missing');
+foreach(['$money($summary[','$quantity($external[','$quantity($value)','$money($value)','$money(bcmul('] as $contract)
+    if(!str_contains($externalView,$contract))throw new RuntimeException('External Calc number display wiring missing: '.$contract);
 if(!str_contains($source,'colspan="21"')||!str_contains($source,'<th>Btw</th><th>Controle</th>'))throw new RuntimeException('Empty grid column count mismatch');
 foreach(['calc-inline-new','calc-inline-row','Verliesfactor %','name="material_loss_percent"'] as $inline)if(!str_contains($source,$inline))throw new RuntimeException('Inline entry missing: '.$inline);
 foreach(['calc-inline-material-picker','class="calc-element-select"','href="#calc-inline-new"','aria-current'] as $uiContract){

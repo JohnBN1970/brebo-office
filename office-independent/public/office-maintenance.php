@@ -288,7 +288,17 @@ try {
                     $savedId=$_POST['entity']['id']??'';
                     $saved=$savedId===''?end($items):null;
                     if($savedId!=='')foreach($items as $item)if($item['id']===$savedId){$saved=$item;break;}
-                    if(is_array($saved))$part=$action==='save_element'?$saved['id']:$saved['element_id'];
+                    if(is_array($saved)){
+                        $part=$action==='save_element'?$saved['id']:$saved['element_id'];
+                        if(!$jsonRequested&&in_array($tab,['inspection','defects','measures'],true)){
+                            $tab=match($action){'save_element'=>'inspection','save_defect'=>'defects','save_measure'=>'measures'};
+                            if($action==='save_element'&&($_POST['next_step']??null)==='defects'){
+                                $tab='inspection';$inspectionNext=['edit'=>'new-defect:'.$part];
+                            }elseif($action==='save_defect'&&($_POST['next_step']??null)==='measures'){
+                                $tab='inspection';$inspectionNext=['edit'=>'new-measure-for-defect:'.$saved['id']];
+                            }
+                        }
+                    }
                 }
                 if(!in_array($part,array_column($dossier['elements'],'id'),true))$part='';
             }
@@ -297,7 +307,9 @@ try {
                     header('Content-Type: application/json; charset=utf-8');
                     echo json_encode(['saved'=>true,'revision'=>$revision], JSON_THROW_ON_ERROR); exit;
                 }
-                header('Location: /office-test/onderhoud?' . http_build_query(['building_id'=>$buildingId,'tab'=>$tab,'scenario_id'=>$scenarioId,'scope'=>$scope,'saved'=>'1','part'=>$part]), true, 303); exit;
+                $next=is_array($inspectionNext??null)&&$part!==''?$inspectionNext:[];
+                $anchor=$next!==[]?'#mjop-inspection-workspace':'';
+                header('Location: /office-test/onderhoud?' . http_build_query(['building_id'=>$buildingId,'tab'=>$tab,'scenario_id'=>$scenarioId,'scope'=>$scope,'saved'=>'1','part'=>$part]+$next).$anchor, true, 303); exit;
             }
         } catch (InvalidArgumentException|DomainException $e) {
             $status = str_starts_with($e->getMessage(), 'Revisieconflict') ? 409 : 422;
@@ -421,7 +433,19 @@ try {
             $knowledgeQuery=$retryKnowledge
                 ? ['knowledge_project'=>$_POST['knowledge_project']??'', 'knowledge_domain'=>$_POST['knowledge_domain']??'inspection']
                 : $_GET;
-            $context['knowledge_workspace']=(new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db))->workspace($actor,$buildingId,$knowledgeQuery);
+            $target=null;
+            if ($method==='GET' && $canManage && $csrf!=='' && preg_match('/^new-measure(?:-for-defect)?:/D',$context['edit'])) {
+                require_once $src . 'Maintenance/OfficeMaintenanceAdvice.php';
+                try { $target=\Brebo\Office\Maintenance\OfficeMaintenanceAdvice::target($state['dossier'],$context['edit']); }
+                catch (DomainException $e) { /* No suggestions for missing inspection targets. */ }
+            }
+            $context['knowledge_workspace']=(new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db))->workspace($actor,$buildingId,$knowledgeQuery,$target);
+            $context['knowledge_workspace']['suggesting']=$target!==null;
+            if ($target!==null && isset($library) && ($context['reference_library']['available']??false)
+                && ($context['knowledge_workspace']['can_create']??false)) {
+                $context['knowledge_workspace']['activities']=\Brebo\Office\Maintenance\OfficeMaintenanceReferenceLibrary::knowledgeActivities(
+                    $library,$target[0],$_GET['knowledge_activity']??'');
+            }
             $context['knowledge_workspace']['created']=$method==='GET' && ($_GET['knowledge_created']??null)==='1';
             $context['knowledge_workspace']['retry']=$retryKnowledge && ($context['knowledge_workspace']['can_create']??false);
             $selected=$context['knowledge_workspace']['selected']??null;

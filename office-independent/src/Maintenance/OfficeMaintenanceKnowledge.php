@@ -78,30 +78,12 @@ final class OfficeMaintenanceKnowledge
     public function createRule(int $actor,int $building,int $project,string $domain,array $fields):string
     {
         if(!$this->canCreate($actor,$building,$project,$domain))throw new DomainException('Onderhoudskennis aanmaken niet toegestaan.');
-        require_once __DIR__.'/OfficeMaintenanceAdvice.php';
-        require_once __DIR__.'/OfficeMaintenanceActions.php';
-        $read=static function(string $key,int $max,bool $optional=false)use($fields):string{
-            $value=$fields[$key]??null;
-            if(!is_string($value)||preg_match('//u',$value)!==1||strlen($value)>$max||(!$optional&&trim($value)==='')||preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/',$value))throw new \InvalidArgumentException('Ongeldig of ontbrekend kennisveld: '.$key.'.');
-            return trim($value);
-        };
-        $title=$read('title',255);$reference=$read('source',1000);
-        $cycle=$read('cycle_years',3);$price=$read('unit_cost_euros',14,true);$priceYear=$read('price_year',4,true);
-        $fallback=$read('building_year_fallback',1);
-        if(!preg_match('/^(0|[1-9][0-9]{0,2})$/D',$cycle)||!in_array($fallback,['0','1'],true)
-            ||($price==='')!==($priceYear==='')||($priceYear!==''&&!preg_match('/^[0-9]{4}$/D',$priceYear)))throw new \InvalidArgumentException('Ongeldige cyclus, terugval of bronprijs.');
-        $defect=$read('defect_code',100,true);
-        $rule=['schema'=>'mjop_advice_v1','classification'=>$read('classification',100),'material'=>$read('material',180),
-            'description'=>$read('description',2000),'unit'=>$read('unit',30),'kind'=>$read('kind',30),
-            'defect_code'=>$defect===''?null:$defect,'cycle_years'=>(int)$cycle,'cycle_basis'=>$read('cycle_basis',20),
-            'building_year_fallback'=>$fallback==='1','unit_cost_cents'=>$price===''?null:OfficeMaintenanceActions::hundredths($price),
-            'price_year'=>$priceYear===''?null:(int)$priceYear];
-        $content=json_encode($rule,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-        OfficeMaintenanceAdvice::rule(['content'=>$content]);
-        return $this->store->create((string)$actor,'project',(string)$project,$domain,$title,$content,$reference);
+        require_once __DIR__.'/OfficeMaintenanceRuleInput.php';
+        $rule=OfficeMaintenanceRuleInput::encode($fields);
+        return $this->store->create((string)$actor,'project',(string)$project,$domain,$rule['title'],$rule['content'],$rule['source']);
     }
 
-    public function workspace(int $actor,int $building,array $query): array
+    public function workspace(int $actor,int $building,array $query,?array $target=null): array
     {
         $result=['enabled'=>self::enabled(),'projects'=>[],'project'=>null,'domain'=>'inspection','catalogue'=>[],'selected'=>null,'error'=>''];
         if (!$result['enabled']) return $result;
@@ -121,7 +103,7 @@ final class OfficeMaintenanceKnowledge
             || !in_array($projectId,array_column($result['projects'],'id'),true)) throw new DomainException('Kennisproject niet toegankelijk.');
         $result['project']=$projectId;
         $result['can_create']=$this->canCreate($actor,$building,$projectId,$domain);
-        $result['catalogue']=$this->catalogue($actor,$building,$projectId,$domain);
+        $result['catalogue']=$this->catalogue($actor,$building,$projectId,$domain,$target);
         if ($token!=='') {
             if (!preg_match('/^([a-f0-9]{32}):([1-9][0-9]{0,9}):([a-f0-9]{64})$/D',$token,$m)) throw new DomainException('Ongeldige kennisbron.');
             try {
@@ -134,7 +116,7 @@ final class OfficeMaintenanceKnowledge
     }
 
     /** At most 100 current approved sources, as in the existing knowledge store. */
-    public function catalogue(int $actor,int $building,int $project,string $domain): array
+    public function catalogue(int $actor,int $building,int $project,string $domain,?array $target=null): array
     {
         $this->authorize($actor,$building,$project,$domain);
         $rows=$this->store->approved((string)$actor,'project',(string)$project,$domain);
@@ -142,7 +124,7 @@ final class OfficeMaintenanceKnowledge
             'id'=>$row['knowledge_id'],'revision'=>(int)$row['revision'],
             'title'=>$row['title'],'source'=>$row['source_reference'],
             'domain'=>$row['domain_code'],'sha256'=>$row['content_sha256'],
-        ],$rows);
+        ] + ($target===null ? [] : ['suggestion'=>OfficeMaintenanceAdvice::suggestion($target,$row)]),$rows);
     }
 
     /** Exact selected current revisions; stale, withdrawn or cross-project knowledge fails closed. */

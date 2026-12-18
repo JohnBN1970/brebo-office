@@ -114,6 +114,14 @@ window.addEventListener('beforeunload',e=>{
 });
 document.addEventListener('submit',async e=>{
  const form=e.target,button=e.submitter;
+ if(form instanceof HTMLFormElement && ['preview_external_calc','confirm_external_calc'].includes(form.querySelector('input[type="hidden"][name="action"]')?.value)){
+  // Native upload/confirmation is its own explicit save, not CRM autosave.
+  // Never suppress protection for another dirty form or an in-flight update.
+  if(busy||failed||dirtyForms().some(f=>f!==form)){e.preventDefault();alert('Sla de overige wijzigingen eerst op.');return;}
+  if(e.defaultPrevented)return;
+  allowLeave=true;
+  return;
+ }
  if(form instanceof HTMLFormElement && form.id==='direct-project-form'){
   if(busy){e.preventDefault();alert('De Deal wordt nog opgeslagen. Probeer projectaanmaak opnieuw zodra het opslaan klaar is.');return;}
   // This is a native commercial handoff, not an autosave or AJAX edit.

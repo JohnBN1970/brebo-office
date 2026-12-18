@@ -344,13 +344,13 @@ final class OfficeArchiveUpload
      * independently authenticate the owner, current Deal and CRM permissions.
      * Raw source evidence is never returned by any HTTP list/status route.
      */
-    public function loadCalcPreviewEvidence(string $owner,int $dealId,int $revision,string $id,string $reviewSha,bool $confirmedUpload=false): string
+    public function loadCalcPreviewEvidence(string $owner,int $dealId,int $revision,string $id,string $reviewSha,bool $confirmedUpload=false, ?array &$embeddedRevision=null): string
     {
         if ((PHP_SAPI!=='cli'&&!($confirmedUpload&&getenv('OFFICE_BASE_PATH')==='/office-test'
             &&getenv('OFFICE_TEST_CALC_EXTERNAL_PREVIEW_ENABLED')==='enabled'&&getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')==='enabled'))||$dealId<1||$revision<1||!preg_match('/^[a-f0-9]{64}$/D',$reviewSha))
             throw new DomainException('calc_review_cli_required');
         $this->owner($owner);
-        return $this->inventoryLocked(function() use ($owner,$dealId,$revision,$id,$reviewSha) {
+        return $this->inventoryLocked(function() use ($owner,$dealId,$revision,$id,$reviewSha,$confirmedUpload,&$embeddedRevision) {
             $job=$this->own($owner,$id);
             $r=$this->inventorySummary($job);
             if (($job['kind']??null)!=='calc_preview'||$job['deal_id']!==$dealId
@@ -411,6 +411,22 @@ final class OfficeArchiveUpload
             }
             if (array_diff(scandir($package)?:[],['.','..',...array_keys($entries)]))
                 throw new DomainException('calc_review_invalid');
+            if ($confirmedUpload) {
+                $headers=array_values(array_filter($m['tables'],static fn(array $t):bool=>($t['table']??null)==='calculaties'));
+                if(count($headers)!==1) throw new DomainException('calc_revision_header_scope_invalid');
+                $file=fopen($package.'/'.$headers[0]['file'],'rb');
+                if($file===false) throw new DomainException('calc_revision_header_unavailable');
+                try {
+                    $columns=fgetcsv($file,0,',','"','');
+                    $row=fgetcsv($file,0,',','"','');
+                    if(!is_array($columns)||!is_array($row)||count($columns)!==count($row)
+                        ||count(array_unique($columns))!==count($columns)||fgetcsv($file,0,',','"','')!==false)
+                        throw new DomainException('calc_revision_header_scope_invalid');
+                    $fields=array_combine($columns,$row);
+                    require_once __DIR__.'/../Calculation/OfficeCalcExternalRevisionPlan.php';
+                    $embeddedRevision=\Brebo\Office\Calculation\OfficeCalcExternalRevisionPlan::embeddedDutchModified($fields['gewijzigd']??null,$fields['aangemaakt']??null);
+                } finally {fclose($file);}
+            }
             return $raw;
         });
     }
@@ -448,6 +464,32 @@ final class OfficeArchiveUpload
                 finally{fclose($f);}
                 if(!chmod($tmp,0400)||!rename($tmp,$path))throw new RuntimeException('upload_storage_unavailable');
             } finally {if(is_file($tmp))@unlink($tmp);}
+        });
+    }
+
+    /** Internal read of immutable evidence. Only the original upload owner and
+     * exact DB-bound confirmation may be selected; never expose this via upload APIs. */
+    public function readCalcConfirmation(string $owner,int $deal,string $reviewSha):?array
+    {
+        $this->owner($owner);
+        if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')!=='enabled'
+            ||$deal<1||!preg_match('/^[a-f0-9]{64}$/D',$reviewSha)) throw new DomainException('calc_confirmation_invalid');
+        return $this->inventoryLocked(function()use($owner,$deal,$reviewSha):?array {
+            foreach($this->all() as $job){
+                if(($job['kind']??null)!=='calc_preview'||$job['owner']!==$owner||$job['deal_id']!==$deal)continue;
+                $dir=$this->root.'/'.$job['id'].'/calc-review';
+                $path=$dir.'/confirmation-'.$reviewSha.'.json';
+                if(!file_exists($path)&&!is_link($path))continue;
+                $this->privateDirectory($dir);$this->privateFile($path);
+                $raw=file_get_contents($path,false,null,0,8000001);
+                if(!is_string($raw)||strlen($raw)>8000000||!hash_equals($reviewSha,hash('sha256',$raw)))
+                    throw new DomainException('calc_review_hash_changed');
+                $review=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+                if(($review['upload_job_id']??null)!==$job['id']||($review['reviewed_by']??null)!==(int)$owner)
+                    throw new DomainException('calc_review_scope_changed');
+                return $review;
+            }
+            return null;
         });
     }
 

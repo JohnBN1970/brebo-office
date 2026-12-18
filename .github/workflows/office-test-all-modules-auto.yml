@@ -156,6 +156,7 @@ jobs:
           php office-independent/tests/OfficeMarketingWorkspaceViewTest.php
           php office-independent/tests/OfficeMarketingAuthenticatedHttpTest.php
           php office-independent/tests/OfficeMarketingCrmHttpTest.php
+          php office-independent/tests/OfficeLeadQualificationReviewTest.php
           php office-independent/tests/OfficeMarketingContentDraftTest.php
           php office-independent/tests/OfficeMarketingContentPromptTest.php
           php office-independent/tests/OfficeMarketingContentPreviewTest.php
@@ -558,6 +559,8 @@ jobs:
           find packages/brebo-finance-core -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l
           php office-independent/tests/OfficeFinanceIntegrationRegressionTest.php
           php office-independent/tests/OfficeFinanceSessionIntegrationTest.php
+          php office-independent/tests/OfficeFinancePrivateStorageRootTest.php
+          php office-independent/tests/OfficeInvoiceLabelledExtractionTest.php
           php office-independent/tests/OfficeFinanceProjectAccessTest.php
           for test in OfficeFinanceBankViewTest OfficeFinanceCenterTest OfficeFinanceCostReadinessTest OfficeFinanceDashboardTest OfficeFinanceOverviewTest OfficeFinanceSalesOverviewTest OfficeSalesBillingTest OfficeSalesPdfTest OfficeSalesServiceTest OfficeNavigationV2Test OfficeFinanceNavigationAccessTest OfficeProjectContractServiceTest OfficeProjectFinanceControlsTest; do
             php "office-independent/tests/$test.php"
@@ -871,3 +874,4 @@ jobs:
           echo GOVERNANCE_READONLY_DIAGNOSTICS_START
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/office_test_vps -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" \
             'bash -se' < scripts/deployment/check_office_test_governance_readiness.sh
+

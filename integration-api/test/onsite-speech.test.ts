@@ -1,3 +1,4 @@
+import { employeeSpeechNeedsReview } from "../src/onsite-language";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { decodeSpeechWave, speechPreview, speechRequestSchema } from "../src/onsite-speech";
 
@@ -165,5 +166,54 @@ describe("OnSite VPS speech regression", () => {
     expect((await replay("1,200 mm","nl","1200 mm")).status).toBe("uncertain");
     expect((await replay("Batch A1,200","en","Batch A1200")).status).toBe("uncertain");
     expect((await replay("1200 mm","nl","1200 mm")).status).toBe("translated");
+  });
+});
+
+describe("OnSite employee recordings",()=>{
+  it.each([
+    ["ro","Fereastra are o lățime de 1000 de milimetri și o înălțime de 150 de milimetri."],
+    ["tr","Pencerenin genişliği 1200 milimetre, yüksekliği 1200 milimetre."],
+    ["nl","Het kozijn is 1,200 millimeter breed en 1,550 millimeter hoog."],
+    ["pl","Rama 1200 × 1250 mm"],
+    ["uk","Рама 1200 на 1250"],
+    ["cs","Šířka 1200 výška 1250"],
+    ["en","Width 1200 height 1250"],
+    ["nl","1,550 mm"],
+    ["nl","1 200 mm"],
+    ["tr","1200 mm ve 1250 mm"]
+  ])("holds %s dimensions before translation: %s", async (code,text)=>{
+    const mock=vi.fn().mockResolvedValueOnce(Response.json({text,languages:[{code}]}));
+    vi.stubGlobal("fetch",mock);
+    const input={...request(),contract:"onsite-employee-language-v1",target_language:"nl"};
+    const answer=await speechPreview(input,decodeSpeechWave(input.audio_base64),env);
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(answer).toMatchObject({status:"uncertain",source_text:text,translated_text:null,
+      human_review_required:true,warning:"Check spoken measurements against the recording."});
+  });
+
+  it.each(["The high middle ages 1000–1300","Hoogte 15 meter, gebouwd in 2011 en geopend in 2017",
+    "15 metrów w 2011 roku, odbiór w 2017 roku","De 2 monteurs plaatsen 1 kozijn van 900 mm"])
+    ("does not treat unrelated numbers as extra measurements: %s",text=>{
+      expect(employeeSpeechNeedsReview(text)).toBe(false);
+    });
+
+  it.each([
+    {hint:"pl",expected:["pl","nl"]},
+    {hint:"uk-UA",expected:["uk","nl"]},
+    {hint:"nl",expected:["nl"]},
+    {hint:"und",expected:[]},
+    {hint:undefined,expected:[]}
+  ])("keeps independent detection with hint $hint",async({hint,expected})=>{
+    const mock=vi.fn().mockResolvedValueOnce(Response.json({text:"Need 10 tubes",languages:[{code:"en"}]}))
+      .mockResolvedValueOnce(Response.json({output:[{content:[{type:"output_text",text:JSON.stringify({
+        status:"translated",detected_language:"en",translated_text:"10 kokers nodig",warning:null
+      })}]}]}));
+    vi.stubGlobal("fetch",mock);
+    const input={...request(),contract:"onsite-employee-language-v1",target_language:"nl",source_language_hint:hint};
+    const answer=await speechPreview(input,decodeSpeechWave(input.audio_base64),env);
+    const form=mock.mock.calls[0]?.[1]?.body as FormData;
+    expect(form.getAll("languages[]")).toEqual(expected);
+    expect(form.has("language")).toBe(false);
+    expect(answer).toMatchObject({detected_languages:["en"],status:"translated",translated_text:"10 kokers nodig"});
   });
 });

@@ -54,6 +54,10 @@ try {
     header('Location: ' . \Brebo\Office\Intake\OfficeMount::route('inloggen'), true, 302);
     exit;
   }
+  // Default only on the test project landing page; retain existing list bookmarks.
+  $requestedView = is_string($_GET['view'] ?? null) ? $_GET['view'] :
+    (\Brebo\Office\Intake\OfficeMount::isTest() && $_GET === [] ? 'gantt' : 'list');
+  $compactOverall = \Brebo\Office\Intake\OfficeMount::isTest() && $requestedView === 'gantt';
   $ganttDemoRequest = \Brebo\Office\Intake\OfficeMount::isTest()
     && ($_GET['view'] ?? '') === 'gantt' && ($_GET['demo'] ?? '') === '1';
   $demoSql = $ganttDemoRequest ? " AND (UPPER(p.code) LIKE 'DEMO-%' OR UPPER(p.code) LIKE 'TEST-%')" : '';
@@ -65,7 +69,7 @@ try {
      LEFT JOIN office_project_buildings pb ON pb.project_id = p.id
      WHERE m.operator_id = :operator_id AND m.permission IN ('read','manage') AND a.active = 1" . $demoSql . "
      GROUP BY p.id, p.code, p.title, p.status
-     ORDER BY p.id DESC LIMIT 100"
+     ORDER BY p.id DESC" . ($compactOverall ? '' : ' LIMIT 100')
   );
   $statement->execute([':operator_id' => $operator->operatorId]);
   $projects = $statement->fetchAll(PDO::FETCH_ASSOC);
@@ -112,7 +116,7 @@ try {
 $escape = static fn(mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $base = \Brebo\Office\Intake\OfficeMount::basePath();
 $inzetView = \Brebo\Office\Intake\OfficeMount::isTest() && ($_GET['view'] ?? '') === 'inzet';
-$ganttView = !$inzetView && ($_GET['view'] ?? '') === 'gantt';
+$ganttView = !$inzetView && $requestedView === 'gantt';
 $kanbanView = !$inzetView && ($_GET['view'] ?? '') === 'kanban';
 $externalPortfolio = !$inzetView && \Brebo\Office\Intake\OfficeMount::isTest();
 require_once dirname(__DIR__) . '/src/Project/OfficeProjectPortfolioView.php';
@@ -695,12 +699,14 @@ if ($inzetView) {
   }
 }
 if (!$inzetView) {
-  if(($ganttView||$kanbanView)&&\Brebo\Office\Intake\OfficeMount::isTest()
+  if((($ganttView&&!$compactOverall)||$kanbanView)&&\Brebo\Office\Intake\OfficeMount::isTest()
     &&($_GET['demo']??'')!=='1'&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
     require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
     echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
   }
-if (!$inzetView) {
+if ($externalPortfolio) {
+  echo '<nav aria-label="Projectweergaven" class="office-view-switch"><a href="' . $escape($base . '/projecten?view=gantt') . '"' . ($ganttView ? ' aria-current="page"' : '') . '>Overallplanning</a><a href="' . $escape($base . '/projecten?view=list') . '"' . (!$ganttView && !$kanbanView ? ' aria-current="page"' : '') . '>Lijst</a><a href="' . $escape($base . '/projecten?view=kanban') . '"' . ($kanbanView ? ' aria-current="page"' : '') . '>Planbord</a></nav>';
+} else {
   echo '<nav aria-label="Projectweergaven" class="office-view-switch"><a href="' . $escape($base . '/projecten') . '">Lijst</a><a href="' . $escape($base . '/projecten?view=gantt') . '">Planschema</a><a href="' . $escape($base . '/projecten?view=kanban') . '">Planbord</a></nav>';
 }
 if ($kanbanView) {
@@ -718,6 +724,30 @@ if ($kanbanView) {
       preg_match('/^(DEMO|TEST)-/i', (string)($project['code'] ?? '')) === 1));
     echo '<p role="status" class="office-portfolio-test-notice"><strong>TESTPROJECTEN UIT OFFICE-DATABASE.</strong> Geen fictieve PHP-records. Alleen projecten met code DEMO- of TEST- en bestaande toegangsrechten.</p>';
   }
+  if ($compactOverall) {
+    require_once dirname(__DIR__) . '/src/Project/OfficeProjectPortfolioGantt.php';
+    $window = \Brebo\Office\Project\OfficeProjectPortfolioGantt::window($_GET);
+    $capacity = null;
+    if ($window['mode'] === 'capacity' && !$demo
+      && getenv('OFFICE_TEST_INZET_SHIFTS_ENABLED') === 'enabled'
+      && getenv('OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED') === 'enabled') {
+      try {
+        require_once dirname(__DIR__) . '/src/Project/OfficeProjectPortfolioPlannedHours.php';
+        $capacity = [];
+        for ($i=0; $i<$window['weeks']; $i++) {
+          $weekStart = $window['from']->modify('+'.($i*7).' days');
+          $capacity[] = \Brebo\Office\Project\OfficeProjectPortfolioPlannedHours::forWeek(
+            $db, (string)$operator->operatorId, (int)$weekStart->format('o'), (int)$weekStart->format('W')
+          );
+        }
+      } catch (Throwable $unavailable) { $capacity = null; }
+    }
+    echo \Brebo\Office\Project\OfficeProjectPortfolioGantt::renderCompact($projects, $base, $window, $capacity, $demo, $liveClockNonce);
+    if (!$demo && getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
+      require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+      echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
+    }
+  } else {
   $criticalOnly = ($_GET['filter'] ?? '') === 'kritiek';
   $sortOptions = ['name_asc'=>'Naam A-Z','name_desc'=>'Naam Z-A','newest'=>'Nieuwste eerst','oldest'=>'Oudste eerst','status'=>'Status','buildings'=>'Meeste gebouwen'];
   $groupOptions = ['none'=>'Geen groepering','status'=>'Status','buildings'=>'Gebouwen gekoppeld'];
@@ -778,6 +808,7 @@ if ($kanbanView) {
         echo '</details>';
       }
     }
+  }
   }
 } elseif (!$inzetView) {
   require_once dirname(__DIR__) . '/src/Project/OfficeProjectPageStructure.php';

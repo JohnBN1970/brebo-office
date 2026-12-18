@@ -37,23 +37,43 @@ final class OfficeMaintenanceAdvice
         return $r;
     }
 
-    /** The caller supplies only the server-validated selected source and current building dossier. */
-    public static function preview(array $dossier,array $source,string $edit,array $query,int $currentYear): array
+    public static function target(array $dossier,string $edit): array
     {
         if (!preg_match('/^(new-measure|new-measure-for-defect):([a-zA-Z0-9_-]{1,64})$/D',$edit,$m)) {
             throw new DomainException('Open een nieuwe maatregel vanuit de inspectiematrix.');
         }
-        $r=self::rule($source);
-        if ($r===null) return ['available'=>false,'message'=>'Deze bron bevat geen gestructureerde onderhoudsregel. Raadpleeg de tekst handmatig.'];
         $elements=array_column($dossier['elements'],null,'id');
         $defects=array_column($dossier['defects'],null,'id');
         $defect=$m[1]==='new-measure-for-defect'?($defects[$m[2]]??null):null;
         if ($m[1]==='new-measure-for-defect' && $defect===null) throw new DomainException('Gebrek niet gevonden.');
         $element=$elements[$defect['element_id']??$m[2]]??null;
         if ($element===null) throw new DomainException('Bouwdeel niet gevonden.');
-        if (($element['classification']??'')!==$r['classification']
-            || ($defect!==null&&(($defect['code']??'')===''||$defect['code']!==$r['defect_code']))
-            || ($defect===null&&$r['defect_code']!==null)) {
+        return [$element,$defect];
+    }
+
+    private static function matches(array $element,?array $defect,array $r): bool
+    {
+        return ($element['classification']??'')===$r['classification']
+            && ($defect===null ? $r['defect_code']===null
+                : (($defect['code']??'')!=='' && $defect['code']===$r['defect_code']));
+    }
+
+    /** Catalogue summaries never contain raw content or amounts. */
+    public static function suggestion(array $target,array $source): ?array
+    {
+        try { $rule=self::rule($source); }
+        catch (DomainException $e) { return null; }
+        if ($rule===null || !self::matches($target[0],$target[1],$rule)) return null;
+        return array_intersect_key($rule,array_flip(['description','material','kind','cycle_years','unit','price_year']));
+    }
+
+    /** The caller supplies only the server-validated selected source and current building dossier. */
+    public static function preview(array $dossier,array $source,string $edit,array $query,int $currentYear): array
+    {
+        [$element,$defect]=self::target($dossier,$edit);
+        $r=self::rule($source);
+        if ($r===null) return ['available'=>false,'message'=>'Deze bron bevat geen gestructureerde onderhoudsregel. Raadpleeg de tekst handmatig.'];
+        if (!self::matches($element,$defect,$r)) {
             return ['available'=>false,'message'=>'Classificatie of gebrekcode komt niet overeen met de gekozen onderhoudsregel.'];
         }
         $result=['available'=>true,'calculated'=>false,'description'=>$r['description'],'material'=>$r['material'],

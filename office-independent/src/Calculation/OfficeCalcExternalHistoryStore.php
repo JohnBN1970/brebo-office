@@ -197,6 +197,114 @@ SQL;
             'external_source'=>$binding,'source_hash'=>hash('sha256',json_encode($binding,JSON_THROW_ON_ERROR))];
     }
 
+    /** Verified read-only view of the existing canonical external version.
+     * Caller establishes session/CRM access; no alternate source or mutation. */
+    public static function confirmedWorkbench(PDO $db,int $draft,int $actor,callable $rights,?\Brebo\Office\Documents\OfficeArchiveUpload $uploads=null):?array
+    {
+        require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
+        (new OfficeCalcCrmDraftAccess($db))->assertCanManage($actor,$draft,$rights);
+        self::require(!$db->inTransaction(),'Ongeldige werkbanktransactie.');
+        $db->beginTransaction();
+        try {
+            $q=$db->prepare('SELECT c.id,d.opportunity_id FROM calculations c JOIN office_calc_crm_drafts d ON d.calculation_id=c.office_calculation_id WHERE d.id=? AND d.project_id IS NULL AND c.office_project_id IS NULL');
+            $q->execute([$draft]);$identity=$q->fetch(PDO::FETCH_ASSOC);
+            $version=is_array($identity)?OfficeCalcVersionSelection::current($db,(int)$identity['id']):null;
+            if(($version['status']??null)!==OfficeCalcVersionSelection::EXTERNAL_CONFIRMED){$db->commit();return null;}
+            $versionId=(int)$version['id'];
+            $summary=self::confirmedCommercialSnapshot($db,$versionId);
+            $q=$db->prepare('SELECT modified_at_utc,modified_origin,reviewed_by,confirmed_by,commercial_json FROM office_calc_external_version_sources WHERE version_id=?');
+            $q->execute([$versionId]);$revision=$q->fetch(PDO::FETCH_ASSOC);
+            $q=$db->prepare('SELECT * FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');
+            $q->execute([$versionId]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            self::require(is_array($revision)&&hash_equals($summary['external_source']['rows_sha256'],hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE))),
+                'Bevestigde bronregels zijn gewijzigd.');
+            self::require(hash_equals($summary['external_source']['commercial_sha256'],hash('sha256',(string)$revision['commercial_json'])),
+                'Bevestigde commerciële bronstaart is gewijzigd.');
+            $commercial=json_decode($revision['commercial_json'],true,32,JSON_THROW_ON_ERROR);
+            $tail=$commercial['tail_rows']??null;
+            self::require(is_array($tail)&&array_is_list($tail)&&count($tail)>=6&&count($tail)<=1000,
+                'Bevestigde commerciële bronstaart ontbreekt.');
+            unset($revision['commercial_json']);
+            $hours='0.0000';
+            foreach($rows as $row){$hours=bcadd($hours,(string)($row['calc_labor_hours']??'0'),4);}
+            $db->commit();
+            $structure=null;
+            // Financial visibility is not expanded into permission to read source
+            // text belonging to another uploader. Missing evidence is explicit.
+            if((int)$revision['reviewed_by']===$actor&&(int)$revision['confirmed_by']===$actor){
+                try {
+                    if($uploads===null&&getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')){
+                        require_once __DIR__.'/../Documents/OfficeArchiveUpload.php';
+                        $uploads=new \Brebo\Office\Documents\OfficeArchiveUpload(getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT'));
+                    }
+                    $review=$uploads?->readCalcConfirmation((string)$actor,(int)$identity['opportunity_id'],$summary['external_source']['review_sha256']);
+                    if($review!==null)$structure=self::workbenchStructure($review,$summary['external_source'],$draft,(int)$identity['id'],$rows);
+                } catch(\DomainException|\RuntimeException|\JsonException $e){$structure=null;}
+            }
+            unset($revision['reviewed_by'],$revision['confirmed_by']);
+            return ['summary'=>$summary,'revision'=>$revision,'lines'=>$rows,'hours'=>$hours,'deal_id'=>(int)$identity['opportunity_id'],'structure'=>$structure,'tail'=>$tail];
+        } catch(\Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    }
+
+    /** Source-only presentation; does not add financial or editable native rows. */
+    private static function workbenchStructure(array $review,array $binding,int $draft,int $native,array $rows):array
+    {
+        $source=$review['structure_evidence']??null;
+        self::require(($review['contract']??null)==='office-calc-confirmed-external-structure-archive-v1'
+            &&($review['draft_id']??null)===$draft&&($review['native_calculation_id']??null)===$native
+            &&($review['structure_archive_confirmed']??null)===true&&is_array($source)
+            &&($source['source_sha256']??null)===$binding['source_sha256']
+            &&($source['source_manifest_sha256']??null)===$binding['source_manifest_sha256'],'Bronstructuur wijkt af.');
+        OfficeCalcExternalImportPreflight::reviewStructure($source);
+        $pairs=$source['native_candidate']['pairs'];
+        self::require(count($pairs)===count($rows),'Bronregels ontbreken.');
+        $price=[];
+        foreach($pairs as $i=>$pair){
+            $row=$rows[$i];$prefix=bccomp($pair['row']['labour_unit_cost'],'0',4)>0?'L':'M';
+            self::require($row['code']===$prefix.':ext-'.($i+1)&&$row['description']===$pair['row']['description'],'Bronregel wijkt af.');
+            $price[(int)substr($pair['source_key'],5)]=$row;
+        }
+        $clean=static fn(string $v):string=>$v==='__OFFICE_NULL_REVIEW__'?'':$v;
+        $nodes=[];$children=[];
+        foreach($source['records'] as $link){
+            $id=$link['ordinal'];$r=$source['source_records'][$id-1];$kind=$link['kind'];
+            if($kind==='closure_candidate')continue;
+            $nodes[$id]=['kind'=>$kind,'description'=>$clean($r['omschrijving']??''),'memo'=>$clean($r['memotekst']??''),
+                'source_code'=>$clean($r['stuurcode']??''),'group'=>$r['groep'],'paragraph'=>$r['paragraaf'],
+                'position'=>$clean($r['volgnr']??''),'tabs'=>$clean($r['tabs']??''),'financial'=>$price[$id]??null];
+            $children[$link['parent_ordinal']??0][]=$id;
+        }
+        $sort=static function(int $a,int $b)use($nodes):int{
+            $x=$nodes[$a];$y=$nodes[$b];
+            foreach(['group','paragraph','position','tabs'] as $key){
+                $c=strnatcmp($x[$key],$y[$key]);if($c!==0)return $c;
+            }
+            return $a<=>$b;
+        };
+        $ordered=[];
+        $walk=static function(int $parent)use(&$walk,&$ordered,$children,$nodes,$sort):array{
+            $ids=$children[$parent]??[];usort($ids,$sort);
+            $total='0.0000';$complete=true;
+            foreach($ids as $id){
+                $node=$nodes[$id];$position=count($ordered);$ordered[]=$node;
+                [$hours,$known]=$walk($id);
+                $line=$node['financial'];
+                if($line!==null){
+                    $value=$line['calc_labor_hours']??null;
+                    if($value!==null&&$value!=='')$hours=bcadd($hours,(string)$value,4);
+                    elseif(bccomp((string)$line['labour_unit_cost'],'0',4)!==0)$known=false;
+                }
+                $ordered[$position]['hours']=$hours;
+                $ordered[$position]['hours_complete']=$known;
+                $total=bcadd($total,$hours,4);$complete=$complete&&$known;
+            }
+            return [$total,$complete];
+        };
+        $walk(0);
+        self::require(count($ordered)===count($nodes),'Bronstructuur is onvolledig.');
+        return $ordered;
+    }
+
     /** Authenticated Deal controller only: exact received upload + explicit
      * operator confirmation, no calculation editor, one canonical transaction.
      * The browser supplies IDs, original date/price and consent, never rows.
@@ -225,7 +333,16 @@ SQL;
                 &&(new \Brebo\Office\Approval\OfficeTestSiteAdministratorAccess($this->db))->isAuthorized((string)$actor,true),
                 'Bevoegde Office-test beheerder vereist.');
             // Full original package is re-verified in private storage before any canonical write.
-            $evidenceJson=$uploads->loadCalcPreviewEvidence((string)$actor,$deal,$dealRevision,$job,$previewSha,true);
+            $embeddedRevision=null;
+            $evidenceJson=$uploads->loadCalcPreviewEvidence((string)$actor,$deal,$dealRevision,$job,$previewSha,true,$embeddedRevision);
+            if($embeddedRevision!==null) {
+                self::require($modifiedUtc===''||$modifiedUtc===$embeddedRevision['modified_at_utc'],
+                    'Handmatige datum wijkt af van interne WpCalc-datum.');
+                $sourceRevision=$embeddedRevision;
+            } else {
+                self::require($modifiedUtc!=='','Originele wijzigingsdatum ontbreekt; bevestig een UTC-bestandsdatum.');
+                $sourceRevision=['modified_at_utc'=>$modifiedUtc,'modified_origin'=>'filesystem_modified'];
+            }
             $e=json_decode($evidenceJson,true,32,JSON_THROW_ON_ERROR);
             $candidate=$e['native_candidate'];$sourcePrice=$candidate['source_commercial_evidence']['sale_ex_vat_display'];
             self::require(bccomp(self::decimal($sale,2),$sourcePrice,2)===0&&bccomp($sale,'0',2)>0,
@@ -264,7 +381,7 @@ SQL;
                 'reviewed_by'=>$actor,'source_retained'=>true,'identity_confirmed'=>true,'mapping_complete'=>false,
                 'archive_only'=>true,'structure_archive_confirmed'=>true,'source_manifest_sha256'=>$e['source_manifest_sha256'],
                 'upload_job_id'=>$job,'preview_review_sha256'=>$previewSha,
-                'revision'=>['calculation_id'=>$native,'source_sha256'=>$e['source_sha256'],'modified_at_utc'=>$modifiedUtc,'modified_origin'=>'filesystem_modified'],
+                'revision'=>['calculation_id'=>$native,'source_sha256'=>$e['source_sha256'],...$sourceRevision],
                 'structure_evidence'=>$e];
             $raw=json_encode($review,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
             $reviewSha=hash('sha256',$raw);$loader=static fn()=>$raw;

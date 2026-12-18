@@ -223,3 +223,9 @@ body.calc-standalone .calc-document-header{padding:7px 12px;margin-bottom:6px}bo
 .calc-recipe-template h4{margin:0 0 8px}
 .calc-recipe-template p{margin:6px 0 12px}
 .calc-recipe-template .calc-secondary-button{display:inline-flex;align-items:center}
+
+/* Confirmed external calculation: source-only chapter/paragraph/text rows. */
+.calc-list-view .calc-external-chapter th { background:var(--office-primary,#16436d); color:#fff; text-align:left; }
+.calc-list-view .calc-external-paragraph th { background:var(--office-muted-surface,#e7eef5); text-align:left; }
+.calc-list-view .calc-external-text td { padding-left:2rem; white-space:pre-wrap; overflow-wrap:anywhere; }
+.calc-list-view .calc-external-text small { font-weight:600; }

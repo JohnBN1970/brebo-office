@@ -101,6 +101,24 @@ export function speechNeedsReview(text: string): boolean {
     (/\b(?:domein|komein)\b/u.test(lower) || /\d\s*[-–—]\s*\d/u.test(lower)));
 }
 
+// Comparing the translation with the transcript cannot detect a misheard
+// dimension already present in both. Keep these recordings for manual review.
+export function employeeSpeechNeedsReview(text: string): boolean {
+  if (speechNeedsReview(text)) return true;
+  const lower = text.toLowerCase();
+  if (/\p{N}\s*(?:[x×х]|bij|by|na|pe|на|çarpı)\s*\p{N}/u.test(lower)) return true;
+  const numbers = numericTokens(lower);
+  if (!numbers.length) return false;
+  // Count measurements, not unrelated dates, quantities or project numbers.
+  const metrics = metricUnits(lower).filter(Boolean);
+  if (metrics.length > 1) return true;
+  const labels = lower.match(/(?<!\p{L})(?:breed(?:te)?|hoog(?:te)?|width|wide|height|high|szerokoś[ćc]|wysokoś[ćc]|ширина|висота|šířka|výška|lățime|înălțime|genişliği|yüksekliği)(?!\p{L})/gu) ?? [];
+  if (labels.length > 1 && numbers.length > 1) return true;
+  if (!metrics.length && !labels.length) return false;
+  return /\p{N}[.,\s]\p{N}{3}(?!\p{N})/u.test(lower) ||
+    /\p{N}(?:\s+\p{N}){2,}(?!\p{N})/u.test(lower);
+}
+
 // Bind metric units to each number. Unknown forms require review when
 // the other side explicitly identifies a unit. Do not convert quantities.
 function metricUnits(text: string): string[] {

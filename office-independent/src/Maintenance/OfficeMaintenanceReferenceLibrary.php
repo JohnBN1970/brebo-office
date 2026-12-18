@@ -159,6 +159,27 @@ final class OfficeMaintenanceReferenceLibrary
         return preg_match('/^[0-9]+(?:\.[0-9]+)*$/D',$code)?str_replace('.','',$code):'';
     }
 
+    /** Project knowledge is authored explicitly. Never infer defect, material, type or prices. */
+    public static function knowledgeActivities(array $library,array $element,mixed $pick):array
+    {
+        $classification=(string)($element['classification']??'');
+        $normal=self::normalize($classification);
+        $choices=[];$fields=[];
+        $hash=$library['hashes']['activities'];
+        foreach($library['activities'] as $row){
+            if($normal===''||$row['matched_part']!==$normal||$row['cycle']===null||$row['unit']==='')continue;
+            $token=$hash.'-'.$row['row'];
+            $choices[]=['token'=>$token,'code'=>$row['code'],'description'=>$row['description'],
+                'cycle'=>$row['cycle'],'unit'=>$row['unit']];
+            if($pick!==$token)continue;
+            $fields=['classification'=>$classification,'description'=>$row['description'],
+                'title'=>strlen($row['description'])<=255?$row['description']:'MY REV '.$row['code'],
+                'unit'=>$row['unit'],'cycle_years'=>(string)$row['cycle'],
+                'source'=>'MY REV activiteit '.$row['code'].' · bouwdeel '.$row['part_code'].' · rij '.$row['row'].' · SHA-256 '.$hash];
+        }
+        return ['choices'=>$choices,'fields'=>$fields,'invalid'=>$pick!==''&&$fields===[]];
+    }
+
     /** Bounded search, restricted to existing physical element and exact catalogue category. */
     public static function workspace(array $catalogue,array $dossier,string $tab,array $query):array
     {
