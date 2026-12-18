@@ -132,7 +132,7 @@ SQL);
             $uploads=new \Brebo\Office\Documents\OfficeArchiveUpload($realUpload['root'],static fn()=>200*1024**3);
             $job=$realUpload['job'];$status=$uploads->status('1',$job);$previewSha=$status['inventory']['review_sha256'];
             $right2=static fn(PDO $db,int $actor,int $deal):bool=>$actor===1&&$deal===2;
-            $activated=$store->importConfirmedUpload(2,1,1,$job,$previewSha,'2026-01-01T00:00:00Z',$sale,$right2,$uploads);
+            $activated=$store->importConfirmedUpload(2,1,1,$job,$previewSha,'',$sale,$right2,$uploads);
             $ok($activated['status']==='external_confirmed'&&$activated['work_budget_line_count']===$result['work_budget_line_count'],
                 'actual_private_upload_creates_native_financial_revision_fixture_only');
             $quote2=OfficeCalculationQuotationDraft::create($db,2,$activated['draft_id'],$activated['version_no'],1);
