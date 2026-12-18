@@ -1,3 +1,4 @@
+import { employeeSpeechNeedsReview } from "../src/onsite-language";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { decodeSpeechWave, speechPreview, speechRequestSchema } from "../src/onsite-speech";
 
@@ -189,6 +190,12 @@ describe("OnSite employee recordings",()=>{
     expect(answer).toMatchObject({status:"uncertain",source_text:text,translated_text:null,
       human_review_required:true,warning:"Check spoken measurements against the recording."});
   });
+
+  it.each(["The high middle ages 1000–1300","Hoogte 15 meter, gebouwd in 2011 en geopend in 2017",
+    "15 metrów w 2011 roku, odbiór w 2017 roku","De 2 monteurs plaatsen 1 kozijn van 900 mm"])
+    ("does not treat unrelated numbers as extra measurements: %s",text=>{
+      expect(employeeSpeechNeedsReview(text)).toBe(false);
+    });
 
   it.each([
     {hint:"pl",expected:["pl","nl"]},

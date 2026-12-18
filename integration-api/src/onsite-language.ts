@@ -109,10 +109,14 @@ export function employeeSpeechNeedsReview(text: string): boolean {
   if (/\p{N}\s*(?:[x×х]|bij|by|na|pe|на|çarpı)\s*\p{N}/u.test(lower)) return true;
   const numbers = numericTokens(lower);
   if (!numbers.length) return false;
-  const metric = metricUnits(lower).some(Boolean);
-  const dimension = /(?:^|[^\p{L}])(?:breed(?:te)?|hoog(?:te)?|width|wide|height|high|szerokoś[ćc]|wysokoś[ćc]|ширина|висота|šířka|výška|lățime|înălțime|genişliği|yüksekliği)(?!\p{L})/u.test(lower);
-  return (metric || dimension) &&
-    (numbers.length > 1 || /[.,]\p{N}{3}(?!\p{N})/u.test(lower));
+  // Count measurements, not unrelated dates, quantities or project numbers.
+  const metrics = metricUnits(lower).filter(Boolean);
+  if (metrics.length > 1) return true;
+  const labels = lower.match(/(?<!\p{L})(?:breed(?:te)?|hoog(?:te)?|width|wide|height|high|szerokoś[ćc]|wysokoś[ćc]|ширина|висота|šířka|výška|lățime|înălțime|genişliği|yüksekliği)(?!\p{L})/gu) ?? [];
+  if (labels.length > 1 && numbers.length > 1) return true;
+  if (!metrics.length && !labels.length) return false;
+  return /\p{N}[.,\s]\p{N}{3}(?!\p{N})/u.test(lower) ||
+    /\p{N}(?:\s+\p{N}){2,}(?!\p{N})/u.test(lower);
 }
 
 // Bind metric units to each number. Unknown forms require review when
