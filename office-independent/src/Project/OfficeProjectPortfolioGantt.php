@@ -197,7 +197,7 @@ final class OfficeProjectPortfolioGantt {
         $start=self::date($project['planned_start']??null);$finish=self::date($project['planned_end']??null);
         $valid=$start&&$finish&&$finish>=$start;
         $dateLabel=$valid?$start->format('d-m-Y').' / '.$finish->format('d-m-Y'):'Niet vastgesteld';
-        $html.='<tr><th scope="row" class="overall-project"><a class="overall-project-name" href="'.$e($detail).'">'.$e($project['title']).'</a>'
+        $html.='<tr class="overall-project-row" data-project-url="'.$e($detail).'" title="Dubbelklik om project te openen"><th scope="row" class="overall-project"><a class="overall-project-name" href="'.$e($detail).'">'.$e($project['title']).'</a>'
           .'<details class="overall-detail"><summary class="overall-key overall-'.$e($light['color']).'">'.$e($light['label']).'</summary><div>'
           .$e($light['reason']).'<br>'.$e(OfficeProjectPlanReader::laborLabel($project)).'<br><a href="'.$e($detail).'">Project openen →</a></div></details></th>'
           .'<td class="overall-dates">'.$e($dateLabel).'</td><td colspan="'.$weeks.'" class="overall-track">';
@@ -219,7 +219,7 @@ final class OfficeProjectPortfolioGantt {
       for($i=0;$i<$weeks;$i++)$html.='<td>'.(isset($capacity[$i])&&is_int($capacity[$i])?$e(number_format($capacity[$i]/3600,1,',','.')):'—').'</td>';
       $html.='</tr></tfoot>';
     }
-    $html.='</table></div>';
+    $html.='</table></div><script>(function(){var board=document.querySelector(".overall-planning");if(!board)return;board.addEventListener("click",function(ev){var row=ev.target.closest("tr.overall-project-row");if(!row||!board.contains(row))return;board.querySelectorAll("tr.overall-project-row.is-selected").forEach(function(r){if(r!==row)r.classList.remove("is-selected")});row.classList.add("is-selected")});board.addEventListener("dblclick",function(ev){if(ev.target.closest("a,button,input,select,textarea,summary,details"))return;var row=ev.target.closest("tr.overall-project-row");if(row&&board.contains(row)&&row.dataset.projectUrl)window.location.assign(row.dataset.projectUrl)})})();</script>';
     if($window['mode']==='capacity')$html.='<p class="portfolio-gantt-note">Bruto geplande diensturen uit Inzet, voor alle toegankelijke projecten, onafhankelijk van de projectfilter. — = bron niet beschikbaar. Benodigde en beschikbare medewerkers zijn nog niet vastgesteld.</p>';
     return $html.'</div>';
   }
