@@ -505,6 +505,25 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             status, _, page = request(query={**matches, "edit": "new-measure:" + element}, accept="text/html")
             demand(status == 200 and b"Voorstel bekijken" not in page and b"CI bronmaatregel" not in page,
                    "Defect rule suggested without a defect")
+            import re
+            activity = re.search(rb'knowledge_activity=([a-f0-9]{64}-[0-9]+)#mjop-rule', page)
+            demand(activity and b"CI-LOS-M" not in page, "Missing or unrelated knowledge activity")
+            token = activity.group(1).decode()
+            count_before = db.execute("SELECT COUNT(*) FROM office_ai_knowledge_revisions").fetchone()[0]
+            status, _, page = request(query={**matches, "knowledge_activity": token}, accept="text/html")
+            demand(status == 200 and b'MY REV activiteit CI-BRON-M' in page
+                   and b'name="knowledge_rule[classification]" maxlength="100" value="21"' in page
+                   and b'name="knowledge_rule[unit]" maxlength="30" value="m2"' in page
+                   and b'name="knowledge_rule[cycle_years]" value="8"' in page
+                   and b'name="knowledge_rule[material]" maxlength="180" value=""' in page
+                   and b'name="knowledge_rule[defect_code]" maxlength="100" value=""' in page
+                   and b'name="knowledge_rule[unit_cost_euros]" inputmode="decimal" maxlength="14" value=""' in page,
+                   "Activity lost source values or inferred unsupported fields")
+            status, _, page = request(query={**matches, "knowledge_activity": "bad-" + token}, accept="text/html")
+            demand(status == 200 and b"Activiteit gewijzigd" in page and b'MY REV activiteit CI-BRON-M' not in page,
+                   "Stale activity accepted")
+            demand(db.execute("SELECT COUNT(*) FROM office_ai_knowledge_revisions").fetchone()[0] == count_before,
+                   "Preview wrote knowledge")
             demand(persisted() == before_advice, "Suggestion modified dossier")
             status, _, body = request(query=advice_query)
             demand(status == 200 and json.loads(body)["maintenance_advice"]["calculated"] is False,

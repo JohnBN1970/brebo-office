@@ -291,12 +291,27 @@ final class OfficeMaintenanceView
     {
         if(!($c['can_manage']??false)||!($k['can_create']??false)||empty($c['csrf']))return '';
         $retry=($k['retry']??false)===true;
-        $posted=$retry?($c['submitted']['knowledge_rule']??[]):[];
+        $activities=$k['activities']??[];
+        $posted=$retry?($c['submitted']['knowledge_rule']??[]):($activities['fields']??[]);
         if(!is_array($posted))$posted=[];
         $raw=static fn(string $key):string=>is_string($posted[$key]??null)?$posted[$key]:'';
         $value=static fn(string $key):string=>self::h($raw($key));
         $selected=static fn(string $key,string $option):string=>$raw($key)===$option?' selected':'';
-        $f='<details class="mjop-editor"'.($retry?' open':'').'><summary>Nieuwe onderhoudskennis (concept)</summary><p class="mjop-note">Vul een controleerbare bron en toepassingsgegevens in. De regel is pas bruikbaar na goedkeuring in het kennismodel. Geen standaardcyclus of fictieve prijs.</p><form class="mjop-form" method="post" action="'.self::h(self::url($c,['tab'=>'inspection'])).'#mjop-knowledge"><input type="hidden" name="csrf_token" value="'.self::h($c['csrf']).'"><input type="hidden" name="revision" value="'.(int)$c['revision'].'"><input type="hidden" name="scenario_id" value="'.self::h($c['scenario_id']??'basis').'"><input type="hidden" name="knowledge_project" value="'.(int)$k['project'].'"><input type="hidden" name="knowledge_domain" value="'.self::h($k['domain']).'">'.self::hiddenScope($c).'<div class="mjop-form-grid">';
+        $f='';
+        if(!empty($activities['invalid']))$f.='<p role="status">Activiteit gewijzigd of niet passend. Kies opnieuw.</p>';
+        if(!empty($activities['choices'])){
+            $f.='<details class="mjop-editor"><summary>MY REV als kennisconcept ('.count($activities['choices']).')</summary>'
+                .'<p>Activiteiten met dezelfde bouwdeelcode, een opgegeven eenheid en een bekende cyclus. Controleer de toepassing zelf.</p><ul>';
+            foreach($activities['choices'] as $choice){
+                $url=self::url($c,['tab'=>'inspection','edit'=>$c['edit'],'knowledge_project'=>$k['project'],
+                    'knowledge_domain'=>$k['domain'],'knowledge_activity'=>$choice['token']]);
+                $f.='<li><a href="'.self::h($url).'#mjop-rule">'.self::h($choice['code'].' · '.$choice['description']).'</a> · '
+                    .self::h($choice['unit']).' · '.(int)$choice['cycle'].' jaar</li>';
+            }
+            $f.='</ul></details>';
+        }
+        if(!empty($activities['fields']))$f.='<p class="mjop-note">MY REV overgenomen als invoer. Controleer de cyclus en vul materiaal, type en eventueel de gebrekcode aan. Het prijspeil ontbreekt, daarom is geen tarief ingevuld.</p>';
+        $f.='<span id="mjop-rule"></span><details class="mjop-editor"'.($retry||!empty($activities['fields'])?' open':'').'><summary>Nieuwe onderhoudskennis (concept)</summary><p class="mjop-note">Vul een controleerbare bron en toepassingsgegevens in. De regel is pas bruikbaar na goedkeuring in het kennismodel. Geen standaardcyclus of fictieve prijs.</p><form class="mjop-form" method="post" action="'.self::h(self::url($c,['tab'=>'inspection'])).'#mjop-knowledge"><input type="hidden" name="csrf_token" value="'.self::h($c['csrf']).'"><input type="hidden" name="revision" value="'.(int)$c['revision'].'"><input type="hidden" name="scenario_id" value="'.self::h($c['scenario_id']??'basis').'"><input type="hidden" name="knowledge_project" value="'.(int)$k['project'].'"><input type="hidden" name="knowledge_domain" value="'.self::h($k['domain']).'">'.self::hiddenScope($c).'<div class="mjop-form-grid">';
         foreach(['title'=>['Titel',255],'classification'=>['Classificatie (exacte bouwdeelcode)',100],'material'=>['Materiaal',180],'defect_code'=>['Gebrekcode (leeg bij preventief)',100],'unit'=>['Eenheid',30],'source'=>['Bron / document en revisie',1000]] as $key=>[$label,$max]){
             $f.='<label class="mjop-field"><span>'.self::h($label).'</span><input name="knowledge_rule['.$key.']" maxlength="'.$max.'" value="'.$value($key).'"'.($key==='defect_code'?'':' required').'></label>';
         }
