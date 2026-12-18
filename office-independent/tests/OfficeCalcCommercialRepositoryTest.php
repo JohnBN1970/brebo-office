@@ -37,6 +37,12 @@ $expect($state['recipes']['r1']['sale_cents']===116802 && $state['non_recipe_lin
 $expect($state['totals']['sale_cents']===146842 && $state['sales_price']==='1468.42','Sequential recipe totals plus one correction');
 $expect((string)$db->query('SELECT direct_cost FROM calculation_versions WHERE id=1')->fetchColumn()==='1300.00000000','Commercial changes preserve direct cost');
 $expect((string)$db->query('SELECT sales_price FROM calculation_versions WHERE id=1')->fetchColumn()==='1468.42','Calculated sale persisted in canonical version');
+$rules=[['id'=>'material','type'=>'percentage','label'=>'Materiaalopslag','basis'=>'components','components'=>['material'],'basis_points'=>1000]];
+$preview=$repo->previewOrderedTail(1,8,$rules,$rights,$state['token']);
+$expect($preview['direct_cents']===130000&&$preview['sale_cents']===143000&&$preview['components']['material']===130000,'Native preview uses actual canonical components, no legacy markup');
+$expect($repo->read(1,7,$rights)===$state,'Preview must not persist price, configuration or revision');
+$reject(fn()=>$repo->previewOrderedTail(1,9,$rules,$rights,$state['token']),'Unauthorized preview denied');
+$reject(fn()=>$repo->previewOrderedTail(1,7,$rules,$rights,str_repeat('0',64)),'Stale preview denied');
 $stale=$state['token'];
 $state=$repo->saveRecipeOverrides(1,8,'r2',['risk'=>'6','ak'=>null,'profit'=>null],$rights,$state['token']);
 $expect($state['recipes']['r2']['rates_basis_points']['risk']===600 && $state['recipes']['r2']['inherited']['ak'] && !$state['recipes']['r2']['inherited']['risk'],'Override and inheritance explicitly returned');
@@ -69,11 +75,20 @@ $expect($snapshot['amount_ex_vat_cents']===$state['totals']['sale_cents'] && str
 $db->commit();
 $db->exec("UPDATE calculation_versions SET status='locked' WHERE id=1");
 $locked=$repo->read(1,7,$rights);
+$reject(fn()=>$repo->previewOrderedTail(1,7,$rules,$rights,$locked['token']),'Locked revision preview denied');
 $reject(fn()=>$repo->saveDefaults(1,7,['ak'=>'1','risk'=>'1','profit'=>'1'],$rights,$locked['token']),'Locked version denied');
 $db->exec("UPDATE calculation_versions SET status='draft',direct_cost='0.01000000',commercial_adjustment='0',general_cost_pct='0',risk_pct='0',profit_pct='0' WHERE id=1;
 DELETE FROM calculation_lines WHERE version_id=1;
 INSERT INTO calculation_lines(id,version_id,sort_order,line_type,code,description,quantity,material_unit_cost) VALUES(21,1,1,'item','M:cent1','Halve cent 1','1','0.0050'),(22,1,2,'item','M:cent2','Halve cent 2','1','0.0050')");
 $fraction=$repo->read(1,7,$rights);
+$basisRows=[
+    ['quantity'=>'1','labour_unit_cost'=>'0.0050','material_unit_cost'=>'0.0050'],
+    ['quantity'=>'1','material_unit_cost'=>'99.0000','source_details'=>'{"_office_rule_v1":{"type":"option","vat_percent":"21.00"}}'],
+];
+$basis=OfficeCalcCommercialRepository::orderedTailBasis($basisRows,'0.01000000');
+$expect($basis['components']['labor']===1&&$basis['components']['material']===0&&array_sum($basis['components'])===1,'Component cents reconcile deterministically; options excluded');
+$reject(fn()=>OfficeCalcCommercialRepository::orderedTailBasis($basisRows,'0.02'),'Non-reconciled direct basis denied');
+
 $expect($fraction['totals']['direct_cents']===1 && array_sum(array_column($fraction['non_recipe_lines'],'direct_cents'))===1,'Fractional source costs reconcile to one canonical total');
 $db->exec("UPDATE calculation_versions SET direct_cost='3' WHERE id=1");
 $reject(fn()=>$repo->read(1,7,$rights),'Stale canonical direct cost blocks commercial output');
