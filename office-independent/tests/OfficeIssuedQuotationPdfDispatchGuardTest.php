@@ -61,4 +61,21 @@ rejects(fn()=>$render->invoke(null,$incomplete));
 $unsupported=$native;
 $unsupported['snapshot']['hidden_customer_terms']='Do not silently omit';
 rejects(fn()=>$render->invoke(null,$unsupported));
+// A professional narrative must wrap at word boundaries and paginate without
+// losing the registered number, customer content or exact commercial amount.
+$long=$native;
+$long['snapshot']['lines']=[];
+for ($i=1;$i<=65;$i++) {
+    $long['snapshot']['lines'][]=['description'=>'Montage en afwerking van de bestaande gevelopening zorgvuldig uitvoeren '.$i,'quantity'=>'1'];
+}
+$multi=$render->invoke(null,$long);
+if (!preg_match('/\/Type \/Pages \/Kids \[[^\]]+\] \/Count ([0-9]+)/',$multi,$pages)
+    || (int)$pages[1]<2
+    || substr_count($multi,'O-000123-01')!==(int)$pages[1]
+    || !str_contains($multi,'zorgvuldig uitvoeren 65')
+    || !str_contains($multi,'125,00')
+    || !str_contains($multi,'(Investering) Tj')
+    || str_contains($multi,'21.2300')) {
+    throw new RuntimeException('Professional multi-page quotation lost content, price or pagination.');
+}
 echo "ISSUED_QUOTATION_PDF_DISPATCH_GUARD=PASS\n";
