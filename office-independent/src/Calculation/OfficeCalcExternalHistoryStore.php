@@ -212,12 +212,19 @@ SQL;
             if(($version['status']??null)!==OfficeCalcVersionSelection::EXTERNAL_CONFIRMED){$db->commit();return null;}
             $versionId=(int)$version['id'];
             $summary=self::confirmedCommercialSnapshot($db,$versionId);
-            $q=$db->prepare('SELECT modified_at_utc,modified_origin,reviewed_by,confirmed_by FROM office_calc_external_version_sources WHERE version_id=?');
+            $q=$db->prepare('SELECT modified_at_utc,modified_origin,reviewed_by,confirmed_by,commercial_json FROM office_calc_external_version_sources WHERE version_id=?');
             $q->execute([$versionId]);$revision=$q->fetch(PDO::FETCH_ASSOC);
             $q=$db->prepare('SELECT * FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');
             $q->execute([$versionId]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
             self::require(is_array($revision)&&hash_equals($summary['external_source']['rows_sha256'],hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE))),
                 'Bevestigde bronregels zijn gewijzigd.');
+            self::require(hash_equals($summary['external_source']['commercial_sha256'],hash('sha256',(string)$revision['commercial_json'])),
+                'Bevestigde commerciële bronstaart is gewijzigd.');
+            $commercial=json_decode($revision['commercial_json'],true,32,JSON_THROW_ON_ERROR);
+            $tail=$commercial['tail_rows']??null;
+            self::require(is_array($tail)&&array_is_list($tail)&&count($tail)>=6&&count($tail)<=1000,
+                'Bevestigde commerciële bronstaart ontbreekt.');
+            unset($revision['commercial_json']);
             $hours='0.0000';
             foreach($rows as $row){$hours=bcadd($hours,(string)($row['calc_labor_hours']??'0'),4);}
             $db->commit();
@@ -235,7 +242,7 @@ SQL;
                 } catch(\DomainException|\RuntimeException|\JsonException $e){$structure=null;}
             }
             unset($revision['reviewed_by'],$revision['confirmed_by']);
-            return ['summary'=>$summary,'revision'=>$revision,'lines'=>$rows,'hours'=>$hours,'deal_id'=>(int)$identity['opportunity_id'],'structure'=>$structure];
+            return ['summary'=>$summary,'revision'=>$revision,'lines'=>$rows,'hours'=>$hours,'deal_id'=>(int)$identity['opportunity_id'],'structure'=>$structure,'tail'=>$tail];
         } catch(\Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
     }
 
