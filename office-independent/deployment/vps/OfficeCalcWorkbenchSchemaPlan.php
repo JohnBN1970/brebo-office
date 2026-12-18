@@ -4,8 +4,10 @@ declare(strict_types=1);
 /** Shared, read-only contract for the registered Calc migrations and privileged VPS preflight. */
 final class OfficeCalcWorkbenchSchemaPlan
 {
-    public const FLAGS = ['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED','OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED','OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED','OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED','OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED','OFFICE_CALC_UNIT_CATALOG_SCHEMA_VERIFIED','OFFICE_CALC_LABOR_SCHEMA_VERIFIED','OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED'];
+    public const FLAGS = ['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED','OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED','OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED','OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED','OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED','OFFICE_CALC_UNIT_CATALOG_SCHEMA_VERIFIED','OFFICE_CALC_LABOR_SCHEMA_VERIFIED','OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED','OFFICE_CALC_ORDERED_TAIL_SCHEMA_VERIFIED'];
     private const SOURCES = [
+        'ordered_tail'=>['id'=>'calc-ordered-tail-20261218-v1','files'=>[
+            'deployment/vps/sql/office-calc-ordered-tail-20261218.sql'=>'33cebff5711e880e20448d16e52a07716ac80f0718e01967eef94c100cb2d55f']],
         'external_labor'=>['id'=>'calc-external-labor-prerequisite-20261217-v1','files'=>[
             'deployment/vps/sql/office-calc-external-labor-20261217.sql'=>'8b85d999605b302f8922a591609976b5215e293e801938b6edaaf50d9731b1f7']],
         'external_history'=>['id'=>'calc-external-history-20261217-v1','files'=>[
@@ -196,6 +198,13 @@ final class OfficeCalcWorkbenchSchemaPlan
             $additive=['calculation_versions'=>array_keys($definitions['calculation_versions'])];
             $indexes=['office_calc_recipe_commercial_overrides.PRIMARY'=>['unique'=>true,'columns'=>['version_id','recipe_instance_id']]];
             $foreign=['office_calc_recipe_commercial_overrides.version_id'=>'calculation_versions.id','office_calc_recipe_commercial_overrides.updated_by'=>'office_operator_accounts.id'];
+        } elseif ($feature==='ordered_tail') {
+            $table='calculation_versions';$column='ordered_tail_draft_json';
+            $definitions=[$table=>[$column=>['longtext','YES']]];
+            $additive=[$table=>[$column]];$indexes=[];$foreign=[];
+            if(isset($schema['columns'][$table][$column])&&
+                (!in_array($schema['defaults'][$table][$column]??null,[null,'NULL'],true)||
+                ($schema['extras'][$table][$column]??'')!==''))$errors[]='ORDERED_TAIL_DEFAULT_OR_GENERATED';
         } elseif ($feature==='commercial_method') {
             if (($schema['tables']['office_calc_recipe_commercial_overrides']??'')!=='InnoDB') {
                 $errors[]='COMMERCIAL_OVERRIDE_PREREQUISITE_MISSING';
