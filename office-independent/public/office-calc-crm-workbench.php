@@ -133,7 +133,7 @@ try {
                 $kind=$item['kind'];$row=$item['financial'];
                 if($kind==='group_candidate'||$kind==='paragraph_candidate'){
                     $chapter=$kind==='group_candidate';$code=$chapter?$item['group']:$item['group'].'.'.$item['paragraph'];
-                    echo '<tr class="calc-external-'.($chapter?'chapter':'paragraph').'"><th colspan="12" scope="row">'.$e(($chapter?'Hoofdstuk ':'Paragraaf ').$code.' · '.$item['description']).'</th></tr>';
+                    echo '<tr class="calc-external-'.($chapter?'chapter':'paragraph').'"><th colspan="12" scope="row">'.$e(($chapter?'Hoofdstuk ':'Paragraaf ').$code.' · '.$item['description']).' <small> · '.$e($quantity($item['hours'])).' uur'.($item['hours_complete']?'':' bekend · onvolledig').'</small></th></tr>';
                 } elseif($kind==='nonfinancial_leaf_candidate'){
                     $label='Tekstregel';
                     if($item['source_code']!=='')$label.=' · broncode '.$item['source_code'];
