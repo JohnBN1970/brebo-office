@@ -112,4 +112,26 @@ $expect($parsed[1]===['id'=>'s2','type'=>'subtotal','label'=>'Tussenstand']&&$pa
 $reject(fn()=>\Brebo\Office\Calculation\OfficeCalcOrderedTailInput::rules([['id'=>'s1','type'=>'fixed','label'=>'X','amount'=>'1.000,00']]),'Thousands separator must not be interpreted as a different amount');
 $reject(fn()=>\Brebo\Office\Calculation\OfficeCalcOrderedTailInput::rules([['id'=>'s1','type'=>'fixed','label'=>'X','amount'=>['1']]]),'Invalid field type denied');
 $reject(fn()=>\Brebo\Office\Calculation\OfficeCalcOrderedTailInput::rules(array_fill(0,51,$formRows[0])),'Preview row limit');
+// An additive, explicitly gated version-local concept never changes sales price.
+putenv('OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED=enabled');
+putenv('OFFICE_CALC_ORDERED_TAIL_SCHEMA_VERIFIED=disabled');
+$db->exec('ALTER TABLE calculation_versions ADD COLUMN ordered_tail_draft_json TEXT NULL');
+$db->exec("UPDATE calculation_versions SET direct_cost='0.01000000' WHERE id=1");
+$current=$repo->read(1,7,$rights);
+$rule=[['id'=>'s1','type'=>'percentage','label'=>'Opslag','basis'=>'direct','basis_points'=>1000]];
+$reject(fn()=>$repo->saveOrderedTailDraft(1,7,$rule,$rights,$current['token']),'Disabled ordered tail storage must reject');
+putenv('OFFICE_CALC_ORDERED_TAIL_SCHEMA_VERIFIED=enabled');
+$current=$repo->read(1,7,$rights);
+$price=$db->query('SELECT sales_price FROM calculation_versions WHERE id=1')->fetchColumn();
+$saved=$repo->saveOrderedTailDraft(1,7,$rule,$rights,$current['token']);
+$reopened=$repo->read(1,7,$rights);
+$expect($reopened['ordered_tail_draft']===$rule&&$saved['token']===$reopened['token']&&$current['token']!==$saved['token'],'Saved definition reloads with advanced revision token');
+$expect($db->query('SELECT sales_price FROM calculation_versions WHERE id=1')->fetchColumn()===$price,'Draft storage does not change commercial price');
+$expect(\Brebo\Office\Calculation\OfficeCalcOrderedTailInput::rules(\Brebo\Office\Calculation\OfficeCalcOrderedTailInput::formRows($rule))===$rule,'Round-trip stored rules');
+$reject(fn()=>$repo->saveOrderedTailDraft(1,7,[],$rights,$current['token']),'Stale save denied');
+$reject(fn()=>$repo->saveOrderedTailDraft(1,9,[],$rights,$saved['token']),'Foreign actor denied');
+$db->exec("UPDATE calculation_versions SET status='locked' WHERE id=1");
+$locked=$repo->read(1,7,$rights);
+$reject(fn()=>$repo->saveOrderedTailDraft(1,7,[],$rights,$locked['token']),'Locked revision denied');
+putenv('OFFICE_CALC_ORDERED_TAIL_SCHEMA_VERIFIED=disabled');
 echo "OFFICE_CALC_COMMERCIAL_REPOSITORY=PASS\n";
