@@ -99,7 +99,57 @@ final class OfficeInvoiceExtractionProposal {
         $result['vat_amount'] = self::proposal($vat);
       }
     }
-    // Never guess supplier, dates, project or line items from unlabelled OCR.
+    // The managed extractor may concatenate adjacent labelled fields. The
+    // extra recognizers use original text, explicit labels and bounded values,
+    // not speculative extraction or cross-column digit joining.
+    return array_replace($result, self::labelledFields($text));
+  }
+
+  private static function labelledFields(string $text): array {
+    $result = [];
+    // Preserve alphanumeric identifiers only when a following known label or
+    // line boundary identifies the end of the identifier.
+    if (preg_match_all('/(?:Factuurnr\.|Factuurnummer)\s*:?\s*([A-Z0-9][A-Z0-9._\/-]{2,63}?)(?=[ \t]*(?:Factuurdatum|Vervaldatum|\n|$))/iu', $text, $m)) {
+      $numbers = array_values(array_unique(array_filter($m[1], static fn(string $v): bool => (bool)preg_match('/\d/', $v))));
+      if (count($numbers) === 1) $result['invoice_number'] = self::proposal($numbers[0]);
+    }
+    foreach (['Factuurdatum'=>'invoice_date', 'Vervaldatum'=>'due_date'] as $label=>$key) {
+      $dates = [];
+      if (preg_match_all('/'.$label.'\s*:?\s*(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})(?!\d)/iu', $text, $matches, PREG_SET_ORDER)) {
+        foreach ($matches as $date) {
+          if (checkdate((int)$date[2], (int)$date[1], (int)$date[3])) {
+            $dates[] = sprintf('%04d-%02d-%02d', (int)$date[3], (int)$date[2], (int)$date[1]);
+          }
+        }
+      }
+      $dates = array_values(array_unique($dates));
+      if (count($dates) === 1) $result[$key] = self::proposal($dates[0]);
+    }
+    // A company name immediately after an explicit supplier label, ending
+    // in a legal form, is only a review suggestion, not a CRM identity match.
+    if (preg_match_all('/(?:^|\n|(?i:Factuur))(?i:Leverancier)[ \t]*:?[ \t]*([\p{L}\d][\p{L}\p{N} &.\x{2019}()\-]{1,110}?[ \t]+(?:B\.?V\.?|N\.?V\.?|V\.?O\.?F\.?))(?=\s|[A-Z][a-z]|$)/u', $text, $m)) {
+      $suppliers = array_values(array_unique($m[1]));
+      if (count($suppliers) === 1) $result['supplier_name'] = self::proposal(trim($suppliers[0]));
+    }
+
+    // Only accept fully labelled net/VAT/gross triples that reconcile in
+    // integer cents. In this pattern the VAT rate is a label, not a value
+    // to be assigned automatically to invoice lines.
+    $money = '((?:\d{1,3}(?:\.\d{3})+|\d{1,10}),\d{2}|\d{1,10}\.\d{2})';
+    $currency = '(?:EUR|€)?\s*';
+    $footer = '/Totaal\s+excl(?:\.|usief)?\s*BTW\s*:?\s*'.$currency.$money
+      .'\s*BTW(?:[-\s]+bedrag|\s+\d{1,2}(?:[.,]\d+)?\s*%)\s*:?\s*'.$currency.$money
+      .'\s*Totaal\s+incl(?:\.|usief)?\s*BTW\s*:?\s*'.$currency.$money.'(?!\d)/iu';
+    if (preg_match_all($footer, $text, $triples, PREG_SET_ORDER) === 1) {
+      $net = self::amount($triples[0][1]);
+      $vat = self::amount($triples[0][2]);
+      $gross = self::amount($triples[0][3]);
+      if ($net !== '' && $vat !== '' && $gross !== ''
+        && (int)str_replace('.', '', $net) + (int)str_replace('.', '', $vat) === (int)str_replace('.', '', $gross)) {
+        $result['amount_inc_vat'] = self::proposal($gross);
+        $result['vat_amount'] = self::proposal($vat);
+      }
+    }
     return $result;
   }
 
