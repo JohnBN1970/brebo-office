@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace Brebo\Office\Finance;
 
 require_once __DIR__.'/OfficeFinanceDraftExtraction.php';
+require_once __DIR__.'/OfficeFinancePrivateStorageRoot.php';
 
 /** Durable per-concept state in the existing private draft store. No new invoice register. */
 final class OfficeFinanceExtractionQueue {
@@ -15,10 +16,8 @@ final class OfficeFinanceExtractionQueue {
             &&getenv('OFFICE_TEST_FINANCE_EXTRACTION_QUEUE_ENABLED')==='enabled';
     }
     public static function root():string {
-        $raw=(string)(getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT')?:'');
-        $root=realpath($raw);$web=realpath($_SERVER['DOCUMENT_ROOT']??'/nonexistent');
-        if($raw===''||!str_starts_with($raw,'/')||$root===false||$root==='/'||is_link($raw)||!is_dir($root)||!is_writable($root)
-          ||($web!==false&&($root===$web||str_starts_with($root,rtrim($web,'/').'/'))))throw new \RuntimeException('Private conceptopslag niet beschikbaar.');
+        $root=OfficeFinancePrivateStorageRoot::resolve(false);
+        if(!is_string($root))throw new \RuntimeException('Private conceptopslag niet beschikbaar.');
         return $root;
     }
     private static function selection(array $ids):array {
