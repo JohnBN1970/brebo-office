@@ -330,6 +330,22 @@ final class OfficeMaintenanceView
             $h.='<p><a class="mjop-button mjop-button-secondary" href="'.self::h($reviewUrl).'" target="_blank" rel="noopener">Kennis beoordelen en beheren</a></p>';
             $h.=self::knowledgeRuleForm($c,$k);
             $rows=$k['catalogue']??[];
+            $suggestions=array_filter($rows,static fn(array $row):bool=>isset($row['suggestion']));
+            if ($suggestions) {
+                $h.='<h3>Passende maatregelen</h3><p class="mjop-note">Geselecteerd op bouwdeelcode en eventuele gebrekcode. Controleer materiaal en eenheid voordat je het advies berekent.</p>';
+                foreach ($suggestions as $row) {
+                    $s=$row['suggestion'];
+                    $cycle=$s['cycle_years']===0?'Eenmalig':($s['cycle_years']===1?'Jaarlijks':'Elke '.$s['cycle_years'].' jaar');
+                    $price=$s['price_year']===null?'Geen bronraming':'Prijspeil '.$s['price_year'];
+                    $token=$row['id'].':'.$row['revision'].':'.$row['sha256'];
+                    $url=self::url($c,['tab'=>'inspection','edit'=>$c['edit'],'knowledge_project'=>$k['project'],'knowledge_domain'=>$k['domain'],'knowledge_source'=>$token]);
+                    $h.='<article><h4>'.self::h($s['description']).'</h4><p>'.self::h(implode(' · ',[ucfirst($s['kind']),$s['material'],$s['unit'],$cycle,$price])).'</p>'
+                        .'<p>'.self::h($row['title']).' · revisie '.(int)$row['revision'].'</p><a class="mjop-button mjop-button-secondary" href="'.self::h($url).'#mjop-advice">Voorstel bekijken</a></article>';
+                }
+                $h.='<details><summary>Alle goedgekeurde bronnen ('.count($rows).')</summary>';
+            } elseif ($rows && !empty($k['suggesting'])) {
+                $h.='<p class="mjop-note">Geen passende maatregel gevonden in de getoonde bronnen.</p>';
+            }
             if ($rows===[]) $h.='<p class="mjop-note">Geen actuele goedgekeurde bronnen voor deze selectie.</p>';
             else {
                 $h.='<div class="mjop-table-wrap"><table class="mjop-table"><thead><tr><th>Bron</th><th>Revisie</th><th>Referentie</th><th>Inzien</th></tr></thead><tbody>';
@@ -340,11 +356,12 @@ final class OfficeMaintenanceView
                 }
                 $h.='</tbody></table></div><p class="mjop-note">Maximaal 100 actuele bronnen per selectie.</p>';
             }
+            if ($suggestions) $h.='</details>';
         }
         if (is_array($selected=$k['selected']??null)) {
             $h.='<h3>'.self::h($selected['title']).'</h3><p>Revisie '.(int)$selected['revision'].' · Bron: '.self::h($selected['source']).'</p><p>'.nl2br(self::h($selected['content'])).'</p><p class="mjop-note">Bronhash: '.self::h($selected['sha256']).'</p>';
         }
-        return '<details class="mjop-editor" id="mjop-knowledge"'.(($k['project']??null)!==null||!empty($k['error'])?' open':'').'><summary>Kennisbibliotheek</summary>'.$h.'</details>';
+        return '<details class="mjop-editor" id="mjop-knowledge"'.(($k['project']??null)!==null||!empty($k['suggesting'])||!empty($k['error'])?' open':'').'><summary>Kennisbibliotheek</summary>'.$h.'</details>';
     }
 
     private static function adviceWorkspace(array $c):string
@@ -527,7 +544,7 @@ final class OfficeMaintenanceView
 
     private static function inspection(array $c):string
     {
-        $h=self::knowledgeWorkspace($c).self::adviceWorkspace($c);
+        $h=self::knowledgeWorkspace($c).'<div id="mjop-advice">'.self::adviceWorkspace($c).'</div>';
         $photos=$c['photos']??[];
         if($photos!==[]){
             $p='<form class="mjop-form" method="get" action="/office-test/onderhoud"><input type="hidden" name="building_id" value="'.(int)$c['building']['id'].'"><input type="hidden" name="view" value="inspection_photo"><div class="mjop-form-grid"><label class="mjop-field"><span>Gebouwfoto</span><select name="photo_id" required><option value="">Selecteer een foto</option>';

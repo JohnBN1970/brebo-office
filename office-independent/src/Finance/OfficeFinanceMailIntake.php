@@ -6,6 +6,7 @@ use PDO;
 use Brebo\Office\Documents\OfficePrivateFileStorage;
 require_once __DIR__.'/OfficeFinanceAccess.php';
 require_once __DIR__.'/OfficeFinanceUploadBatch.php';
+require_once __DIR__.'/OfficeFinanceNativeSourceSchema.php';
 require_once dirname(__DIR__).'/Documents/OfficePrivateFileStorage.php';
 
 /** Explicit handoff from authorized functional mail to existing private finance drafts. */
@@ -44,7 +45,7 @@ final class OfficeFinanceMailIntake {
       $row=$rows[0];$name=(string)$row['filename'];
       try{
         if($automaticSourceCheck!==null&&!$automaticSourceCheck($id)){$results[]=['name'=>$name,'status'=>'error','message'=>'Automatische bronselectie niet meer geldig.'];continue;}
-        if($automaticSourceCheck!==null){
+        if($automaticSourceCheck!==null||OfficeFinanceNativeSourceSchema::available($this->db)){
           // Do not create another private concept if this original is already registered.
           $known=$this->db->prepare('SELECT 1 FROM office_finance_invoice_documents WHERE sha256=? LIMIT 1');
           $known->execute([$row['sha256']]);

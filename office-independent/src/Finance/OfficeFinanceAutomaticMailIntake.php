@@ -5,6 +5,7 @@ namespace Brebo\Office\Finance;
 use PDO;
 require_once __DIR__.'/OfficeFinanceMailIntake.php';
 require_once __DIR__.'/OfficeFinanceExtractionQueue.php';
+require_once __DIR__.'/OfficeFinanceNativeSourceSchema.php';
 
 /** Conservative intake for one explicitly approved Office-test mailbox and accountable operator.
  * No inferred supplier/project, no new mailbox, no financial posting.
@@ -36,8 +37,8 @@ final class OfficeFinanceAutomaticMailIntake {
           AND EXISTS(SELECT 1 FROM office_mail_mailbox_access x WHERE x.mailbox_id=b.id AND x.operator_id=? AND x.can_read=1)");
         $q->execute([$this->mailbox,$this->actor]);
         if($q->fetchColumn()===false)throw new \DomainException('Zakelijke mailbox niet toegankelijk.');
-        // Fail closed on missing source-hash column or route schema.
-        $this->db->query('SELECT sha256 FROM office_finance_invoice_documents WHERE 1=0');
+        // A column alone is not protection: require proven registered originals and unique keys.
+        OfficeFinanceNativeSourceSchema::requireVerified($this->db);
         $this->rows(0);
     }
     private function rows(int $after,?int $id=null):array {

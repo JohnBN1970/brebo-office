@@ -197,6 +197,34 @@ SQL;
             'external_source'=>$binding,'source_hash'=>hash('sha256',json_encode($binding,JSON_THROW_ON_ERROR))];
     }
 
+    /** Verified read-only view of the existing canonical external version.
+     * Caller establishes session/CRM access; no alternate source or mutation. */
+    public static function confirmedWorkbench(PDO $db,int $draft,int $actor,callable $rights):?array
+    {
+        require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
+        (new OfficeCalcCrmDraftAccess($db))->assertCanManage($actor,$draft,$rights);
+        self::require(!$db->inTransaction(),'Ongeldige werkbanktransactie.');
+        $db->beginTransaction();
+        try {
+            $q=$db->prepare('SELECT c.id,d.opportunity_id FROM calculations c JOIN office_calc_crm_drafts d ON d.calculation_id=c.office_calculation_id WHERE d.id=? AND d.project_id IS NULL AND c.office_project_id IS NULL');
+            $q->execute([$draft]);$identity=$q->fetch(PDO::FETCH_ASSOC);
+            $version=is_array($identity)?OfficeCalcVersionSelection::current($db,(int)$identity['id']):null;
+            if(($version['status']??null)!==OfficeCalcVersionSelection::EXTERNAL_CONFIRMED){$db->commit();return null;}
+            $versionId=(int)$version['id'];
+            $summary=self::confirmedCommercialSnapshot($db,$versionId);
+            $q=$db->prepare('SELECT modified_at_utc,modified_origin FROM office_calc_external_version_sources WHERE version_id=?');
+            $q->execute([$versionId]);$revision=$q->fetch(PDO::FETCH_ASSOC);
+            $q=$db->prepare('SELECT * FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');
+            $q->execute([$versionId]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            self::require(is_array($revision)&&hash_equals($summary['external_source']['rows_sha256'],hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE))),
+                'Bevestigde bronregels zijn gewijzigd.');
+            $hours='0.0000';
+            foreach($rows as $row){$hours=bcadd($hours,(string)($row['calc_labor_hours']??'0'),4);}
+            $db->commit();
+            return ['summary'=>$summary,'revision'=>$revision,'lines'=>$rows,'hours'=>$hours,'deal_id'=>(int)$identity['opportunity_id']];
+        } catch(\Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    }
+
     /** Authenticated Deal controller only: exact received upload + explicit
      * operator confirmation, no calculation editor, one canonical transaction.
      * The browser supplies IDs, original date/price and consent, never rows.
@@ -225,7 +253,16 @@ SQL;
                 &&(new \Brebo\Office\Approval\OfficeTestSiteAdministratorAccess($this->db))->isAuthorized((string)$actor,true),
                 'Bevoegde Office-test beheerder vereist.');
             // Full original package is re-verified in private storage before any canonical write.
-            $evidenceJson=$uploads->loadCalcPreviewEvidence((string)$actor,$deal,$dealRevision,$job,$previewSha,true);
+            $embeddedRevision=null;
+            $evidenceJson=$uploads->loadCalcPreviewEvidence((string)$actor,$deal,$dealRevision,$job,$previewSha,true,$embeddedRevision);
+            if($embeddedRevision!==null) {
+                self::require($modifiedUtc===''||$modifiedUtc===$embeddedRevision['modified_at_utc'],
+                    'Handmatige datum wijkt af van interne WpCalc-datum.');
+                $sourceRevision=$embeddedRevision;
+            } else {
+                self::require($modifiedUtc!=='','Originele wijzigingsdatum ontbreekt; bevestig een UTC-bestandsdatum.');
+                $sourceRevision=['modified_at_utc'=>$modifiedUtc,'modified_origin'=>'filesystem_modified'];
+            }
             $e=json_decode($evidenceJson,true,32,JSON_THROW_ON_ERROR);
             $candidate=$e['native_candidate'];$sourcePrice=$candidate['source_commercial_evidence']['sale_ex_vat_display'];
             self::require(bccomp(self::decimal($sale,2),$sourcePrice,2)===0&&bccomp($sale,'0',2)>0,
@@ -264,7 +301,7 @@ SQL;
                 'reviewed_by'=>$actor,'source_retained'=>true,'identity_confirmed'=>true,'mapping_complete'=>false,
                 'archive_only'=>true,'structure_archive_confirmed'=>true,'source_manifest_sha256'=>$e['source_manifest_sha256'],
                 'upload_job_id'=>$job,'preview_review_sha256'=>$previewSha,
-                'revision'=>['calculation_id'=>$native,'source_sha256'=>$e['source_sha256'],'modified_at_utc'=>$modifiedUtc,'modified_origin'=>'filesystem_modified'],
+                'revision'=>['calculation_id'=>$native,'source_sha256'=>$e['source_sha256'],...$sourceRevision],
                 'structure_evidence'=>$e];
             $raw=json_encode($review,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
             $reviewSha=hash('sha256',$raw);$loader=static fn()=>$raw;

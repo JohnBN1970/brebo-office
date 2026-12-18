@@ -411,6 +411,9 @@ JS;
       $html .= '</section>';
 
       $html .= '<section><h2>Vragen en opmerkingen</h2>';
+      if (($data['invoice_questions_unavailable'] ?? false) === true) {
+        $html .= '<p role="status">Vragen en opmerkingen zijn tijdelijk niet beschikbaar. De status van bestaande vragen kan niet worden gecontroleerd.</p>';
+      } else {
       foreach (($data['invoice_questions'] ?? []) as $question) {
         $html .= '<p><strong>'.$e($question['subject']).'</strong> · '
           .$e($question['question_type'] === 'blocking_question'
@@ -461,6 +464,7 @@ JS;
         }
         $html .= '</select></label>';
         $html .= '<button type="submit">Vraag of opmerking plaatsen</button></form>';
+      }
       }
       $html .= '</section>';
 
@@ -582,11 +586,22 @@ JS;
     $id = self::e($draft['id']);
     $mime = self::e($draft['mime']);
     $src = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id'], 'document'=>'1']));
-    $html = '<section><h2>Conceptfactuur '.$id.'</h2><p>Aangemaakt: '.self::e($draft['created_at']).' · '.$mime.'</p><p>Status: '.self::e($draft['status']).' — nog niet uitgelezen of gecontroleerd.</p>';
+    $status = ($draft['registered'] ?? false) === true ? 'Geregistreerd als inkoopconcept' : match($draft['status'] ?? '') {
+      'manual_review_complete' => 'Controle compleet opgeslagen',
+      'manual_review_incomplete' => 'Controle nog onvolledig',
+      'uploaded_not_processed' => is_array($draft['extraction'] ?? null) ? 'Uitgelezen, nog controleren' : 'Nog uit te lezen',
+      default => 'Concept — controleren',
+    };
+    $html = '<section><h2>Conceptfactuur '.$id.'</h2><p>Aangemaakt: '.self::e($draft['created_at']).' · '.$mime.'</p><p>Status: '.self::e($status).'</p>';
     $html .= '<p><a href="'.$src.'" target="_blank" rel="noopener noreferrer">Document openen</a></p>';
     if ($draft['mime'] === 'application/pdf') $html .= '<iframe title="Factuurdocument" src="'.$src.'" class="finance-document-frame"></iframe>';
     else $html .= '<img src="'.$src.'" alt="Geüpload factuurdocument" class="finance-document-image">';
     if(($draft['source_kind']??'')==='functional_mail_attachment')$html.='<p>Bron: zakelijke e-mailbijlage (origineel onveranderd).</p>';
+    if (($draft['registered'] ?? false) === true) {
+      $html .= '<p role="status">Dit origineel staat in het inkoopregister. Het privéconcept blijft als bron bewaard.</p>';
+      if (isset($draft['registered_invoice_id'])) $html .= '<p><a href="'.self::e(OfficeMount::route('finance/dossier',['id'=>(int)$draft['registered_invoice_id']])).'">Naar geregistreerd inkoopconcept</a></p>';
+      return $html.'</section>';
+    }
     $extraction = $draft['extraction'] ?? null;
     $action = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id']]));
     $csrf = self::e($data['upload_csrf'] ?? '');
@@ -805,7 +820,17 @@ JS;
       refresh();
     })();</script>';
 
-    return $html . '<p>Opslaan is geen goedkeuring. Volledige dubbele-factuurcontrole en Moneybird-verzending zijn nog niet beschikbaar.</p></section>';
+    if (($_GET['registration'] ?? '') === 'blocked') $html .= '<p role="alert">Registratie niet uitgevoerd. Controleer het origineel, de exacte bedragen en mogelijke dubbele registratie; open het concept opnieuw.</p>';
+    if (isset($draft['review_token']) && ($draft['registration_available'] ?? false) === true) {
+      $html .= '<h3>Inkoopconcept registreren</h3><p>De opgeslagen controle en het originele document worden één keer geregistreerd. Dit is geen goedkeuring of boeking; externe administratie wordt niet gewijzigd.</p>'
+        .'<form method="post" action="'.$action.'"><input type="hidden" name="csrf" value="'.$csrf.'"><input type="hidden" name="action" value="register_native"><input type="hidden" name="review_token" value="'.self::e($draft['review_token']).'">'
+        .'<label><input type="checkbox" name="confirm_original_eur" value="1" required> Origineel en opgeslagen bedragen gecontroleerd; factuur luidt in EUR.</label> <button type="submit">Registreren als inkoopconcept</button></form>';
+    } elseif (($draft['registration_available'] ?? false) === true) {
+      $html .= '<p>Registreer pas nadat de opgeslagen controle compleet is en een toegankelijk project is gekoppeld.</p>';
+    } else {
+      $html .= '<p>Registratie nog niet beschikbaar.</p>';
+    }
+    return $html . '<p>Opslaan is geen goedkeuring. De dubbele-factuurcontrole betreft het native Office-register, niet alle externe bronnen.</p></section>';
   }
 
   private static function invoice(array $data): string {
