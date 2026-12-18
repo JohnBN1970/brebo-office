@@ -50,7 +50,7 @@ final class OfficeAiKnowledgeView
 
 
     /** Independent reviewer sees the exact content and source before an approval action. */
-    public static function reviewPanel(array $history,string $actor,string $csrf,bool $mayReview,string $withdrawCsrf='',string $retryReason='',bool $retryWithdrawal=false): string
+    public static function reviewPanel(array $history,string $actor,string $csrf,bool $mayReview,string $withdrawCsrf='',string $retryReason='',bool $retryWithdrawal=false,array $revisionForm=[]): string
     {
         if (!$history) return '';
         $latest=$history[0];
@@ -95,7 +95,41 @@ final class OfficeAiKnowledgeView
                 .'<label>Reden intrekking<textarea name="reason" required maxlength="1000">'.self::e($retryReason).'</textarea></label>'
                 .'<button type="submit">Intrekking bevestigen</button><input type="hidden" name="form_complete" value="1"></form></details>';
         }
+        if($revisionForm)$html.=self::revisionEditor($latest,$revisionForm);
         return $html.'</section>';
+    }
+
+    private static function revisionEditor(array $row,array $form):string
+    {
+        $csrf=$form['csrf']??'';
+        if(!is_string($csrf)||!preg_match('/^[a-f0-9]{64}$/D',$csrf)||!is_array($form['fields']??null))return '';
+        $fields=$form['fields'];
+        $raw=static fn(string $key):string=>is_string($fields[$key]??null)?$fields[$key]:'';
+        $value=static fn(string $key):string=>self::e($raw($key));
+        $html='<details'.(!empty($form['retry'])?' open':'').'><summary>Onderhoudskennis reviseren</summary>'
+            .'<p>Er wordt een nieuwe conceptrevisie gemaakt. Een eerdere goedgekeurde versie is daarna niet meer beschikbaar voor nieuwe adviezen totdat de nieuwe versie onafhankelijk is goedgekeurd. De historie blijft behouden.</p>'
+            .'<form class="office-dossier-form" method="post"><input type="hidden" name="action" value="revise">'
+            .'<input type="hidden" name="csrf" value="'.self::e($csrf).'"><input type="hidden" name="knowledge_id" value="'.self::e((string)$row['knowledge_id']).'">'
+            .'<input type="hidden" name="revision" value="'.(int)$row['revision'].'"><input type="hidden" name="content_hash" value="'.self::e((string)$row['content_sha256']).'">'
+            .'<input type="hidden" name="expected_status" value="'.self::e((string)$row['status']).'">';
+        foreach(['title'=>['Titel',255],'source'=>['Bron / document en revisie',1000],'classification'=>['Bouwdeelcode',100],
+            'material'=>['Materiaal',180],'defect_code'=>['Gebrekcode (optioneel)',100],'unit'=>['Eenheid',30]] as $key=>[$label,$max]){
+            $html.='<label>'.self::e($label).' <input name="knowledge_rule['.$key.']" maxlength="'.$max.'" value="'.$value($key).'"'.($key==='defect_code'?'':' required').'></label>';
+        }
+        $html.='<label>Maatregel <textarea name="knowledge_rule[description]" required maxlength="2000">'.$value('description').'</textarea></label>';
+        foreach(['kind'=>['herstel'=>'Herstel','vervanging'=>'Vervanging','preventief'=>'Preventief','verbetering'=>'Verbetering'],
+            'cycle_basis'=>['maintenance'=>'Laatste onderhoud','installation'=>'Plaatsing of vervanging'],
+            'building_year_fallback'=>['0'=>'Nee','1'=>'Ja, mits gecontroleerd']] as $key=>$options){
+            $label=['kind'=>'Type maatregel','cycle_basis'=>'Referentiebasis','building_year_fallback'=>'Bouwjaar als terugval'][$key];
+            $html.='<label>'.self::e($label).' <select name="knowledge_rule['.$key.']" required><option value="">Kies</option>';
+            foreach($options as $option=>$label)$html.='<option value="'.self::e((string)$option).'"'.($raw($key)===(string)$option?' selected':'').'>'.self::e($label).'</option>';
+            $html.='</select></label>';
+        }
+        $html.='<label>Cyclus (jaren) <input name="knowledge_rule[cycle_years]" type="number" min="0" max="100" step="1" required value="'.$value('cycle_years').'"></label>'
+            .'<label>Bronraming excl. btw (optioneel) <input name="knowledge_rule[unit_cost_euros]" inputmode="decimal" maxlength="14" value="'.$value('unit_cost_euros').'"></label>'
+            .'<label>Prijspeil bron <input name="knowledge_rule[price_year]" type="number" min="1900" max="2260" value="'.$value('price_year').'"></label>'
+            .'<button type="submit">Nieuwe conceptrevisie opslaan</button><input type="hidden" name="form_complete" value="1"></form></details>';
+        return $html;
     }
 
     public static function forms(string $domain, string $csrf, array $permissions, array $history = []): string

@@ -125,6 +125,42 @@ try{
     $check($request(701,$url,$withdraw+['reason'=>$reason])[0]===409,'Repeated withdrawal rejected');
     [$status,$html]=$request(701,$url.'&withdrawn=1');
     $check($status===200&&$form($html,'withdraw')===[]&&str_contains($html,'Revisie is ingetrokken.')&&str_contains($html,$reason),'Withdrawal readback has no repeat action');
+    [$status,$html]=$request(701,$url);$revision=$form($html,'revise');
+    $check($status===200&&($revision['expected_status']??'')==='withdrawn'&&($revision['knowledge_rule[unit_cost_euros]']??'')==='123,45'
+        &&str_contains($html,'Onderhoudskennis reviseren'),'Manager can revise exact withdrawn maintenance source with original price');
+    foreach(array_keys($revision) as $key)if(str_starts_with($key,'knowledge_rule['))unset($revision[$key]);
+    $fields=['title'=>'CI onderhoud revisie 3','source'=>'CI nieuwe bron revisie','classification'=>'CI-1','material'=>'CI hout',
+        'description'=>'CI herzien schilderwerk','unit'=>'m2','kind'=>'preventief','defect_code'=>'','cycle_years'=>'7',
+        'cycle_basis'=>'maintenance','building_year_fallback'=>'0','unit_cost_euros'=>'234,56','price_year'=>'2026'];
+    $revise=$revision+['knowledge_rule'=>$fields];
+    [$status,$html]=$request(702,$url);
+    $check($status===200&&$form($html,'revise')===[],'Reviewer cannot edit without create grant');
+    $check($request(702,$url,$revise)[0]===403,'Review right cannot revise');
+    $check($request(701,$url,array_replace($revise,['csrf'=>$withdraw['csrf']]))[0]===403,'Withdrawal token cannot revise');
+    $check($request(701,$url,array_replace($revise,['content_hash'=>str_repeat('0',64)]))[0]===403,'Changed hash cannot revise');
+    [$status,$html]=$request(701,$url,array_replace($revise,['knowledge_rule'=>array_replace($fields,['price_year'=>'','description'=>'CI <script>'])]));
+    $check($status===422&&str_contains($html,'<details open><summary>Onderhoudskennis reviseren</summary>')&&str_contains($html,'CI &lt;script&gt;')
+        &&!str_contains($html,'<script>')&&str_contains($html,'value="234,56"'),'Invalid price pairing keeps safe exact revision form');
+    $check(count($store->history('701','project','901',$id))===2,'Invalid revision leaves history untouched');
+    $db->exec("DELETE FROM office_module_permissions WHERE operator_id=701 AND module='ai_knowledge' AND permission='create'");
+    $check($request(701,$url,$revise)[0]===403,'Revoked creation right rejected');
+    $db->exec("INSERT INTO office_module_permissions VALUES(701,'ai_knowledge','create')");
+    $check($request(701,$url,$revise)[0]===303,'Structured revision saved as draft');
+    $history=$store->history('701','project','901',$id);
+    $check(count($history)===3&&(int)$history[0]['revision']===3&&$history[0]['status']==='draft'&&$history[0]['approved_by']===null
+        &&json_decode($history[0]['content'],true)['unit_cost_cents']===23456
+        &&$history[1]['status']==='withdrawn'&&$history[1]['withdrawal_reason']===$reason&&$history[1]['content']===$rule,'Exact cents and withdrawal audit preserved; new revision is draft');
+    $check($store->approved('701','project','901','inspection')===[],'New draft is not an approved source');
+    $check($request(701,$url,$revise)[0]===409,'Repeated revision cannot create another draft');
+    [$status,$html]=$request(702,$url);$third=$form($html);
+    $check($status===200&&($third['revision']??'')==='3'&&$request(702,$url,$third)[0]===303,'Independent reviewer approves exact revised source');
+    $approved=$store->approved('701','project','901','inspection');
+    $check(count($approved)===1&&(int)$approved[0]['revision']===3,'Revised approved source available');
+    [$status,$html]=$request(701,$url);$fourth=$form($html,'revise');
+    foreach(array_keys($fourth) as $key)if(str_starts_with($key,'knowledge_rule['))unset($fourth[$key]);
+    $check($status===200&&($fourth['expected_status']??'')==='approved'
+        &&$request(701,$url,$fourth+['knowledge_rule'=>array_replace($fields,['cycle_years'=>'8'])])[0]===303,'Approved source can be revised as a new draft');
+    $check($store->approved('701','project','901','inspection')===[]&&count($store->history('701','project','901',$id))===4,'No silent fallback to previously approved source');
     foreach(['../public/index.php','../deployment/hostinger/office-test-index.php'] as $file)$check(str_contains((string)file_get_contents(__DIR__.'/'.$file),"'/office-test/beheer/ai-kennis' => 'office-ai-knowledge.php'"),'Existing router registration '.$file);
     echo "OFFICE_KNOWLEDGE_REVIEW_HTTP_PASS checks=$n\n";
 } catch(Throwable $e){fwrite(STDERR,substr((string)@file_get_contents($dir.'/server.log'),-3000)."\n");throw $e;}
