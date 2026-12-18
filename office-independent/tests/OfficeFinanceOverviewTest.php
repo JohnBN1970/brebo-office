@@ -126,6 +126,8 @@ if(!$autoClass::looksLikeInvoice(['filename'=>'factuur123.pdf','subject'=>'Lever
   $autoClass::looksLikeInvoice(['filename'=>'factuur.zip','subject'=>'Factuur']))throw new RuntimeException('Automatic mail conservative recognition');
 $fixtureDb->exec("ALTER TABLE office_mail_messages ADD COLUMN classification_status TEXT DEFAULT 'unprocessed';
   CREATE TABLE office_mail_board_routes(message_id INTEGER,module_key TEXT,suggested_module TEXT,suggestion_reason TEXT,changed_by_operator_id INTEGER);
+  INSERT INTO office_mail_board_routes VALUES(1,'finance','finance','Voorstel op basis van gecontroleerde Zoho-map',NULL),(2,'finance','finance','Voorstel op basis van gecontroleerde Zoho-map',NULL)");
+$nativeSchemaFixture=<<<'SQL'
   CREATE TABLE office_development_migrations(migration_id TEXT PRIMARY KEY,checksum TEXT NOT NULL);
   CREATE TABLE office_finance_invoices(id INTEGER PRIMARY KEY,supplier_id INTEGER,supplier_name VARCHAR(255) NOT NULL COLLATE NOCASE,invoice_number VARCHAR(128) NOT NULL COLLATE NOCASE,invoice_date TEXT,due_date TEXT,currency TEXT,subtotal TEXT,vat_total TEXT,total TEXT,status TEXT,created_by TEXT);
   CREATE TABLE office_finance_invoice_documents(id INTEGER PRIMARY KEY,invoice_id INTEGER NOT NULL,document_id INTEGER,document_reference TEXT,created_at TEXT,sha256 CHAR(64) NOT NULL,storage_reference VARCHAR(255) NOT NULL,mime_type VARCHAR(64) NOT NULL);
@@ -138,7 +140,12 @@ $fixtureDb->exec("ALTER TABLE office_mail_messages ADD COLUMN classification_sta
   INSERT INTO office_projects VALUES(10,'Fixture A'),(20,'Fixture B');
   CREATE TABLE office_project_memberships(operator_id INTEGER,project_id INTEGER,permission TEXT);
   INSERT INTO office_project_memberships VALUES(1,10,'manage'),(2,20,'manage');
-  INSERT INTO office_mail_board_routes VALUES(1,'finance','finance','Voorstel op basis van gecontroleerde Zoho-map',NULL),(2,'finance','finance','Voorstel op basis van gecontroleerde Zoho-map',NULL)");
+  CREATE TABLE fixture_registration_failure(enabled INTEGER);
+  INSERT INTO fixture_registration_failure VALUES(0);
+  CREATE TRIGGER fixture_fail_event BEFORE INSERT ON office_finance_invoice_events
+    WHEN (SELECT enabled FROM fixture_registration_failure)=1 BEGIN SELECT RAISE(ABORT,'fixture'); END;
+SQL;
+$fixtureDb->exec($nativeSchemaFixture);
 $auto=new $autoClass($fixtureDb,'1',1,'2026-12-01');
 $nativeSchema=\Brebo\Office\Finance\OfficeFinanceNativeSourceSchema::class;
 $blocked=static function(callable $fn):void{
@@ -148,10 +155,11 @@ $blocked=static function(callable $fn):void{
 $blocked(fn()=>$auto->preflight()); // Even intact columns alone are not verified.
 $fixtureDb->prepare('INSERT INTO office_development_migrations VALUES(?,?)')->execute([$nativeSchema::ID,$nativeSchema::checksum()]);
 $auto->preflight();
-$fixtureDb->exec('DROP INDEX uq_finance_original_sha256');
-$blocked(fn()=>$auto->preflight());
-$fixtureDb->exec('CREATE UNIQUE INDEX uq_finance_original_sha256 ON office_finance_invoice_documents(sha256)');
-$auto->preflight();
+// Use an independent database: Xdebug may retain a read statement from preflight.
+$missingIndexDb=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$missingIndexDb->exec(str_replace('CREATE UNIQUE INDEX uq_finance_original_sha256 ON office_finance_invoice_documents(sha256);','',$nativeSchemaFixture));
+$missingIndexDb->prepare('INSERT INTO office_development_migrations VALUES(?,?)')->execute([$nativeSchema::ID,$nativeSchema::checksum()]);
+$blocked(fn()=>$nativeSchema::requireVerified($missingIndexDb));
 
 require_once dirname(__DIR__).'/src/Finance/OfficeFinanceNativeRegistration.php';
 $registration=new \Brebo\Office\Finance\OfficeFinanceNativeRegistration($fixtureDb);
@@ -185,11 +193,11 @@ try{
   file_put_contents($root.'/'.$file,$bytes.'changed');$blocked(fn()=>$attempt($record,'1'));file_put_contents($root.'/'.$file,$bytes);
   if((int)$fixtureDb->query('SELECT COUNT(*) FROM office_finance_invoices')->fetchColumn()!==0)throw new RuntimeException('Rejected attempts created a native invoice');
   // Force the last write to fail: header, lines and document must all roll back.
-  $fixtureDb->exec("CREATE TRIGGER fixture_fail_event BEFORE INSERT ON office_finance_invoice_events BEGIN SELECT RAISE(ABORT,'fixture'); END");
+  $fixtureDb->exec('UPDATE fixture_registration_failure SET enabled=1');
   $blocked(fn()=>$attempt($record,'1'));
   foreach(['invoices','invoice_lines','invoice_documents','invoice_events'] as $table)
     if((int)$fixtureDb->query('SELECT COUNT(*) FROM office_finance_'.$table)->fetchColumn()!==0)throw new RuntimeException('Partial registration');
-  $fixtureDb->exec('DROP TRIGGER fixture_fail_event');
+  $fixtureDb->exec('UPDATE fixture_registration_failure SET enabled=0');
   $native=$attempt($record,'1');
   if($attempt($record,'1')!==$native||$registration->registeredId('1',$record)!==$native)throw new RuntimeException('Same original replay duplicated');
   $d=(new \Brebo\Office\Finance\OfficeFinanceDraftRegister($fixtureDb))->findVisible('1',$native);
