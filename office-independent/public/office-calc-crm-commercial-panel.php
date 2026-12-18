@@ -12,6 +12,40 @@ $commercialMoney=static fn(int $cents):string=>'€ '.number_format($cents/100,2
 $commercialFields=static function()use($draft,$csrf,$expectedRevision,$h):string{
     return '<input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="expected_revision" value="'.$h($expectedRevision).'">';
 };
+// An explicit non-binding worksheet preview. Existing pricing and offer
+// snapshots remain authoritative until the ordered model is integrated.
+echo '<details class="calc-commercial-part"'.((($_POST['action']??'')==='preview_ordered_tail')?' open':'').'><summary>Vrij staartblad · proefberekening</summary>';
+echo '<p>Stel de gewenste staartopbouw samen. Dit is een proefberekening: opslaan en gebruik in een offerte zijn nog niet beschikbaar. De bestaande verkoopprijs verandert niet.</p>';
+if(($orderedTailError??'')!=='')echo '<p role="alert" class="calc-alert">'.$h($orderedTailError).'</p>';
+echo '<form method="post" action="'.$workbenchUrl.'#calc-tail">'.$commercialFields().'<input type="hidden" name="action" value="preview_ordered_tail">';
+$tailRows=$orderedTailRows??[];
+if($tailRows===[]&&($_POST['action']??'')!=='preview_ordered_tail')$tailRows=[['id'=>'s1','type'=>'percentage','label'=>'Algemene kosten','basis'=>'direct','percentage'=>'0']];
+$tailTypes=['percentage'=>'Percentage','fixed'=>'Vast bedrag / korting','subtotal'=>'Subtotaal','note'=>'Notitie'];
+$tailBases=['direct'=>'Directe kosten','components'=>'Kostensoorten','running'=>'Lopend totaal','subtotal'=>'Eerder subtotaal'];
+$tailKinds=['labor'=>'Arbeid','material'=>'Materiaal','equipment'=>'Materieel','subcontract'=>'Onderaanneming','other'=>'Overig'];
+$tailValue=static fn(array $r,string $key,string $default=''):string=>is_string($r[$key]??null)?$r[$key]:$default;
+echo '<div class="calc-scroll"><table class="calc-commercial-table"><thead><tr><th>Volgorde</th><th>Omschrijving / type</th><th>Grondslag</th><th>Percentage / bedrag</th><th>Acties</th></tr></thead><tbody>';
+foreach($tailRows as $i=>$row){
+    $prefix='tail_rows['.$i.']';
+    $id=$tailValue($row,'id');
+    echo '<tr><td>'.$h($id).'<input type="hidden" name="'.$prefix.'[id]" value="'.$h($id).'"></td><td><label>Omschrijving <input name="'.$prefix.'[label]" maxlength="400" value="'.$h($tailValue($row,'label')).'"></label><label>Type <select name="'.$prefix.'[type]">';
+    foreach($tailTypes as $key=>$name)echo '<option value="'.$key.'"'.($tailValue($row,'type','percentage')===$key?' selected':'').'>'.$h($name).'</option>';
+    echo '</select></label></td><td><label>Grondslag <select name="'.$prefix.'[basis]">';
+    foreach($tailBases as $key=>$name)echo '<option value="'.$key.'"'.($tailValue($row,'basis','direct')===$key?' selected':'').'>'.$h($name).'</option>';
+    echo '</select></label><fieldset><legend>Kostensoorten (alleen bij deze grondslag)</legend>';
+    $selected=is_array($row['components']??null)?$row['components']:[];
+    foreach($tailKinds as $key=>$name)echo '<label><input type="checkbox" name="'.$prefix.'[components][]" value="'.$key.'"'.(in_array($key,$selected,true)?' checked':'').'> '.$h($name).'</label>';
+    echo '</fieldset><label>Code eerder subtotaal <input name="'.$prefix.'[subtotal_id]" maxlength="7" value="'.$h($tailValue($row,'subtotal_id')).'"></label></td>';
+    echo '<td><label>Percentage (%) <input name="'.$prefix.'[percentage]" inputmode="decimal" maxlength="8" value="'.$h($tailValue($row,'percentage','0')).'"></label><label>Vast bedrag (€) <input name="'.$prefix.'[amount]" inputmode="decimal" maxlength="16" value="'.$h($tailValue($row,'amount','0')).'"></label></td>';
+    echo '<td><button type="submit" name="tail_command" value="up:'.$i.'"'.($i===0?' disabled':'').' aria-label="Regel omhoog">↑</button> <button type="submit" name="tail_command" value="down:'.$i.'"'.($i===count($tailRows)-1?' disabled':'').' aria-label="Regel omlaag">↓</button> <button type="submit" name="tail_command" value="remove:'.$i.'">Verwijder</button></td></tr>';
+}
+echo '</tbody></table></div><div class="calc-form-actions"><button type="submit" name="tail_command" value="add"'.(count($tailRows)>=50?' disabled':'').'>+ Staartregel</button> <button type="submit" name="tail_command" value="calculate">Bereken proefprijs</button></div></form>';
+if(is_array($orderedTailPreview??null)){
+    echo '<h3>Proefresultaat · exclusief btw</h3><p>Directe kosten: <strong>'.$commercialMoney($orderedTailPreview['direct_cents']).'</strong></p><div class="calc-scroll"><table class="calc-commercial-table"><thead><tr><th>Staartregel</th><th>Grondslag</th><th>Opslag / korting</th><th>Lopend totaal</th></tr></thead><tbody>';
+    foreach($orderedTailPreview['rows'] as $r)echo '<tr><td>'.$h($r['rule']['label']).'</td><td>'.($r['basis_cents']===null?'—':$commercialMoney($r['basis_cents'])).'</td><td>'.$commercialMoney($r['delta_cents']).'</td><td>'.$commercialMoney($r['running_cents']).'</td></tr>';
+    echo '</tbody></table></div><p>Proefverkoopprijs: <strong>'.$commercialMoney($orderedTailPreview['sale_cents']).'</strong> · niet opgeslagen.</p>';
+}
+echo '</details>';
 $labels=['ak'=>'Algemene kosten','risk'=>'Risico / onvoorzien','profit'=>'Winst'];
 $marginReady=\Brebo\Office\Calculation\OfficeCalcCommercialRepository::marginAvailable();
 $method=$marginReady?($commercial['method']??'tail_costs'):'tail_costs';
