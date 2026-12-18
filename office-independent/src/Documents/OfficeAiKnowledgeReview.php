@@ -11,7 +11,7 @@ final class OfficeAiKnowledgeReview
 {
     public function __construct(private readonly OfficeAiKnowledgeStore $store) {}
 
-    public static function token(string $session,string $secret,string $project,string $domain,string $id,string $revision,string $hash): string
+    public static function token(string $session,string $secret,string $project,string $domain,string $id,string $revision,string $hash,bool $own=false): string
     {
         if (strlen($secret)<32 || !preg_match('/^[a-f0-9]{64}$/D',$session)
             || !preg_match('/^[1-9][0-9]{0,18}$/D',$project) || (string)(int)$project!==$project
@@ -21,7 +21,7 @@ final class OfficeAiKnowledgeReview
             || !preg_match('/^[a-f0-9]{64}$/D',$hash)) {
             throw new \InvalidArgumentException('knowledge_invalid_review_context');
         }
-        return hash_hmac('sha256',implode(':',['office-knowledge-review-v1',$session,$project,$domain,$id,$revision,$hash]),$secret);
+        return hash_hmac('sha256',implode(':',[$own?'office-knowledge-own-v1':'office-knowledge-review-v1',$session,$project,$domain,$id,$revision,$hash]),$secret);
     }
 
     /** Separate action and status binding prevents an approval or obsolete draft form being reused for withdrawal. */
@@ -83,16 +83,17 @@ final class OfficeAiKnowledgeReview
 
     public function approve(string $actor,string $session,string $secret,string $project,string $domain,string $id,array $post): void
     {
-        if (($post['action']??null)!=='approve' || ($post['form_complete']??null)!=='1'
+        $own=($post['action']??null)==='approve_own';
+        if ((!$own && ($post['action']??null)!=='approve') || ($post['form_complete']??null)!=='1'
             || !is_string($post['knowledge_id']??null) || $post['knowledge_id']!==$id
             || !is_string($post['revision']??null) || !is_string($post['content_hash']??null)
             || !is_string($post['csrf']??null)) {
             throw new \InvalidArgumentException('knowledge_invalid_input');
         }
         $revision=$post['revision'];$hash=$post['content_hash'];
-        if (!hash_equals(self::token($session,$secret,$project,$domain,$id,$revision,$hash),$post['csrf'])) {
+        if (!hash_equals(self::token($session,$secret,$project,$domain,$id,$revision,$hash,$own),$post['csrf'])) {
             throw new \RuntimeException('knowledge_csrf_denied');
         }
-        $this->store->approve($actor,'project',$project,$id,(int)$revision,$hash,$domain);
+        $this->store->approve($actor,'project',$project,$id,(int)$revision,$hash,$domain,$own);
     }
 }
