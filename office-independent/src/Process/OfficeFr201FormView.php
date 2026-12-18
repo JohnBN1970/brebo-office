@@ -109,7 +109,7 @@ final class OfficeFr201FormView
         }
         $html.='</fieldset><fieldset><legend>Verwachte opdrachtomzet excl. btw</legend>';
         $e=$context['estimate']??['count'=>0,'reason'=>'Niet beschikbaar'];
-        $html.='<p>Vergelijking: gelijke set diensten, EUR, maximaal één bedrag per Deal. Vastgelegde contractprijs, goedgekeurde calculatie-offerte of gecontroleerde externe calculatie; geen winst of gunningskans.</p><p>Vergelijkbare Deals: '.(int)$e['count'].'.</p>';
+        $html.='<p>Vergelijking: gelijke set diensten, EUR, maximaal één bedrag per Deal. Vastgelegde contractprijs of geaccepteerde calculatie-offerte bij een gegunde Deal, dan wel gecontroleerde externe calculatie; geen winst of gunningskans.</p><p>Vergelijkbare Deals: '.(int)$e['count'].'.</p>';
         if(isset($e['low'])) $html.='<p><strong>€ '.number_format($e['low']/100,0,',','.').' – € '.number_format($e['high']/100,0,',','.').'</strong> (mediaan € '.number_format($e['median']/100,0,',','.').')</p><p>'.(int)$e['contract'].' contractprijzen, '.(int)$e['calc'].' calculatie-offertes. Historische spreiding, hoge onzekerheid: omvang, prijspeil en materialen zijn nog niet genormaliseerd.</p>';
         else $html.='<p>'.$h($e['reason']).'</p>';
         $html.='</fieldset><fieldset><legend>Menselijk kwalificatiebesluit</legend><p>'.$h(OfficeLeadQualificationReview::DECISIONS[$data['decision']??'']??'Nog geen besluit').'</p>';
