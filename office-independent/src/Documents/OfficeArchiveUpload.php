@@ -344,13 +344,13 @@ final class OfficeArchiveUpload
      * independently authenticate the owner, current Deal and CRM permissions.
      * Raw source evidence is never returned by any HTTP list/status route.
      */
-    public function loadCalcPreviewEvidence(string $owner,int $dealId,int $revision,string $id,string $reviewSha,bool $confirmedUpload=false): string
+    public function loadCalcPreviewEvidence(string $owner,int $dealId,int $revision,string $id,string $reviewSha,bool $confirmedUpload=false, ?array &$embeddedRevision=null): string
     {
         if ((PHP_SAPI!=='cli'&&!($confirmedUpload&&getenv('OFFICE_BASE_PATH')==='/office-test'
             &&getenv('OFFICE_TEST_CALC_EXTERNAL_PREVIEW_ENABLED')==='enabled'&&getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')==='enabled'))||$dealId<1||$revision<1||!preg_match('/^[a-f0-9]{64}$/D',$reviewSha))
             throw new DomainException('calc_review_cli_required');
         $this->owner($owner);
-        return $this->inventoryLocked(function() use ($owner,$dealId,$revision,$id,$reviewSha) {
+        return $this->inventoryLocked(function() use ($owner,$dealId,$revision,$id,$reviewSha,$confirmedUpload,&$embeddedRevision) {
             $job=$this->own($owner,$id);
             $r=$this->inventorySummary($job);
             if (($job['kind']??null)!=='calc_preview'||$job['deal_id']!==$dealId
@@ -411,6 +411,22 @@ final class OfficeArchiveUpload
             }
             if (array_diff(scandir($package)?:[],['.','..',...array_keys($entries)]))
                 throw new DomainException('calc_review_invalid');
+            if ($confirmedUpload) {
+                $headers=array_values(array_filter($m['tables'],static fn(array $t):bool=>($t['table']??null)==='calculaties'));
+                if(count($headers)!==1) throw new DomainException('calc_revision_header_scope_invalid');
+                $file=fopen($package.'/'.$headers[0]['file'],'rb');
+                if($file===false) throw new DomainException('calc_revision_header_unavailable');
+                try {
+                    $columns=fgetcsv($file,0,',','"','');
+                    $row=fgetcsv($file,0,',','"','');
+                    if(!is_array($columns)||!is_array($row)||count($columns)!==count($row)
+                        ||count(array_unique($columns))!==count($columns)||fgetcsv($file,0,',','"','')!==false)
+                        throw new DomainException('calc_revision_header_scope_invalid');
+                    $fields=array_combine($columns,$row);
+                    require_once __DIR__.'/../Calculation/OfficeCalcExternalRevisionPlan.php';
+                    $embeddedRevision=\Brebo\Office\Calculation\OfficeCalcExternalRevisionPlan::embeddedDutchModified($fields['gewijzigd']??null,$fields['aangemaakt']??null);
+                } finally {fclose($file);}
+            }
             return $raw;
         });
     }

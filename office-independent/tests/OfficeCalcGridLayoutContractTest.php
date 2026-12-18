@@ -45,7 +45,15 @@ foreach([
  if(!str_contains($source,$contract))throw new RuntimeException('Calc grid regression: '.$contract);
 }
 if(!str_contains($styles,'grid-template-columns:minmax(0,1fr) 300px') && !str_contains($styles,'.gridlayout{display:block}'))throw new RuntimeException('Grid layout missing');
-if(substr_count($source,"echo '<!doctype")!==2)throw new RuntimeException('List and draft views must both exist');
+if(substr_count($source,"echo '<!doctype")!==3)throw new RuntimeException('List, editable draft and confirmed external views must exist');
+foreach(['Gezamenlijke calculaties','Bevestigde WpCalc-calculatie (alleen lezen)','Financiële calculatieregels','OfficeCalcExternalHistoryStore::confirmedWorkbench','EXTERNAL_READ_ONLY'] as $required)
+    if(!str_contains($source,$required))throw new RuntimeException('Calc view contract missing: '.$required);
+$externalStart=strpos($source,'$external=\\Brebo\\Office\\Calculation\\OfficeCalcExternalHistoryStore::confirmedWorkbench');
+$externalEnd=strpos($source,'$lines=$repo->list',$externalStart===false?0:$externalStart);
+if($externalStart===false||$externalEnd===false||$externalEnd<=$externalStart)throw new RuntimeException('External view must be dispatched before editable draft');
+$externalView=substr($source,$externalStart,$externalEnd-$externalStart);
+if(!str_contains($externalView,"if(\$method!=='GET')\$deny(409,'EXTERNAL_READ_ONLY')")||str_contains($externalView,'<form'))
+    throw new RuntimeException('Confirmed external view must not expose write controls');
 if(!str_contains($source,'colspan="21"')||!str_contains($source,'<th>Btw</th><th>Controle</th>'))throw new RuntimeException('Empty grid column count mismatch');
 foreach(['calc-inline-new','calc-inline-row','Verliesfactor %','name="material_loss_percent"'] as $inline)if(!str_contains($source,$inline))throw new RuntimeException('Inline entry missing: '.$inline);
 foreach(['calc-inline-material-picker','class="calc-element-select"','href="#calc-inline-new"','aria-current'] as $uiContract){

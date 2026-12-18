@@ -131,10 +131,10 @@ if ($method==='POST') {
                 $_POST['job_id'],$_POST['review_sha256'],trim($_POST['source_modified_utc']),trim(str_replace(',','.',$_POST['source_sale_ex_vat'])),$rights,$uploads);
             $_SESSION['quotation_number_notice']='Originele financiële bron bevestigd. Offerte- en klantacceptatie blijven afzonderlijke stappen.';
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
-            header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes&source_draft='.$result['draft_id'].'&source_version='.$result['version_no'],true,303);exit;
+            header('Location: /office-test/calculatie/samenwerken?draft_id='.$result['draft_id'],true,303);exit;
         } catch (Throwable $e) {
             $_SESSION['external_calc_preview_notice']=['actor'=>(string)$operator->operatorId,'deal'=>$id,
-                'message'=>'Bron niet vrijgegeven. Controleer bronidentiteit, originele wijzigingsdatum, verkoopwaarde, rechten en of de Deal-calculatie nog leeg is.'];
+                'message'=>'Bron niet vrijgegeven. Controleer bronidentiteit, interne WpCalc-datum of ontbrekende UTC-bestandsdatum, verkoopwaarde, rechten en of de Deal-calculatie nog leeg is.'];
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=calculaties',true,303);exit;
         }
@@ -968,11 +968,18 @@ if ($tab==='calculaties' && $calcPreviewAccess) {
                     .' · verkoopwaarde bron excl. btw € '.$r['sale_ex_vat'].' · btw € '.$r['vat_amount']
                     .' · incl. btw € '.$r['sale_incl_vat'].' · privé bronbewijs bewaard; nog niet vrijgegeven';
             }
+            $confirmedDraft=null;
+            if($calcConfirmAccess&&$state==='calc_preview_ready'){
+                $q=$db->prepare("SELECT d.id FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id AND v.status='external_confirmed' JOIN office_calc_external_version_sources s ON s.version_id=v.id AND s.calculation_id=c.id WHERE d.opportunity_id=? AND d.project_id IS NULL AND s.source_sha256=? AND s.confirmed_by=?");
+                $q->execute([$id,$r['source_sha256'],(int)$actor]);$confirmedDraft=$q->fetchColumn();
+                if($confirmedDraft!==false){$label=str_replace('privé bronbewijs bewaard; nog niet vrijgegeven','financiële bron vastgelegd (alleen lezen)',$label);}
+            }
             if ($job['deal_revision']!==(int)$item['revision']) $label.=' · eerdere Deal-revisie';
             echo '<li>'.$h($job['name']).' — '.$h($label);
-            if ($calcConfirmAccess && $state==='calc_preview_ready' && $job['deal_revision']===(int)$item['revision']) {
+            if($confirmedDraft)echo ' · <a href="/office-test/calculatie/samenwerken?draft_id='.(int)$confirmedDraft.'">Open calculatiewerkbank</a>';
+            if (!$confirmedDraft && $calcConfirmAccess && $state==='calc_preview_ready' && $job['deal_revision']===(int)$item['revision']) {
                 echo '<form method="post" class="office-dossier-form"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="action" value="confirm_external_calc"><input type="hidden" name="deal_revision" value="'.$h($item['revision']).'"><input type="hidden" name="job_id" value="'.$h($job['id']).'"><input type="hidden" name="review_sha256" value="'.$h($r['review_sha256']).'">';
-                echo '<label>Originele bestandswijzigingsdatum in UTC <input name="source_modified_utc" placeholder="2026-10-05T12:00:00Z" maxlength="27" required></label><label>Bevestig verkoopwaarde excl. btw (€) <input name="source_sale_ex_vat" inputmode="decimal" maxlength="14" required></label>';
+                echo '<label>Originele bestandswijzigingsdatum in UTC (alleen als WpCalc geen datum bevat) <input name="source_modified_utc" placeholder="Automatisch uit WpCalc" maxlength="27"></label><label>Bevestig verkoopwaarde excl. btw (€) <input name="source_sale_ex_vat" inputmode="decimal" maxlength="14" required></label>';
                 echo '<label><input type="checkbox" name="confirm_source" value="yes" required> Dit originele bestand hoort bij deze Deal; de brongegevens, prijs, datum en privé bewaarde tekst/hiërarchie zijn gecontroleerd. Bevestig alleen de financiële revisie, geen klantakkoord.</label><button type="submit">Financiële bron vastleggen</button></form>';
             }
             echo '</li>';
@@ -1083,7 +1090,7 @@ if ($tab==='offertes') {
                     $draftId=(int)$source['draft_id'];
                     $versionNo=(int)$source['version_no'];
                     $amount=number_format((float)$source['direct_cost'],2,',','.');
-                    echo '<tr><td>#'.$draftId.'</td><td>'.str_pad((string)$versionNo,2,'0',STR_PAD_LEFT).'</td><td>€ '.$h($amount).'</td><td>'.($source['version_status']==='external_confirmed'?'Bevestigde .calc (alleen lezen)':'<a href="/office-test/calculatie?draft_id='.$draftId.'">Open calculatie</a>').' · <a href="/office-test/crm/verkoopkansen/fase?id='.(int)$id.'&amp;tab=offertes&amp;source_draft='.$draftId.'&amp;source_version='.$versionNo.'">Controleer offertebron</a></td></tr>';
+                    echo '<tr><td>#'.$draftId.'</td><td>'.str_pad((string)$versionNo,2,'0',STR_PAD_LEFT).'</td><td>€ '.$h($amount).'</td><td>'.($source['version_status']==='external_confirmed'?'<a href="/office-test/calculatie/samenwerken?draft_id='.$draftId.'">Bevestigde .calc (alleen lezen)</a>':'<a href="/office-test/calculatie?draft_id='.$draftId.'">Open calculatie</a>').' · <a href="/office-test/crm/verkoopkansen/fase?id='.(int)$id.'&amp;tab=offertes&amp;source_draft='.$draftId.'&amp;source_version='.$versionNo.'">Controleer offertebron</a></td></tr>';
                 }
                 echo '</tbody></table>';
             }
