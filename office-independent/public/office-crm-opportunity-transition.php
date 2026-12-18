@@ -1228,6 +1228,11 @@ if ($tab==='offertes') {
                     }
                     require_once dirname(__DIR__).'/src/Quotation/OfficeCalculationQuotationDraft.php';
                     $customerFields='<p>Schrijf de klantgerichte tekst op basis van de bevestigde projectgegevens. Controleer alle voorwaarden en werkzaamheden voor goedkeuring.</p>';
+                    $missing=[];
+                    foreach (\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS as $key=>$label) {
+                        if (trim((string)($priceSnapshot['customer_text'][$key]??''))==='') $missing[]=$label;
+                    }
+                    if ($missing) $customerFields.='<p>Te beoordelen: '.$h(implode(', ',$missing)).'. Vul alleen bevestigde informatie in.</p>';
                     foreach (\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS as $key=>$label) {
                         $customerFields.='<label>'.$h($label).'<textarea name="customer_text['.$h($key).']" maxlength="4000" rows="3">'.$h($priceSnapshot['customer_text'][$key]??'').'</textarea></label>';
                     }
