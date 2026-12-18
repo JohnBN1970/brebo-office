@@ -120,14 +120,30 @@ try {
             header("Content-Security-Policy: default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'");
             echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculatiewerkbank · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body class="calc-list-view"><main><h1>Calculatiewerkbank · '.$e($calculationNumber).' · Revisie '.$version.'</h1>';
             echo '<p><a href="/office-test/crm/verkoopkansen/fase?id='.$deal.'&amp;tab=calculaties">Terug naar Deal</a> · <a href="/office-test/crm/verkoopkansen/fase?id='.$deal.'&amp;tab=offertes&amp;source_draft='.$draft.'&amp;source_version='.$version.'">Controleer offertebron</a></p>';
-            echo '<section class="panel"><h2>Bevestigde WpCalc-calculatie (alleen lezen)</h2><p>Financiële bron vastgelegd. De volledige oorspronkelijke tekst en hiërarchie zijn privé bewaard, nog niet canoniek vertaald. Geen klantakkoord of project.</p>';
+            echo '<section class="panel"><h2>Bevestigde WpCalc-calculatie (alleen lezen)</h2><p>Financiële bron vastgelegd. De bronindeling wordt alleen getoond ter inzage; geen native herberekening. Geen klantakkoord of project.</p>';
             echo '<p>Bronrevisie: '.$e($external['revision']['modified_at_utc']).' · '.$e($external['revision']['modified_origin']==='embedded_modified'?'Interne WpCalc-datum (Nederlandse tijd)':'Bevestigde externe datum').'</p>';
             echo '<dl><dt>Directe kosten</dt><dd>€ '.$e($summary['direct_cost_ex_vat']).'</dd><dt>Arbeidsuren</dt><dd>'.$e($external['hours']).'</dd><dt>Verkoop excl. btw</dt><dd>€ '.$e($summary['sales_price_ex_vat']).'</dd><dt>Btw</dt><dd>€ '.$e($summary['vat_amount']).'</dd><dt>Verkoop incl. btw</dt><dd>€ '.$e($summary['sale_incl_vat']).'</dd></dl></section>';
-            echo '<section class="panel"><h2>Financiële calculatieregels</h2><div class="table-wrap"><table><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Norm</th><th>Uren</th><th>Arbeid/eh</th><th>Materiaal/eh</th><th>Materieel/eh</th><th>Onderaanneming/eh</th><th>Overig/eh</th><th>Direct totaal</th></tr></thead><tbody>';
-            foreach($external['lines'] as $row){
+            echo '<section class="panel"><h2>'.($external['structure']===null?'Financiële calculatieregels':'Calculatieregels').'</h2><div class="table-wrap"><table><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Norm</th><th>Uren</th><th>Arbeid/eh</th><th>Materiaal/eh</th><th>Materieel/eh</th><th>Onderaanneming/eh</th><th>Overig/eh</th><th>Direct totaal</th></tr></thead><tbody>';
+            if($external['structure']===null)echo '<tr><td colspan="11">Bronindeling niet beschikbaar voor deze sessie. Alleen bevestigde prijsregels worden getoond.</td></tr>';
+            $display=$external['structure']??array_map(static fn(array $row):array=>['kind'=>'priced_leaf','financial'=>$row,'memo'=>''],$external['lines']);
+            foreach($display as $item){
+                $kind=$item['kind'];$row=$item['financial'];
+                if($kind==='group_candidate'||$kind==='paragraph_candidate'){
+                    $chapter=$kind==='group_candidate';$code=$chapter?$item['group']:$item['group'].'.'.$item['paragraph'];
+                    echo '<tr class="calc-external-'.($chapter?'chapter':'paragraph').'"><th colspan="11" scope="row">'.$e(($chapter?'Hoofdstuk ':'Paragraaf ').$code.' · '.$item['description']).'</th></tr>';
+                } elseif($kind==='nonfinancial_leaf_candidate'){
+                    $label='Tekstregel';
+                    if($item['source_code']!=='')$label.=' · broncode '.$item['source_code'];
+                    echo '<tr class="calc-external-text"><td colspan="11"><small>'.$e($label).'</small><div>'.$e($item['description']).'</div></td></tr>';
+                }
+                if($row===null){
+                    if($item['memo']!=='')echo '<tr class="calc-external-text"><td colspan="11"><small>Memo</small><div>'.$e($item['memo']).'</div></td></tr>';
+                    continue;
+                }
                 $unit='0.0000';foreach(['labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $key)$unit=bcadd($unit,(string)$row[$key],4);
                 echo '<tr>';foreach(['description','quantity','unit','calc_labor_norm','calc_labor_hours','labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $key)echo '<td>'.$e($row[$key]??'—').'</td>';
                 echo '<td>'.$e(bcmul((string)$row['quantity'],$unit,8)).'</td></tr>';
+                if($item['memo']!=='')echo '<tr class="calc-external-text"><td colspan="11"><small>Memo</small><div>'.$e($item['memo']).'</div></td></tr>';
             }
             echo '</tbody></table></div></section></main></body></html>';exit;
         }

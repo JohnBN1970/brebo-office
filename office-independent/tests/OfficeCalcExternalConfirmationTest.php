@@ -161,15 +161,17 @@ SQL);
             // Deliberately synthetic reader package; production worker behavior
             // is separately tested by the actual private original-source probe.
             if($structure===null) {
-                $candidate['source_row_count']=4;$candidate['unprojected_data_ordinals']=[1,2,4];
+                $candidate['source_row_count']=6;$candidate['unprojected_data_ordinals']=[1,2,4,5,6];
                 $candidate['pairs'][0]['source_key']='data:3';$candidate['pairs'][0]['evidence']['source_key']='data:3';
                 $base=['groep'=>'G','paragraaf'=>'P','aantal'=>'0','prijs'=>'0','kosteneh'=>'0','norm'=>'0','minuten'=>'0'];
                 $structure=['contract'=>'office-calc-access-structure-evidence-v1','records'=>[
                     ['ordinal'=>1,'parent_ordinal'=>null,'kind'=>'group_candidate'],['ordinal'=>2,'parent_ordinal'=>1,'kind'=>'paragraph_candidate'],
-                    ['ordinal'=>3,'parent_ordinal'=>2,'kind'=>'priced_leaf'],['ordinal'=>4,'parent_ordinal'=>1,'kind'=>'closure_candidate']],
+                    ['ordinal'=>3,'parent_ordinal'=>2,'kind'=>'priced_leaf'],['ordinal'=>4,'parent_ordinal'=>1,'kind'=>'closure_candidate'],['ordinal'=>5,'parent_ordinal'=>2,'kind'=>'nonfinancial_leaf_candidate'],['ordinal'=>6,'parent_ordinal'=>2,'kind'=>'nonfinancial_leaf_candidate']],
                     'source_records'=>[array_merge($base,['rectype'=>'8','omschrijving'=>'FICTIEF groep']),array_merge($base,['rectype'=>'4','omschrijving'=>'FICTIEF paragraaf']),
                         array_merge($base,['rectype'=>'0','volgnr'=>'1','tabs'=>'0','aantal'=>'2','prijs'=>'3','kosteneh'=>'23','norm'=>'0.5','minuten'=>'30','omschrijving'=>$candidate['pairs'][0]['row']['description'],'eenheid'=>'st']),
-                        array_merge($base,['rectype'=>'16'])],
+                        array_merge($base,['rectype'=>'16']),
+                        array_merge($base,['rectype'=>'0','volgnr'=>'0','tabs'=>'0','omschrijving'=>'FICTIEF tekst A','stuurcode'=>'/','memotekst'=>'FICTIEF memo']),
+                        array_merge($base,['rectype'=>'0','volgnr'=>'2','tabs'=>'0','omschrijving'=>'FICTIEF tekst B','stuurcode'=>chr(92)])],
                     'structure_semantics_verified'=>false,'canonical_import_performed'=>false,'import_approved'=>false];
             }
             $candidate['source_sha256']=$sourceSha;$candidate['source_commercial_evidence']['source_sha256']=$sourceSha;
@@ -196,11 +198,23 @@ SQL);
             $activated=$import($sale);
             $ok($activated['status']==='external_confirmed'&&$activated['work_budget_line_count']===$result['work_budget_line_count']&&!(bool)$activated['customer_accepted'],'upload_creates_native_financial_revision_without_editor');
             $ok(count(glob($dir.'/confirmation-*.json'))===1,'exact_confirmation_private_retention');
-            $view=OfficeCalcExternalHistoryStore::confirmedWorkbench($db,$activated['draft_id'],1,$right2);
+            $view=OfficeCalcExternalHistoryStore::confirmedWorkbench($db,$activated['draft_id'],1,$right2,$uploads);
             $ok($view!==null&&count($view['lines'])===count($candidate['pairs'])
                 &&$view['revision']['modified_origin']==='embedded_modified'
                 &&$view['revision']['modified_at_utc']==='2026-01-02T12:00:00.000000Z'
                 &&bccomp($view['hours'],$candidate['source_totals']['labor_hours'],4)===0,'automatic_embedded_revision_and_read_only_workbench');
+            $ok($view['structure']!==null&&count($view['structure'])===count($structure['records'])-count(array_filter($structure['records'],static fn($r)=>$r['kind']==='closure_candidate'))
+                &&count(array_filter($view['structure'],static fn($r)=>$r['financial']!==null))===count($candidate['pairs']),'workbench_complete_source_structure_no_double_count');
+            $ok($view['structure'][0]['kind']==='group_candidate'&&$view['structure'][1]['kind']==='paragraph_candidate','workbench_chapter_paragraph_order');
+            if(count($structure['records'])===6){
+                $ok($view['structure'][2]['source_code']==='/'&&$view['structure'][2]['memo']==='FICTIEF memo'
+                    &&$view['structure'][3]['kind']==='priced_leaf'&&$view['structure'][4]['source_code']===chr(92),'workbench_text_codes_memos_position');
+            }
+            $file=glob($dir.'/confirmation-*.json')[0];$original=file_get_contents($file);
+            chmod($file,0600);file_put_contents($file,$original.' ');chmod($file,0400);
+            $damaged=OfficeCalcExternalHistoryStore::confirmedWorkbench($db,$activated['draft_id'],1,$right2,$uploads);
+            $ok($damaged['structure']===null&&$damaged['summary']===$view['summary'],'workbench_tampered_structure_not_displayed');
+            chmod($file,0600);file_put_contents($file,$original);chmod($file,0400);
             $reject(fn()=>OfficeCalcExternalHistoryStore::confirmedWorkbench($db,$activated['draft_id'],2,$right2),'workbench_unauthorized');
             $q2=OfficeCalculationQuotationDraft::create($db,2,$activated['draft_id'],$activated['version_no'],1);
             $ok($q2>0&&(int)$db->query('SELECT COUNT(*) FROM office_calc_crm_drafts WHERE opportunity_id=2')->fetchColumn()===1,'new_deal_existing_quote_path');

@@ -467,6 +467,32 @@ final class OfficeArchiveUpload
         });
     }
 
+    /** Internal read of immutable evidence. Only the original upload owner and
+     * exact DB-bound confirmation may be selected; never expose this via upload APIs. */
+    public function readCalcConfirmation(string $owner,int $deal,string $reviewSha):?array
+    {
+        $this->owner($owner);
+        if(getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')!=='enabled'
+            ||$deal<1||!preg_match('/^[a-f0-9]{64}$/D',$reviewSha)) throw new DomainException('calc_confirmation_invalid');
+        return $this->inventoryLocked(function()use($owner,$deal,$reviewSha):?array {
+            foreach($this->all() as $job){
+                if(($job['kind']??null)!=='calc_preview'||$job['owner']!==$owner||$job['deal_id']!==$deal)continue;
+                $dir=$this->root.'/'.$job['id'].'/calc-review';
+                $path=$dir.'/confirmation-'.$reviewSha.'.json';
+                if(!file_exists($path)&&!is_link($path))continue;
+                $this->privateDirectory($dir);$this->privateFile($path);
+                $raw=file_get_contents($path,false,null,0,8000001);
+                if(!is_string($raw)||strlen($raw)>8000000||!hash_equals($reviewSha,hash('sha256',$raw)))
+                    throw new DomainException('calc_review_hash_changed');
+                $review=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+                if(($review['upload_job_id']??null)!==$job['id']||($review['reviewed_by']??null)!==(int)$owner)
+                    throw new DomainException('calc_review_scope_changed');
+                return $review;
+            }
+            return null;
+        });
+    }
+
     /** Trusted CLI admission hint only. The worker must recheck pending state
      * under its own global lock. No browser route exposes this cross-owner scan.
      */
