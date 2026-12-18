@@ -433,7 +433,14 @@ try {
             $knowledgeQuery=$retryKnowledge
                 ? ['knowledge_project'=>$_POST['knowledge_project']??'', 'knowledge_domain'=>$_POST['knowledge_domain']??'inspection']
                 : $_GET;
-            $context['knowledge_workspace']=(new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db))->workspace($actor,$buildingId,$knowledgeQuery);
+            $target=null;
+            if ($method==='GET' && $canManage && $csrf!=='' && preg_match('/^new-measure(?:-for-defect)?:/D',$context['edit'])) {
+                require_once $src . 'Maintenance/OfficeMaintenanceAdvice.php';
+                try { $target=\Brebo\Office\Maintenance\OfficeMaintenanceAdvice::target($state['dossier'],$context['edit']); }
+                catch (DomainException $e) { /* No suggestions for missing inspection targets. */ }
+            }
+            $context['knowledge_workspace']=(new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db))->workspace($actor,$buildingId,$knowledgeQuery,$target);
+            $context['knowledge_workspace']['suggesting']=$target!==null;
             $context['knowledge_workspace']['created']=$method==='GET' && ($_GET['knowledge_created']??null)==='1';
             $context['knowledge_workspace']['retry']=$retryKnowledge && ($context['knowledge_workspace']['can_create']??false);
             $selected=$context['knowledge_workspace']['selected']??null;
