@@ -39,9 +39,11 @@ check(str_starts_with(Review::advice([]),'Informatie'),'missing facts');
 $data=['customer_type'=>'main_contractor','fit'=>'yes','qual_services'=>['montage'],'scope'=>'Montage','location'=>'Locatie','planning'=>'Later','cir_entity'=>'yes','cir_status'=>'no_hit','cir_date'=>'2026-01-01','cir_reference'=>'Fictieve controle','credit_doubt'=>'no','debtt_status'=>'unknown'];
 check($r->save(1,'1',0,$data,'Fictieve intake')===1,'first save');
 check(str_starts_with(Review::advice($r->load(1)['data']),'Passend'),'advice');
-check(str_contains(Review::advice(array_merge($data,['cir_status'=>'hit'])), 'kredietsignaal'),'CIR signal advice');
-check(str_contains(Review::advice(array_merge($data,['cir_status'=>'no_hit'])), 'geen bewijs van kredietwaardigheid'),'CIR no-hit caveat');
-check(str_contains(Review::advice(array_merge($data,['debtt_status'=>'requested'])), 'Debtt-controle'),'Debtt follow-up advice');
+// Advice consumes persisted, normalized FR-201 data, not raw POST arrays.
+$normalized=$r->load(1)['data'];
+check(str_contains(Review::advice(array_merge($normalized,['cir_status'=>'hit'])), 'kredietsignaal'),'CIR signal advice');
+check(str_contains(Review::advice(array_merge($normalized,['cir_status'=>'no_hit'])), 'geen bewijs van kredietwaardigheid'),'CIR no-hit caveat');
+check(str_contains(Review::advice(array_merge($normalized,['credit_doubt'=>'yes','debtt_status'=>'requested'])), 'Debtt-controle'),'Debtt follow-up advice');
 check($db->query('SELECT stage FROM office_crm_leads WHERE id=1')->fetchColumn()==='new','no automatic decision');
 rejected(fn()=>$r->save(1,'1',0,$data,'Stale'));
 rejected(fn()=>$r->save(1,'3',1,$data,'Nonowner'));
