@@ -31,7 +31,7 @@ final class OfficeFr201Repository
      * Expected revision 0 creates the supplement; later writes require exact
      * revision match. Every accepted change appends an immutable audit snapshot.
      */
-    public function save(int $leadId, string $actor, int $expectedRevision, array $values, string $reason): int
+    public function save(int $leadId, string $actor, int $expectedRevision, array $values, string $reason, string $decision = ''): int
     {
         if ($leadId < 1 || trim($actor) === '' || $expectedRevision < 0 || trim($reason) === ''
             || mb_strlen($reason, 'UTF-8') > 500) {
@@ -39,11 +39,16 @@ final class OfficeFr201Repository
         }
         require_once __DIR__.'/OfficeFr201Intake.php';
         require_once __DIR__.'/OfficeLeadQualification.php';
+        require_once __DIR__.'/OfficeLeadQualificationReview.php';
         $allowed = OfficeFr201Intake::fields();
         // CRM master facts must be edited in CRM, not silently overridden here.
         $masterFields = ['channel','source_reference','contact_name','contact_email','customer_question','relation_id','owner_user_id','received_at'];
         $data = [];
         foreach ($values as $key => $value) {
+            if (is_string($key) && isset(OfficeLeadQualificationReview::FIELDS[$key])) {
+                $data[$key] = OfficeLeadQualificationReview::normalize($key,$value);
+                continue;
+            }
             if (is_string($key) && OfficeLeadQualification::accepts($key)) {
                 $data[$key] = OfficeLeadQualification::normalize($key,$value);
                 continue;
@@ -54,16 +59,23 @@ final class OfficeFr201Repository
             }
             $data[$key] = trim($value);
         }
+        $lock=' FOR UPDATE';
+        if ($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') {
+            $dbs=$this->db->query('PRAGMA database_list')->fetchAll(PDO::FETCH_ASSOC);
+            if(count($dbs)!==1||$dbs[0]['file']!=='') throw new RuntimeException('In-memory fixture required');
+            $lock='';
+        }
         $this->db->beginTransaction();
         try {
             // Serialize with the existing lead conversion and recheck current ownership.
-            $lead=$this->db->prepare("SELECT owner_operator_id FROM office_crm_leads WHERE id=? AND status='active' AND converted_opportunity_id IS NULL FOR UPDATE");
+            $lead=$this->db->prepare("SELECT owner_operator_id,stage FROM office_crm_leads WHERE id=? AND status='active' AND converted_opportunity_id IS NULL".$lock);
             $lead->execute([$leadId]);
-            $owner=$lead->fetchColumn();
+            $leadRow=$lead->fetch(PDO::FETCH_ASSOC);
+            $owner=$leadRow['owner_operator_id']??false;
             if ($owner===false || !hash_equals($actor,(string)$owner)) throw new RuntimeException('Lead niet meer bewerkbaar');
             // Merge partial updates with the locked stored supplement.
             // Missing browser fields must never erase earlier intake facts.
-            $locked=$this->db->prepare('SELECT revision,data_json FROM office_crm_lead_fr201 WHERE lead_id=? FOR UPDATE');
+            $locked=$this->db->prepare($lock===''?'SELECT revision,data_json FROM office_crm_lead_fr201 WHERE lead_id=?':'SELECT revision,data_json FROM office_crm_lead_fr201 WHERE lead_id=? FOR UPDATE');
             $locked->execute([$leadId]);
             $current=$locked->fetch(PDO::FETCH_ASSOC);
             if ($current !== false && $expectedRevision === 0) {
@@ -79,6 +91,39 @@ final class OfficeFr201Repository
                 $existing=json_decode((string)$current['data_json'],true,512,JSON_THROW_ON_ERROR);
                 if (!is_array($existing)) throw new RuntimeException('Invalid stored FR-201 data');
                 $data=array_replace($existing,$data);
+            }
+            $review = $decision!=='' || array_intersect_key($values,OfficeLeadQualificationReview::FIELDS)!==[];
+            if ($review || isset($data['decision'])) {
+                $permission=$this->db->prepare('SELECT 1 FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1'.$lock);
+                $permission->execute([$actor]);
+                if (!$permission->fetchColumn()) throw new RuntimeException('Geen CRM-schrijfrecht');
+                $relation=OfficeLeadQualificationReview::relation($this->db,$leadId,true);
+                $identity=OfficeLeadQualificationReview::identity($relation);
+                if (($data['cir_identity']??$identity)!==$identity && (($data['cir_status']??'unknown')!=='unknown'||($data['debtt_status']??'unknown')!=='unknown')) {
+                    throw new InvalidArgumentException('Wis oude controle bij gewijzigde relatie-identiteit');
+                }
+                OfficeLeadQualificationReview::checks($data,$relation);
+                $data['cir_identity']=$identity;
+                if (($data['cir_status']??'unknown')==='unknown') foreach (['cir_date','cir_reference'] as $key) unset($data[$key]);
+                if (($data['debtt_status']??'unknown')==='unknown') foreach (['debtt_date','debtt_result'] as $key) unset($data[$key]);
+                foreach (['decision','decision_actor','decision_at','decision_reason','decision_relation','decision_identity','decision_lead'] as $key) unset($data[$key]);
+                if ($decision!=='') {
+                    if (!isset(OfficeLeadQualificationReview::DECISIONS[$decision])||($decision==='continue'&&(!$relation||OfficeLeadQualification::services($data)===[]))) throw new InvalidArgumentException('Besluit vereist actieve relatie en diensten');
+                    $data['decision']=$decision;
+                    $data['decision_actor']=$actor;
+                    $data['decision_at']=gmdate('c');
+                    $data['decision_reason']=trim($reason);
+                    $data['decision_relation']=(string)($relation['id']??'');
+                    $data['decision_identity']=$identity;
+                    $data['decision_lead']=OfficeLeadQualificationReview::leadFingerprint($this->db,$leadId);
+                    $stage=OfficeLeadQualificationReview::STAGES[$decision];
+                    if ($stage!==$leadRow['stage']) {
+                        $q=$this->db->prepare('UPDATE office_crm_leads SET stage=? WHERE id=?');
+                        $q->execute([$stage,$leadId]);
+                        $q=$this->db->prepare("INSERT INTO office_crm_lead_events (lead_id,actor_operator_id,event_type,old_stage,new_stage,note) VALUES (?,?,'stage_changed',?,?,?)");
+                        $q->execute([$leadId,$actor,$leadRow['stage'],$stage,trim($reason)]);
+                    }
+                }
             }
             $json = json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
             if ($expectedRevision === 0) {
@@ -101,3 +146,4 @@ final class OfficeFr201Repository
         }
     }
 }
+
