@@ -242,7 +242,7 @@ final class OfficeCalculationQuotationDraft
                 // Optional, informational and excluded items must not become promised scope.
                 if (($line['rule_type']??'normal')!=='normal') continue;
                 if (!is_string($line['description']??null) || trim($line['description'])===''
-                    || !is_string($line['quantity']??null) || !preg_match('/^(?:0|[1-9][0-9]{0,7})(?:\\.[0-9]{1,4})?$/D',$line['quantity']))
+                    || !is_string($line['quantity']??null) || !preg_match('/^(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,4})?$/D',$line['quantity']))
                     throw new DomainException('Ongeldige offertebron voor AI.');
                 $lines[]=['description'=>$line['description'],'quantity'=>$line['quantity']];
             }
@@ -252,7 +252,7 @@ final class OfficeCalculationQuotationDraft
             $result=['draft_id'=>(int)$row['draft_id'],'snapshot_sha256'=>$row['snapshot_sha256'],'lines'=>$lines];
             $db->commit();
             return $result;
-        } catch (\\Throwable $e) {
+        } catch (\Throwable $e) {
             if ($db->inTransaction()) $db->rollBack();
             throw $e;
         }
@@ -260,7 +260,7 @@ final class OfficeCalculationQuotationDraft
 
     /** Proposal only; never persists a price, text, approval or issue. */
     public static function proposeCustomerText(PDO $db,int $deal,int $quote,int $version,int $actor,
-        string $expectedHash,bool $confirmed,?\\Closure $provider=null): array
+        string $expectedHash,bool $confirmed,?\Closure $provider=null): array
     {
         if (!$confirmed) throw new DomainException('Bevestig eerst de getoonde gegevens voor AI-verwerking.');
         $source=self::customerAiContext($db,$deal,$quote,$version,$actor);
@@ -274,10 +274,10 @@ final class OfficeCalculationQuotationDraft
             if ($provider===null) {
                 foreach (['OfficeAiKnowledgeStore','OfficeAiKnowledgeContext','OfficeAiKnowledgeAccess','OfficeAiProposalClient'] as $class)
                     require_once __DIR__.'/../Documents/'.$class.'.php';
-                $access=new \\Brebo\\Office\\Documents\\OfficeAiKnowledgeAccess($db);
-                $knowledge=new \\Brebo\\Office\\Documents\\OfficeAiKnowledgeContext(
-                    new \\Brebo\\Office\\Documents\\OfficeAiKnowledgeStore($db,\\Closure::fromCallable($access)));
-                $client=new \\Brebo\\Office\\Documents\\OfficeAiProposalClient($knowledge);
+                $access=new \Brebo\Office\Documents\OfficeAiKnowledgeAccess($db);
+                $knowledge=new \Brebo\Office\Documents\OfficeAiKnowledgeContext(
+                    new \Brebo\Office\Documents\OfficeAiKnowledgeStore($db,\Closure::fromCallable($access)));
+                $client=new \Brebo\Office\Documents\OfficeAiProposalClient($knowledge);
                 $provider=static fn(int $a,int $d,string $t):array=>$client->proposeCalculation((string)$a,(string)$d,$t);
             }
             $proposal=$provider($actor,$source['draft_id'],$task);
@@ -290,7 +290,7 @@ final class OfficeCalculationQuotationDraft
                 throw new DomainException('Ongeldig AI-tekstvoorstel.');
             $text=self::customerText($raw);
             if (count($text)!==2) throw new DomainException('Onvolledig AI-tekstvoorstel.');
-        } catch (\\Throwable $e) {
+        } catch (\Throwable $e) {
             throw new DomainException('Geen bruikbaar AI-voorstel ontvangen. Handmatig bewerken blijft mogelijk.',0,$e);
         }
         $current=self::customerAiContext($db,$deal,$quote,$version,$actor);
