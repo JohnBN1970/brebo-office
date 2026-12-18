@@ -126,18 +126,36 @@ final class OfficeIssuedQuotationPdf
         $sub='Offerteversie '.$data['quotation_version'];
         $pdf->heading($heading,$sub);
         $y=172;
-        $line=static function(string $value) use ($pdf,$heading,$sub,&$y): void {
+        $ensureSpace=static function(int $height) use ($pdf,$heading,$sub,&$y): void {
+            if ($y+$height>774) {$pdf->finishPage();$pdf->heading($heading,$sub);$y=172;}
+        };
+        $line=static function(string $value,bool $bold=false) use ($pdf,$ensureSpace,&$y): void {
+            $limit=$bold?42:50;
             foreach (explode("\n",str_replace(["\r\n","\r"],"\n",$value)) as $paragraph) {
-                foreach (mb_str_split($paragraph===''?' ':$paragraph,50) as $text) {
-                    if ($y>774) {$pdf->finishPage();$pdf->heading($heading,$sub);$y=172;}
-                    $pdf->text(42,$y,$text);
+                $remaining=$paragraph===''?' ':$paragraph;
+                while (mb_strlen($remaining)>$limit) {
+                    $chunk=mb_substr($remaining,0,$limit);
+                    $space=mb_strrpos($chunk,' ');
+                    $length=$space!==false && $space>0?$space:$limit;
+                    $ensureSpace(15);
+                    $pdf->text(42,$y,mb_substr($remaining,0,$length),$bold?12:10,$bold);
                     $y+=15;
+                    $remaining=mb_substr($remaining,$length);
+                    if ($space!==false && $space>0) $remaining=ltrim($remaining,' ');
                 }
+                $ensureSpace(15);
+                $pdf->text(42,$y,$remaining,$bold?12:10,$bold);
+                $y+=15;
             }
         };
-        $line($snapshot['title']);
+        $section=static function(string $label) use ($line,$ensureSpace,&$y): void {
+            $ensureSpace(45);
+            $y+=8;
+            $line($label,true);
+        };
+        $line($snapshot['title'],true);
         if ($calculationSource) {
-            $line('');$line('Werkzaamheden');
+            $section('Werkzaamheden');
             foreach ($snapshot['lines'] as $entry) {
                 $type=$entry['rule_type']??'normal';
                 if ($type==='note') {$line('Toelichting: '.$entry['description']);continue;}
@@ -157,14 +175,14 @@ final class OfficeIssuedQuotationPdf
         } else {
             foreach ($snapshot['sections'] as $label=>$body) {
                 if (!is_string($label) || !is_string($body)) throw new DomainException('Onbekend offertehoofdstuk.');
-                $line('');$line($label);$line($body);
+                $section($label);$line($body);
             }
         }
-        $line('');
+        $section('Investering');
         $line('Totaal exclusief btw: '.$currency.' '.number_format(intdiv((int)$cents,100),0,',','.').','.sprintf('%02d',(int)$cents%100));
         $schedule = $snapshot['term_schedule'] ?? [];
         $amounts = OfficeQuotationTermSchedule::amounts($schedule, (int)$cents);
-        if ($schedule) $line('Termijnschema exclusief btw');
+        if ($schedule) $section('Termijnschema exclusief btw');
         foreach ($schedule as $index => $term) {
             $line(($index + 1).'. '.$term['description'].' - '.OfficeQuotationTermSchedule::percentage($term['basis_points']).'% - '.$currency.' '.$amounts[$index]);
         }
