@@ -7,6 +7,11 @@ namespace Brebo\Office\Finance;
 /** Unverified line suggestions; no accounting or VAT assumptions. */
 final class OfficeInvoiceLineProposal {
   public static function fromText(string $text): array {
+    // Explicit column-first table: its completeness is required; do not
+    // fall back to partial generic row matches when its format is present.
+    if (preg_match('/Artikelcode[ \t]+Omschrijving[ \t]+Aantal[ \t]+Prijs\/eenheid[ \t]+Bedrag[ \t]*Eenheid/iu', $text)) {
+      return self::columnFirstRows($text);
+    }
     $candidates = [];
     foreach (preg_split('/\r\n|\n|\r/', $text) ?: [] as $raw) {
       $line = trim(preg_replace('/[ \t]+/', ' ', $raw) ?? '');
@@ -103,6 +108,36 @@ final class OfficeInvoiceLineProposal {
       }
     }
     return $candidates;
+  }
+
+
+  /** A bounded article table whose PDF text begins each row with numeric columns. */
+  private static function columnFirstRows(string $text): array {
+    $header = '/Artikelcode[ \t]+Omschrijving[ \t]+Aantal[ \t]+Prijs\/eenheid[ \t]+Bedrag[ \t]*Eenheid[ \t]*/iu';
+    if (preg_match_all($header, $text, $matches, PREG_OFFSET_CAPTURE) !== 1) return [];
+    [$label, $start] = $matches[0][0];
+    $tail = substr($text, $start + strlen($label));
+    $money = '((?:\d{1,3}(?:\.\d{3})+|\d{1,10}),\d{2})';
+    if (preg_match('/(?:^|\r?\n)[ \t]*'.$money.'[ \t]*€[ \t]*'.$money.'[ \t]*€[ \t]*Totalen[ \t]*Totaal[ \t]+excl\.?[ \t]+BTW/iu', $tail, $footer, PREG_OFFSET_CAPTURE) !== 1) return [];
+    $net = self::normalAmount($footer[1][0]);
+    if ($net === '') return [];
+    $body = trim(substr($tail, 0, $footer[0][1]));
+    $rawRows = preg_split('/\r\n|\n|\r/', $body) ?: [];
+    if ($rawRows === [] || count($rawRows) > 30) return [];
+    $pattern = '/^(\d{1,5}(?:[.,]\d{1,3})?)[ \t]+(Meter|Per stuk|stuks?|m2|m3|kg|uur)[ \t]+'.$money.'[ \t]*€[ \t]*'.$money.'[ \t]*€[ \t]*([A-Z0-9]+(?:-[A-Z0-9]+)+)[ \t]+([^\r\n€]{3,150})$/iu';
+    $sum = 0;
+    $rows = [];
+    foreach ($rawRows as $raw) {
+      if (preg_match($pattern, trim($raw), $m) !== 1 || !preg_match('/\p{L}/u', $m[6])) return [];
+      $price = self::normalAmount($m[3]);
+      $amount = self::normalAmount($m[4]);
+      if ($price === '' || $amount === '' || !self::exactLineTotal($m[1], $price, $amount)) return [];
+      $sum += (int)str_replace('.', '', $amount);
+      $rows[] = ['description'=>$m[5].' '.trim($m[6]), 'quantity'=>str_replace(',', '.', $m[1]),
+        'unit'=>$m[2], 'unit_price'=>$price, 'vat_rate'=>'', 'line_total'=>$amount];
+    }
+    // Never return a partial or arithmetically inconsistent table.
+    return $sum === (int)str_replace('.', '', $net) ? $rows : [];
   }
 
   private static function exactLineTotal(string $quantity, string $unitPrice, string $amount): bool {

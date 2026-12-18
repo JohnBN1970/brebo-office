@@ -52,4 +52,31 @@ checkValue(!isset(Header::fromText($forward."\nLeverancier: Andere leverancierFa
 checkValue(!isset(Header::fromText('Leverancier: Onbegrensde tekst zonder volgend label')['supplier_name']), 'Unbounded supplier without legal form rejected');
 $decimal = str_replace(['1 50,00 50,00','Subtotaal excl. btw: EUR 50,00'],['1,005 10,00 10,05','Subtotaal excl. btw: EUR 10,05'],$forward);
 checkValue((Lines::fromText($decimal)[0]['line_total']??null)==='10.05','Exact decimal quantity');
+
+// Synthetic column-first document. No supplier identity can be derived
+// from the recipient name. Quantities, descriptions and dates are fictional.
+$column = "Contents\nPage 1\nArtikelcode Omschrijving Aantal Prijs/eenheid BedragEenheid10,00 Meter 2,00€ 20,00€ABC-001 Proeflat 10x20 mm. 1234\n"
+    ."5,00 Per stuk 3,00€ 15,00€ABC-002 Testmateriaal 123\n"
+    ."1,00 Per stuk 1.200,00€ 1.200,00€ABC-003 Fictieve arbeid\n"
+    ."1.235,00€1.494,35€TotalenTotaal excl. BTWBedankt!\nEen voorbeeld. BTW 21% 259,35€\n"
+    ."Fictieve ontvanger B.V.FactuurFactuurdatum\nFactuurnummer\nOrdernummer\nDebiteurnummer\n:\n:\n:\n:\nVervaldatum :\nUw referentie :\n"
+    ."05-03-2025\n12345678\n987654\n876543\n04-04-2025\nTestlocatiePagina /1 1";
+$columnHeader = Header::fromText($column);
+foreach (['invoice_number'=>'12345678','invoice_date'=>'2025-03-05','due_date'=>'2025-04-04',
+    'reference'=>'Testlocatie','amount_inc_vat'=>'1494.35','vat_amount'=>'259.35'] as $key=>$expected) {
+    checkValue(($columnHeader[$key]['value']??null)===$expected && ($columnHeader[$key]['confidence']??null)==='review','Column-first header '.$key);
+}
+checkValue(!isset($columnHeader['supplier_name']), 'Do not mistake recipient for supplier');
+$columnRows = Lines::fromText($column);
+checkValue(count($columnRows)===3, 'All column-first rows recognized');
+checkValue($columnRows[0]===['description'=>'ABC-001 Proeflat 10x20 mm. 1234','quantity'=>'10.00','unit'=>'Meter',
+    'unit_price'=>'2.00','vat_rate'=>'','line_total'=>'20.00'], 'Column-first row fields');
+checkValue($columnRows[2]['line_total']==='1200.00' && $columnRows[2]['vat_rate']==='', 'Grouped amount and no assumed VAT');
+checkValue(Lines::fromText(str_replace('20,00€ABC-001','21,00€ABC-001',$column))===[], 'Wrong row amount rejected');
+checkValue(Lines::fromText(str_replace('1.235,00€','1.236,00€',$column))===[], 'Nonreconciling table rejected');
+checkValue(Lines::fromText(str_replace('ABC-002','???',$column))===[], 'Malformed row blocks partial suggestion');
+checkValue(!isset(Header::fromText(str_replace('259,35€','259,36€',$column))['vat_amount']), 'Nonreconciling VAT withheld');
+checkValue(!isset(Header::fromText(str_replace('05-03-2025','31-02-2025',$column))['invoice_date']), 'Invalid column date withheld');
+checkValue(!isset(Header::fromText($column."\n".$column)['invoice_number']), 'Ambiguous repeated blocks withheld');
+
 echo "OFFICE_INVOICE_LABELLED_EXTRACTION_PASS\n";
