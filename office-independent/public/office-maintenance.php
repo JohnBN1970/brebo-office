@@ -441,6 +441,11 @@ try {
             }
             $context['knowledge_workspace']=(new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db))->workspace($actor,$buildingId,$knowledgeQuery,$target);
             $context['knowledge_workspace']['suggesting']=$target!==null;
+            if ($target!==null && isset($library) && ($context['reference_library']['available']??false)
+                && ($context['knowledge_workspace']['can_create']??false)) {
+                $context['knowledge_workspace']['activities']=\Brebo\Office\Maintenance\OfficeMaintenanceReferenceLibrary::knowledgeActivities(
+                    $library,$target[0],$_GET['knowledge_activity']??'');
+            }
             $context['knowledge_workspace']['created']=$method==='GET' && ($_GET['knowledge_created']??null)==='1';
             $context['knowledge_workspace']['retry']=$retryKnowledge && ($context['knowledge_workspace']['can_create']??false);
             $selected=$context['knowledge_workspace']['selected']??null;
