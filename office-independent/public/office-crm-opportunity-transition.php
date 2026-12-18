@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
 header('Cache-Control: no-store, private');
-header('Referrer-Policy: no-referrer');
+// Native same-origin .calc form POST must retain its true Origin; never send a cross-site Referer.
+header('Referrer-Policy: '.(($_GET['tab']??null)==='calculaties' ? 'same-origin' : 'no-referrer'));
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
@@ -86,7 +87,7 @@ if ($method==='POST') {
         $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
         $fetchSite=(string)($_SERVER['HTTP_SEC_FETCH_SITE']??'');
         if (($origin!==''&&!hash_equals('https://'.$allowed,$origin))
-            || ($fetchSite!==''&&!in_array($fetchSite,['same-origin','none'],true))) {http_response_code(403);exit;}
+            || ($fetchSite!==''&&!in_array($fetchSite,['same-origin','none'],true))) {http_response_code(403);exit('Bestandscontrole geweigerd: herkomst van het formulier niet bevestigd. Open de Deal opnieuw.');}
         $store=null;$job=null;$actor=(string)$operator->operatorId;
         try {
             $rev=filter_var($_POST['deal_revision']??null,FILTER_VALIDATE_INT);
