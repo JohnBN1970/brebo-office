@@ -196,7 +196,8 @@ if ($method==='POST') {
             } else {
                 $version=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::setSalePrice($db,$id,$quotationId,$quotationVersion,(int)$operator->operatorId,trim($salePrice),
                     isset($_POST['term_schedule']) ? (is_string($_POST['term_schedule']) ? $_POST['term_schedule'] : throw new DomainException('Ongeldig termijnschema.')) : null,
-                    isset($_POST['customer_text']) ? (is_array($_POST['customer_text']) ? $_POST['customer_text'] : throw new DomainException('Ongeldige offertetekst.')) : null);
+                    isset($_POST['customer_text']) ? (is_array($_POST['customer_text']) ? $_POST['customer_text'] : throw new DomainException('Ongeldige offertetekst.')) : null,
+                    ($_POST['generate_customer_text']??null)==='1');
                 $_SESSION['quotation_number_notice']='Offerte opgeslagen in nieuwe offerteversie '.$version.'.';
             }
             header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes',true,303);exit;
@@ -1230,7 +1231,7 @@ if ($tab==='offertes') {
                     foreach (\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS as $key=>$label) {
                         $customerFields.='<label>'.$h($label).'<textarea name="customer_text['.$h($key).']" maxlength="4000" rows="3">'.$h($priceSnapshot['customer_text'][$key]??'').'</textarea></label>';
                     }
-                    echo '<form class="office-dossier-form" method="post">'.$fields.'<input type="hidden" name="action" value="set_quotation_sale_price"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required value="'.$h($priceSnapshot['commercial_sale_price_ex_vat']??'').'" placeholder="25000.00"></label><label>Termijnschema (optioneel, samen 100%)<textarea name="term_schedule" placeholder="20% Bij opdracht" maxlength="16000">'.$h(implode("\n",$termLines)).'</textarea></label>'.$customerFields.'<button type="submit">Offerteconcept opslaan als nieuwe versie</button></form>';
+                    echo '<form class="office-dossier-form" method="post">'.$fields.'<input type="hidden" name="action" value="set_quotation_sale_price"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required value="'.$h($priceSnapshot['commercial_sale_price_ex_vat']??'').'" placeholder="25000.00"></label><label>Termijnschema (optioneel, samen 100%)<textarea name="term_schedule" placeholder="20% Bij opdracht" maxlength="16000">'.$h(implode("\n",$termLines)).'</textarea></label>'.$customerFields.'<button type="submit" name="generate_customer_text" value="1">Basisoffertetekst opstellen</button><button type="submit">Offerteconcept opslaan als nieuwe versie</button></form>';
                     if ($validCents && (int)$priceCents>0 && in_array($item['stage'],['proposal','negotiation'],true)
                         && !in_array((int)$operator->operatorId,[(int)$offer['quotation_creator'],(int)$offer['version_creator']],true)) {
                         echo '<form class="office-dossier-form" method="post">'.$fields.'<button name="action" value="approve_quotation">Offerteversie goedkeuren</button></form>';
