@@ -544,7 +544,7 @@ try {
       try{$data['finance_mail_candidates']=(new \Brebo\Office\Finance\OfficeFinanceMailIntake($db))->candidates((string)$operator->operatorId);}
       catch(\Throwable $mailError){$data['finance_mail_candidates']=[];$data['finance_mail_unavailable']=true;}
     }
-    if ($storage !== '' && is_dir($storage) && !is_link($storage)) {
+    if (is_string($storage) && is_dir($storage) && !is_link($storage)) {
       foreach (glob(rtrim($storage, '/') . '/*.json') ?: [] as $metadataFile) {
         if (!is_file($metadataFile) || is_link($metadataFile)) continue;
         $record = json_decode((string)file_get_contents($metadataFile), true);

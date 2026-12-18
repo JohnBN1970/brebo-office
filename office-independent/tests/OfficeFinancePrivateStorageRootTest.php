@@ -23,7 +23,13 @@ try{
     putenv('OFFICE_DOCUMENT_STORAGE_ROOT='.$docs);
     putenv('OFFICE_FINANCE_ENABLED');putenv('OFFICE_FINANCE_SCHEMA_VERIFIED');putenv('OFFICE_TEST_FINANCE_EXTRACTION_QUEUE_ENABLED');
 
-    if(OfficeFinancePrivateStorageRoot::resolve(false)!==null)throw new RuntimeException('Read must not create Finance storage');
+    $storage=OfficeFinancePrivateStorageRoot::resolve(false);
+    if($storage!==null||file_exists($docs.'/finance-drafts'))throw new RuntimeException('Read must not create Finance storage');
+    // The authenticated intake GET must tolerate an absent root before the first POST creates it.
+    $controller=file_get_contents(dirname(__DIR__).'/public/office-finance.php');
+    if($controller===false||!str_contains($controller,'if (is_string($storage) && is_dir($storage) && !is_link($storage)) {'))
+        throw new RuntimeException('Finance intake listing must guard the nullable storage root');
+    if(is_string($storage)&&is_dir($storage)&&!is_link($storage))throw new RuntimeException('Missing directory must be skipped');
     $root=OfficeFinancePrivateStorageRoot::resolve(true);
     if($root!==$docs.'/finance-drafts'||!is_dir($root)||(fileperms($root)&07777)!==0700)throw new RuntimeException('Private fallback directory');
     $again=OfficeFinancePrivateStorageRoot::resolve(false);
