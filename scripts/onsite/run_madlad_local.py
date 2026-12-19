@@ -14,11 +14,12 @@ from importlib.metadata import version
 from pathlib import Path
 
 
-NUMBER_RE = re.compile(r"(?<!\d)\d+(?:[.,]\d+)?(?!\d)")
+NUMBER_TOKEN = r"(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d+)?"
+NUMBER_RE = re.compile(rf"(?<!\d){NUMBER_TOKEN}(?!\d)")
 
 
 def number_signature(text):
-    return NUMBER_RE.findall(text)
+    return [re.sub(r"[ \u00a0\u202f]", "", match.group()) for match in NUMBER_RE.finditer(text)]
 
 
 UNIT_RULES = [
@@ -34,7 +35,7 @@ UNIT_RULES = [
     ("%", r"%|percent(?:age)?|procent(?:y|ów|ow)?|відсот\w*|процент\w*"),
 ]
 UNIT_PATTERN = re.compile(
-    r"(?<!\d)(?P<number>\d+(?:[.,]\d+)?)(?:\s*)(?P<unit>" +
+    rf"(?<!\d)(?P<number>{NUMBER_TOKEN})(?:\s*)(?P<unit>" +
     "|".join(f"(?:{pattern})" for _, pattern in UNIT_RULES) +
     r")(?![\w])", re.IGNORECASE
 )
@@ -50,7 +51,7 @@ def measurement_signature(text):
                 canonical = name
                 break
         if canonical is not None:
-            result.append((match.group("number"), canonical))
+            result.append((re.sub(r"[ \u00a0\u202f]", "", match.group("number")), canonical))
     return result
 
 
