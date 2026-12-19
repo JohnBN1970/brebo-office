@@ -179,6 +179,12 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
         CREATE TABLE office_project_memberships (project_id INTEGER,operator_id INTEGER,permission TEXT);
         CREATE TABLE office_module_permissions (operator_id INTEGER,module TEXT,permission TEXT);
         CREATE TABLE office_ai_knowledge_revisions (knowledge_id TEXT,revision INTEGER,scope_type TEXT,scope_id TEXT,domain_code TEXT,title TEXT,content TEXT,source_reference TEXT,content_sha256 TEXT,authored_by TEXT,status TEXT DEFAULT 'draft',approved_by TEXT,approved_at TEXT,PRIMARY KEY(knowledge_id,revision));
+        CREATE TABLE brebo_supplier (id INTEGER PRIMARY KEY,name TEXT,active INTEGER);
+        CREATE TABLE brebo_article (id INTEGER PRIMARY KEY,description TEXT,active INTEGER);
+        CREATE TABLE brebo_supplier_article (id INTEGER PRIMARY KEY,supplier_id INTEGER,article_id INTEGER,supplier_article_no TEXT,use_unit TEXT,active INTEGER);
+        CREATE TABLE brebo_catalog_import (id INTEGER PRIMARY KEY,status TEXT);
+        CREATE TABLE brebo_material_import_reviews (catalog_import_id INTEGER PRIMARY KEY,source_sha256 TEXT,reviewed_at TEXT,actor_id TEXT,reviewed_rows_json TEXT);
+        CREATE TABLE brebo_article_price (id INTEGER PRIMARY KEY,supplier_article_id INTEGER,catalog_import_id INTEGER,net_price TEXT,currency TEXT,quantity_from INTEGER,valid_from TEXT,valid_until TEXT);
         INSERT INTO office_module_permissions VALUES (1,'ai_knowledge','read');
         CREATE TABLE office_buildings (id INTEGER PRIMARY KEY,building_name TEXT,street_address TEXT,postal_code TEXT,city TEXT,active INTEGER);
         CREATE TABLE office_project_buildings (project_id INTEGER,building_id INTEGER);
@@ -200,6 +206,13 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
         INSERT INTO office_document_contexts VALUES (100,'building','10'),(200,'building','20');
     """)
     db.execute("INSERT INTO office_document_originals VALUES (1,?,'office_private',?,?)", (photo_sha, photo_key, len(photo_bytes)))
+    material_hash = "b" * 64
+    db.execute("INSERT INTO brebo_supplier VALUES (1,'CI Leverancier',1)")
+    db.execute("INSERT INTO brebo_article VALUES (1,'CI EPDM-materiaal',1)")
+    db.execute("INSERT INTO brebo_supplier_article VALUES (1,1,1,'EPDM-1','m2',1)")
+    db.execute("INSERT INTO brebo_catalog_import VALUES (1,'actief')")
+    db.execute("INSERT INTO brebo_material_import_reviews VALUES (1,?,?,?,?)", (material_hash, "2026-12-19 00:00:00", "9", "[]"))
+    db.execute("INSERT INTO brebo_article_price VALUES (1,1,1,'12.34','EUR',1,'2026-01-01',NULL)")
     knowledge_id = "a" * 32
     knowledge_content = "<script>CI onderhoudsbron</script>"
     knowledge_hash = sha256(knowledge_content.encode()).hexdigest()
