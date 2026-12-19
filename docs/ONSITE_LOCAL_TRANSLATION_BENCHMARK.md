@@ -10,7 +10,7 @@ The fixed evaluation set uses the existing Google FLEURS multilingual manifest a
 
 The scorer reports WER and chrF by direction, exact numeric preservation and numeric-plus-unit measurement preservation. The scorer recomputes both preservation claims from source and hypothesis; it does not trust a model-supplied boolean.
 
-Number and measurement signatures preserve decimal punctuation and exact numeric values. Recognized common metric units are normalized across common Dutch/English/Polish/Ukrainian/Czech/Romanian/Turkish spellings, while a changed unit (for example 1200 mm to 1200 cm) is a failure even if the number itself is unchanged. Attached units such as 1200mm and grouped values with regular or nonbreaking spaces such as 1 200 mm are recognized. Any mismatch is a failed preservation check, not an acceptable paraphrase.
+Number and measurement signatures preserve decimal punctuation, grouped values, explicit plus/minus signs and exact numeric values. Recognized common metric units are normalized across common Dutch/English/Polish/Ukrainian/Czech/Romanian/Turkish spellings, while a changed unit (for example 1200 mm to 1200 cm) is a failure even if the number itself is unchanged. Attached units such as 1200mm and grouped values with regular or nonbreaking spaces such as 1 200 mm are recognized. Any mismatch is a failed preservation check, not an acceptable paraphrase.
 
 The FLEURS set is general-domain. It cannot certify construction terms, spoken dimensions, noisy job sites, microphone quality or M4A conversion. A separate human-reviewed construction fixture set is required before employee rollout. Measurement-bearing fixtures must achieve exact number and unit preservation; no automatic correction or rounding is allowed.
 
