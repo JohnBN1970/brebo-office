@@ -81,6 +81,10 @@ describe("authenticated Moneybird document-recognition routes", () => {
     const storedFilename = "cc-" + input.sourceHash.slice(0, 12) + "-" + input.filename;
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json({ id: "987654321", reference, state: "new", attachments: [] }, { status: 201 }))
       .mockResolvedValueOnce(Response.json({ id: "55" }))
       .mockResolvedValueOnce(Response.json({
@@ -133,6 +137,10 @@ describe("authenticated Moneybird document-recognition routes", () => {
     const input = await fixture();
     const wrongBody = JSON.stringify({ filename: "synthetic.png", content_type: "application/pdf", content_base64: toBase64(input.bytes) });
     const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json({ id: "987654321", reference: "CCDOC-" + input.sourceHash, state: "new", attachments: [] }, { status: 201 }))
       .mockResolvedValueOnce(Response.json({ id: "55" }))
