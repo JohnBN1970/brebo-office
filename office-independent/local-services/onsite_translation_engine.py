@@ -91,20 +91,6 @@ NEGATION_RE = re.compile("|".join(f"(?:{pattern})" for pattern in NEGATION_PATTE
 def negation_signature(text):
     return [match.group().casefold() for match in NEGATION_RE.finditer(text)]
 
-NEGATION_PATTERNS = (
-    r"\bnot\b", r"\bno\b", r"\bnever\b", r"\bwithout\b",
-    r"\bniet\b", r"\bgeen\b", r"\bnooit\b", r"\bzonder\b",
-    r"\bnie\b", r"\bnigdy\b", r"\bżaden\b", r"\bżadna\b", r"\bżadne\b",
-    r"\bне\b", r"\bні\b", r"\bніколи\b", r"\bжоден\b", r"\bжодна\b",
-    r"\bne\b", r"\bnikdy\b", r"\bžádný\b", r"\bžádná\b",
-    r"\bnu\b", r"\bniciodată\b", r"\bniciun\b", r"\bnicio\b",
-    r"\bdeğil\b", r"\byok\b", r"\basla\b",
-)
-NEGATION_RE = re.compile("|".join(f"(?:{pattern})" for pattern in NEGATION_PATTERNS), re.I)
-
-def negation_signature(text):
-    return [match.group().casefold() for match in NEGATION_RE.finditer(text)]
-
 class LocalTranslator:
     def __init__(self, model_dir, threads):
         model = Path(model_dir).resolve(strict=True)
