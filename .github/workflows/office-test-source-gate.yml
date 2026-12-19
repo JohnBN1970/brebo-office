@@ -148,4 +148,6 @@ jobs:
           ! grep -Fq '$client->automaticTranslate($transcription['"'"'source_text'"'"']' office-independent/bin/office-onsite-language-worker.php
           ! grep -Fq 'automaticTranslate(' office-independent/bin/office-onsite-language-worker.php
           ! grep -Fq 'automaticSpeech(' office-independent/bin/office-onsite-language-worker.php
+          ls -l office-independent/deployment/vps/brebo-office-test-onsite-local-speech.service
+          wc -c office-independent/deployment/vps/brebo-office-test-onsite-local-speech.service
           test -s office-independent/deployment/vps/brebo-office-test-onsite-local-speech.service
