@@ -142,7 +142,8 @@ class ModelRegistry:
         return self.numpy_module
 
     def _large(self):
-        if self.large_path is None or not self.large_path.is_dir():
+        if (self.large_path is None or not self.large_path.is_dir()
+                or not (self.large_path / "model.bin").is_file()):
             return None
         if self._large_model is None:
             with self._large_load_lock:
@@ -172,9 +173,9 @@ class ModelRegistry:
         with self._inference_lock:
             primary = self._transcribe(self._turbo_model, pcm, 1)
             reasons = transcript_reasons(primary["text"])
-            need_second = bool(reasons) or primary["language"] not in LANGUAGES or (
-                primary["language_probability"] < self.confidence_threshold
-            )
+            if primary["language"] not in LANGUAGES:
+                reasons.append("unsupported_language")
+            need_second = bool(reasons) or primary["language_probability"] < self.confidence_threshold
             secondary = None
             if need_second:
                 model = self._large()
@@ -247,7 +248,7 @@ def valid_signature(secret: bytes, method: str, path: str, body: bytes,
     return hmac.compare_digest(expected, signature)
 
 
-class ThreadingUnixHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+class ThreadingUnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     address_family = socket.AF_UNIX
     daemon_threads = True
     allow_reuse_address = True
