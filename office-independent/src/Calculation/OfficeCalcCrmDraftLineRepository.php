@@ -1329,7 +1329,13 @@ final class OfficeCalcCrmDraftLineRepository
                 ||!is_int($externalSource['source_ordinal']??null)
                 ||$externalSource['source_ordinal']<1
                 ||!is_string($externalSource['source_code']??null)
-                ||!is_string($externalSource['memo']??null)))
+                ||!is_string($externalSource['memo']??null)
+                ||!is_string($externalSource['source_unit']??null)
+                ||!is_string($externalSource['source_quantity']??null)
+                ||!is_string($externalSource['source_price']??null)
+                ||!is_string($externalSource['source_cost_per_unit']??null)
+                ||!is_string($externalSource['source_norm']??null)
+                ||!is_string($externalSource['source_minutes']??null)))
                 throw new DomainException('De oorspronkelijke .calc-herkomst van deze regel is beschadigd.');
             require_once __DIR__.'/OfficeCalcComponentAdjustments.php';
             $results[]=[
