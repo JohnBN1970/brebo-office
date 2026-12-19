@@ -32,8 +32,8 @@ Object.entries(configs).forEach(([type,cfg])=>{
  const allowed=(card,target)=>{
   if(!card)return false;
   if(type==='deal'){
-   if(stage(card)==='onhold'&&card.dataset.crmResumeStage)
-    return [card.dataset.crmResumeStage,'lost'].includes(target);
+   if(stage(card)==='onhold')
+    return !!card.dataset.crmResumeStage && [card.dataset.crmResumeStage,'lost'].includes(target);
    if(card.dataset.crmAutoStage==='1')return ['onhold','lost'].includes(target);
   }
   return (cfg.next[stage(card)]||[]).includes(target);
