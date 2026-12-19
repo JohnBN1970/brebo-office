@@ -10,7 +10,7 @@ use InvalidArgumentException;
 final class OnSiteLocalTranslationClient
 {
     private const SOCKET='/run/brebo-office-test-onsite-translation/engine.sock';
-    private const SECRET='/etc/brebo/office-test-onsite-translation.key';
+    private const SECRET='/var/lib/brebo/office-test-onsite-translation/secret.key';
     private const MAX_REQUEST=32768;
     private const MAX_RESPONSE=32768;
 
