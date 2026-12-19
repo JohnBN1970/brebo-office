@@ -485,7 +485,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             rule_content = json.dumps({"schema": "mjop_advice_v1", "classification": "21", "defect_code": "CI-SCHEUR",
                 "material": "Fictief metselwerk", "description": "CI bronmaatregel", "kind": "herstel",
                 "cycle_years": 10, "cycle_basis": "maintenance", "building_year_fallback": False,
-                "unit": "m2", "unit_cost_cents": 12345, "price_year": 2027})
+                "unit": "m2", "unit_cost_cents": 12345, "price_year": 2027, "price_kind": "estimate"})
             rule_hash = sha256(rule_content.encode()).hexdigest()
             db.execute("INSERT INTO office_ai_knowledge_revisions VALUES (?,1,'project','1','inspection','CI onderhoudsregel',?,'Fictieve bron',?,'8','approved','9','2026-12-10')",
                        (rule_id, rule_content, rule_hash))
@@ -500,7 +500,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             matches = {k: v for k, v in advice_query.items() if k != "knowledge_source"}
             status, _, page = request(query=matches, accept="text/html")
             demand(status == 200 and page.count(b"Voorstel bekijken") == 1
-                   and b"CI bronmaatregel" in page and b"Elke 10 jaar" in page and b"Prijspeil 2027" in page
+                   and b"CI bronmaatregel" in page and b"Elke 10 jaar" in page and b"Onderhoudsraming" in page and b"2027" in page
                    and (rule_hash + "#mjop-advice").encode() in page
                    and b"unit_cost_cents" not in page and b"123,45" not in page, "Suggestion missing or unconfirmed cost exposed")
             status, _, page = request(query={**matches, "edit": "new-measure:" + element}, accept="text/html")
@@ -560,6 +560,30 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             demand(status == 200 and not json.loads(body)["maintenance_advice"]["available"],
                    "Applicability confirmation bypassed")
             demand(request(2, query=preview_query)[0] == 404, "Unauthorized knowledge reader can see advice")
+            # Legacy untyped prices remain readable as source evidence but cannot populate MJOP estimates.
+            legacy_rule_id = "c" * 32
+            legacy_rule = json.loads(rule_content)
+            legacy_rule.pop("price_kind")
+            legacy_content = json.dumps(legacy_rule)
+            legacy_hash = sha256(legacy_content.encode()).hexdigest()
+            db.execute("INSERT INTO office_ai_knowledge_revisions VALUES (?,1,'project','1','inspection','CI legacy prijsbron',?,'Fictieve legacy bron',?,'8','approved','9','2026-12-10')",
+                       (legacy_rule_id, legacy_content, legacy_hash))
+            db.commit()
+            legacy_matches = {**matches, "knowledge_source": legacy_rule_id + ":1:" + legacy_hash}
+            status, _, page = request(query=legacy_matches, accept="text/html")
+            demand(status == 200 and b"Oude bronprijs niet geclassificeerd" in page,
+                   "Legacy price is not clearly labelled as unclassified")
+            legacy_preview = {**preview_query, "knowledge_source": legacy_rule_id + ":1:" + legacy_hash}
+            status, _, body = request(query=legacy_preview)
+            demand(status == 200, "Legacy advice preview failed")
+            legacy_advice = json.loads(body)["maintenance_advice"]
+            demand(legacy_advice["unit_cost_cents"] is None and legacy_advice["price_kind"] is None,
+                   "Legacy untyped price was used as a maintenance estimate")
+            legacy_takeover = {**legacy_preview, "advice_takeover": "1", "advice_revision": str(revision_before_advice)}
+            status, _, body = request(query=legacy_takeover)
+            legacy_draft = json.loads(body)["advice_draft_fields"]
+            demand(status == 200 and legacy_draft["unit_cost_euros"] == "" and legacy_draft["source"] == "",
+                   "Legacy untyped price was transferred into a maintenance estimate")
             db.execute("UPDATE office_ai_knowledge_revisions SET status='withdrawn' WHERE knowledge_id=?", (rule_id,))
             db.commit()
             status, _, body = request(query=preview_query)
