@@ -233,17 +233,24 @@ final class OfficeCalculationQuotationDraft
         $db->beginTransaction();
         try {
             $row=self::lockDraftVersion($db,$deal,$quote,$version,$actor);
+            $costEvidence=json_decode($row['cost_json'],true,512,JSON_THROW_ON_ERROR);
+            if (!is_string($costEvidence['source_hash']??null) || !preg_match('/^[a-f0-9]{64}$/D',$costEvidence['source_hash']))
+                throw new DomainException('Een controleerbare calculatiebron is vereist voor AI.');
             self::assertCostSnapshot($db,$row);
             $snapshot=json_decode($row['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
+            if (!is_array($snapshot) || !is_array($snapshot['lines']??null) || !array_is_list($snapshot['lines']))
+                throw new DomainException('Ongeldige offertebron voor AI.');
             if ($row['version_status']==='external_confirmed'||isset($snapshot['commercial_breakdown']))
                 self::assertCommercialSnapshot($db,$row,$snapshot);
             $lines=[];
-            foreach ($snapshot['lines']??[] as $line) {
+            foreach ($snapshot['lines'] as $line) {
+                if (!is_array($line)) throw new DomainException('Ongeldige offertebron voor AI.');
                 // Optional, informational and excluded items must not become promised scope.
                 if (($line['rule_type']??'normal')!=='normal') continue;
                 if (!is_string($line['description']??null) || trim($line['description'])===''
                     || !is_string($line['quantity']??null) || !preg_match('/^(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,4})?$/D',$line['quantity']))
                     throw new DomainException('Ongeldige offertebron voor AI.');
+                if (bccomp($line['quantity'],'0',4)<=0) continue;
                 $lines[]=['description'=>$line['description'],'quantity'=>$line['quantity']];
             }
             $json=json_encode($lines,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
