@@ -44,8 +44,12 @@ final class OfficeCrmOpportunityRepository {
         $stmt->execute([$relationId,$contactId,$title]);
         return (int)$this->db->lastInsertId();
     }
-    public function transition(int $id,string $from,string $to,?int $actorId=null,?array $evaluation=null): bool {
-        if ($id<1 || !OfficeCrmFunnel::canTransition($from,$to)) return false;
+    public function transition(int $id,string $from,string $to,?int $actorId=null,?array $evaluation=null,?string $effectiveFrom=null): bool {
+        $decisionFrom=$effectiveFrom??$from;
+        if ($id<1 || !OfficeCrmFunnel::canTransition($decisionFrom,$to)) return false;
+        if (($from==='onhold'||$to==='onhold') && getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')!=='enabled') {
+            throw new \\DomainException('On hold vereist vastgelegde hervatfase; fasehistorie is niet vrijgegeven.');
+        }
         $recordAward=$to==='won' && getenv('OFFICE_CRM_AWARD_HISTORY_SCHEMA_VERIFIED')==='enabled';
          $recordHistory=getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')==='enabled';
         $recordLoss=$to==='lost' && getenv('OFFICE_CRM_DEAL_EVALUATION_SCHEMA_VERIFIED')==='enabled';
@@ -74,7 +78,7 @@ final class OfficeCrmOpportunityRepository {
                 if ($ok) {
                     if ($recordHistory) {
                         $event=$this->db->prepare('INSERT INTO office_crm_opportunity_stage_events (opportunity_id,actor_operator_id,old_stage,new_stage) VALUES (?,?,?,?)');
-                        $event->execute([$id,$actorId,$from,$to]);
+                        $event->execute([$id,$actorId,$decisionFrom,$to]);
                     }
                     if ($recordAward) {
                     require_once __DIR__.'/OfficeCrmAwardRecorder.php';
