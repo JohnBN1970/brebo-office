@@ -102,6 +102,7 @@ try {
     }
 }
 foreach(['OfficeProjectPlanningReadiness','OfficeProjectKickstartPolicy','OfficeProjectPlanningTakeoffGate'] as $class) require_once dirname(__DIR__).'/src/Project/'.$class.'.php';
+$db->exec('CREATE TABLE office_project_plan_events (id INTEGER PRIMARY KEY,project_id INTEGER,activity_id INTEGER,revision_before INTEGER,revision_after INTEGER,actor_user_id INTEGER,event_type TEXT,before_json TEXT,after_json TEXT)');
 $db->exec('CREATE TABLE office_inzet_project_team(project_id INTEGER,person_id INTEGER)');
 $db->exec('CREATE TABLE office_inzet_people(id INTEGER,active INTEGER)');
 $db->exec('CREATE TABLE office_calc_work_budget_baselines(id INTEGER,acceptance_transfer_id INTEGER,locked_at TEXT)');
