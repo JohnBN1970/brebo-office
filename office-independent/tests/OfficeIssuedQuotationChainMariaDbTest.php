@@ -96,6 +96,7 @@ function dealHttp(string $office, PDO $db, int $deal, string $dsn): Closure
         };
         [$page, $headers] = $send(null, '');
         check(str_contains($headers[0], ' 200 '), 'Authenticated Deal form');
+        check(preg_match('/^Referrer-Policy: same-origin\s*$/mi', implode("\n", $headers))===1, 'Quotation form preserves same-origin browser context');
         if ($form===null) return $page;
         check(preg_match('/name="csrf" value="([a-f0-9]{64})"/', $page, $csrf)===1,
             'Deal CSRF field: '.mb_substr(trim(strip_tags($page)),0,1600));
@@ -232,6 +233,8 @@ $http(8, ['action'=>'approve_quotation','quotation_id'=>$quotation,'quotation_ve
 $http(7, array_replace($priceForm, ['term_schedule'=>'80% Onvolledig']), 409, '100%');
 $http(7, $priceForm, 303, 'tab=offertes');
 $http(7, $priceForm, 409, 'Actuele conceptofferte');
+$preview=$http(7, ['action'=>'preview_quotation_pdf','quotation_id'=>$quotation,'quotation_version'=>2], 200, 'Content-Type: application/pdf');
+check(str_starts_with($preview,'%PDF-'), 'Priced quotation concept has a real PDF preview');
 $http(7, $approvalForm, 409, 'andere bevoegde medewerker');
 $http(9, $approvalForm, 409, 'bevoegdheid ontbreekt');
 $http(7, $issueForm, 409, 'Offertenummer niet vastgelegd');

@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 header('Cache-Control: no-store, private');
-// Native same-origin .calc form POST must retain its true Origin; never send a cross-site Referer.
-header('Referrer-Policy: '.(($_GET['tab']??null)==='calculaties' ? 'same-origin' : 'no-referrer'));
+// Native calculation and quotation forms retain same-origin context; never send a cross-site Referer.
+header('Referrer-Policy: '.(in_array($_GET['tab']??null,['calculaties','offertes'],true) ? 'same-origin' : 'no-referrer'));
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
