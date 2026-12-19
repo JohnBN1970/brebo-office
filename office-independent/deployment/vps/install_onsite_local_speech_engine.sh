@@ -9,7 +9,7 @@ if [[ $# != 4 ]]; then
   exit 2
 fi
 [[ "$(id -u)" -eq 0 ]] || { echo "Run as root"; exit 2; }
-for bin in realpath sha256sum find cp install python3 systemctl systemd-run openssl journalctl; do
+for bin in realpath sha256sum find cp install python3 systemctl systemd-run openssl journalctl useradd getent id; do
   command -v "$bin" >/dev/null || { echo "Missing required command: $bin"; exit 2; }
 done
 
@@ -30,6 +30,11 @@ getent group "$GROUP" >/dev/null || { echo "Missing service group $GROUP"; exit 
 if ! id "$USER" >/dev/null 2>&1; then
   useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --gid "$GROUP" "$USER"
 fi
+PASSWD_ENTRY="$(getent passwd "$USER")"
+IFS=: read -r account _ uid _ _ home shell <<< "$PASSWD_ENTRY"
+[[ "$account" == "$USER" && "$uid" -gt 0 && "$home" == "/nonexistent" && "$shell" == "/usr/sbin/nologin" ]] || {
+  echo "Speech account must be a non-root, no-home, no-login system identity"; exit 2;
+}
 id -Gn "$USER" | tr ' ' '\n' | grep -Fxq "$GROUP" || {
   echo "Dedicated speech account must belong to $GROUP"; exit 2;
 }
