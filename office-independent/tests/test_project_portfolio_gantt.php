@@ -99,7 +99,7 @@ $compact=OfficeProjectPortfolioGantt::renderCompact([
 checkGantt(str_contains($compact,'W53')&&str_contains($compact,'2027'),'ISO year boundary');
 checkGantt(str_contains($compact,'x1="28.571" x2="28.571"'),'weekly standline fractional position');
 checkGantt(str_contains($compact,'<rect x="0" y="9" width="100" height="14"/>'),'clipped inclusive weekly dates');
-checkGantt(str_contains($compact,'overall-bar overall-red'),'critical source shown');
+checkGantt(str_contains($compact,'overall-gray')&&str_contains($compact,'&lt;unsafe&gt;'),'unknown progress stays gray while registered risk detail remains visible and escaped');
 checkGantt(str_contains($compact,'Project &lt;compact&gt;')&&!str_contains($compact,'<unsafe>'),'safe text');
 checkGantt(str_contains($compact,'Planning nog niet beschikbaar'),'missing source visible');
 checkGantt(str_contains($compact,'<td>1,0</td><td>0,0</td><td>—</td><td>2,0</td>'),'zero and unknown capacity distinct');
@@ -138,4 +138,37 @@ checkGantt(str_contains($interactive,"event.target.closest('a,details,button,inp
 checkGantt(str_contains($interactive,'event.detail===0')&&str_contains($interactive,'event.preventDefault()'),'keyboard activation is not intercepted by row selection');
 checkGantt(str_contains($interactive,"pointer.type==='touch'")&&str_contains($interactive,'window.location.assign(target.dataset.projectUrl)'),'touch and double-click open the selected project');
 checkGantt(str_contains($interactive,'href="/office-test/projecten/detail?id=7"'),'compact project row keeps a direct project link');
+$progressBoard=OfficeProjectPortfolioGantt::renderCompact([
+ ['id'=>41,'title'=>'Voortgang aantoonbaar','status'=>'active','planned_start'=>'2026-01-01','planned_end'=>'2029-12-31',
+  'progress_summary'=>['available'=>true,'actual_percent'=>62.5,'planned_percent'=>50.0,'delta_percent_points'=>12.5,
+    'observed_at'=>'2026-12-19 10:00:00','color'=>'darkgreen','reason'=>'Voor op lineaire kalenderreferentie']],
+ ['id'=>42,'title'=>'Einddatum verstreken','status'=>'active','planned_start'=>'2025-01-01','planned_end'=>'2025-12-31',
+  'progress_summary'=>['available'=>false,'color'=>'purple','reason'=>'Einddatum aantoonbaar verstreken']],
+ ['id'=>43,'title'=>'Geen voortgangsbewijs','status'=>'active','planned_start'=>'2026-01-01','planned_end'=>'2029-12-31',
+  'progress_summary'=>['available'=>false,'color'=>'gray','reason'=>'Voortgangsbewijs ontbreekt']],
+],'/office-test',$fourYearWindow);
+checkGantt(str_contains($progressBoard,'overall-darkgreen'),'BREBO dark green means verified ahead of linear calendar reference');
+checkGantt(str_contains($progressBoard,'overall-purple'),'BREBO purple remains the overdue/behind state');
+checkGantt(str_contains($progressBoard,'overall-gray'),'unknown progress remains gray');
+checkGantt(str_contains($progressBoard,'Werkelijk 62,5%')&&str_contains($progressBoard,'kalenderreferentie 50,0%'),'show actual and planned progress separately');
+checkGantt(str_contains($progressBoard,'procentpunt'),'show variance in percentage points');
+checkGantt(str_contains($progressBoard,'class="overall-actual-progress"'),'show actual progress as an inner progress bar');
+checkGantt(str_contains($progressBoard,'Voortgang niet beschikbaar'),'do not invent missing percentages');
+$completedEarlyBoard=OfficeProjectPortfolioGantt::renderCompact([
+ ['id'=>45,'title'=>'Werk aantoonbaar op tijd afgerond','status'=>'active','planned_start'=>'2025-01-01','planned_end'=>'2025-12-31',
+  'progress_summary'=>['available'=>true,'actual_percent'=>100.0,'planned_percent'=>100.0,'delta_percent_points'=>0.0,
+    'all_done'=>true,'overdue'=>false,'observed_at'=>'2025-12-20 10:00:00','color'=>'darkgreen','reason'=>'Alle werkpakketten aantoonbaar tijdig afgerond']],
+],'/office-test',$fourYearWindow);
+preg_match('/<tr class="overall-project-row" data-project-url="[^"]*id=45".*?<\/tr>/s',$completedEarlyBoard,$completedEarlyRow);
+checkGantt(isset($completedEarlyRow[0])&&str_contains($completedEarlyRow[0],'overall-darkgreen')
+  &&!str_contains($completedEarlyRow[0],'overall-purple'),
+  'verified early completion is not relabelled overdue after the planned end date');
+$octoberWindow=OfficeProjectPortfolioGantt::window(['from'=>'2026-10-05','range'=>'4'],$today);
+$pastProgressEndpoint=OfficeProjectPortfolioGantt::renderCompact([
+ ['id'=>44,'title'=>'Voortgang voor zichtvenster','status'=>'active','planned_start'=>'2026-01-01','planned_end'=>'2026-12-31',
+  'progress_summary'=>['available'=>true,'actual_percent'=>50.0,'planned_percent'=>48.0,'delta_percent_points'=>2.0,
+    'observed_at'=>'2026-12-19 10:00:00','color'=>'darkgreen','reason'=>'Voor op lineaire kalenderreferentie']],
+],'/office-test',$octoberWindow);
+checkGantt(!str_contains($pastProgressEndpoint,'class="overall-actual-progress"'),
+  'progress endpoint before visible window must not be redrawn across the visible fragment');
 echo "OVERALL_PLANNING_RENDER_TEST_OK\n";
