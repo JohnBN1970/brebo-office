@@ -127,4 +127,11 @@ $interactive=OfficeProjectPortfolioGantt::renderCompact($projects,'/office-test'
 checkGantt(str_contains($interactive,'<script nonce="test-nonce">') && str_contains($interactive,"addEventListener('dblclick'"),'CSP protected row navigation');
 checkGantt(str_contains($interactive,'event.detail === 0') && str_contains($interactive,'event.preventDefault()'),'preserve keyboard row selection');
 checkGantt(str_contains($interactive,"event.target.closest('a,details,button,input,select,textarea')"),'normal project name and timeline links are not intercepted');
+
+$interactive=OfficeProjectPortfolioGantt::renderCompact($projects,'/office-test',$window,null,false,'fixture-nonce');
+checkGantt(str_contains($interactive,'<script nonce="fixture-nonce">'),'row interaction script is bound to the page CSP nonce');
+checkGantt(str_contains($interactive,"event.target.closest('a,details,button,input,select,textarea')"),'project-name and timeline links are not intercepted by row selection');
+checkGantt(str_contains($interactive,'event.detail===0')&&str_contains($interactive,'event.preventDefault()'),'keyboard activation is not intercepted by row selection');
+checkGantt(str_contains($interactive,"pointer.type==='touch'")&&str_contains($interactive,'window.location.assign(target.dataset.projectUrl)'),'touch and double-click open the selected project');
+checkGantt(str_contains($interactive,'href="/office-test/projecten/detail?id=21"'),'compact project row keeps a direct project link');
 echo "OVERALL_PLANNING_RENDER_TEST_OK\n";
