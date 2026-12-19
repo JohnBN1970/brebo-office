@@ -225,8 +225,11 @@ SQL);
             $reject(fn()=>OfficeCalcExternalHistoryStore::confirmedWorkbench($db,$activated['draft_id'],2,$right2),'workbench_unauthorized');
             $q2=OfficeCalculationQuotationDraft::create($db,2,$activated['draft_id'],$activated['version_no'],1);
             $ok($q2>0&&(int)$db->query('SELECT COUNT(*) FROM office_calc_crm_drafts WHERE opportunity_id=2')->fetchColumn()===1,'new_deal_existing_quote_path');
-            $reject(fn()=>$import($sale),'repeat_upload_cannot_replace_active_source');
-            $ok((int)$db->query('SELECT COUNT(*) FROM office_calc_crm_drafts WHERE opportunity_id=2')->fetchColumn()===1,'repeat_upload_no_duplicate_identity');
+            $repeat=$import($sale);
+            $ok($repeat['status']==='already_registered'&&$repeat['draft_id']===$activated['draft_id'],
+                'repeat_upload_after_quote_is_idempotent');
+            $ok((int)$db->query('SELECT COUNT(*) FROM office_calc_crm_drafts WHERE opportunity_id=2')->fetchColumn()===1,
+                'repeat_upload_no_duplicate_identity');
         } finally {$cleanup($root);}
     } finally {foreach($prior as $key=>$value)putenv($value===false?$key:$key.'='.$value);}
 }
