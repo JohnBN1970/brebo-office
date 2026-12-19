@@ -69,6 +69,7 @@ foreach([['price_year'=>''],['cycle_years'=>''],['price_kind'=>''],['price_kind'
     catch(InvalidArgumentException $e){$check(true,'Invalid rule rejected');}
 }
 $check($service->workspace(1,1,['knowledge_project'=>'10'])['can_create']===true,'Create right exposed only for authorized project.');
+$reject(fn()=>$service->materialSources(1,1,20,'construction','EPDM'),'Material catalogue selection cannot cross the building/project link.');
 $materials=$service->materialSources(1,1,10,'construction','EPDM');
 $check(count($materials)===1 && $materials[0]['unit']==='m2' && $materials[0]['net_price']==='12.34'
     && $materials[0]['valid_from']==='2026-01-01','Only current reviewed EUR material price with exact unit and source receipt is offered.');
