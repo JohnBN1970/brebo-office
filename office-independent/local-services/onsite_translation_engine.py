@@ -68,8 +68,9 @@ def measurement_signature(text):
 
 def read_secret(path):
     info = os.stat(path, follow_symlinks=False)
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise RuntimeError("HMAC secret must be a private regular file owned by the service account")
+    if (not stat.S_ISREG(info.st_mode) or info.st_gid != os.getgid()
+            or info.st_uid not in (0, os.getuid()) or info.st_mode & 0o027):
+        raise RuntimeError("HMAC secret must be root/service-owned, group-readable only by the OnSite language group")
     secret = Path(path).read_bytes().strip()
     if len(secret) < 32:
         raise RuntimeError("HMAC secret must contain at least 32 bytes")
