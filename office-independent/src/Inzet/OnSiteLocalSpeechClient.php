@@ -16,20 +16,21 @@ final class OnSiteLocalSpeechClient
     public static function enabled(): bool {
         $secret=getenv('OFFICE_TEST_ONSITE_LOCAL_SPEECH_HMAC_SECRET');
         return OnSiteEmployeeLanguageClient::automaticEnabled()
-            && getenv('OFFICE_TEST_ONSITE_LOCAL_SPEECH_ENABLED')==='enabled'
-            && function_exists('curl_init')&&defined('CURLOPT_UNIX_SOCKET_PATH')
-            && is_string($secret)&&preg_match('/^[a-f0-9]{64}$/D',$secret)===1;
+            && getenv('OFFICE_TEST_ONSITE_LOCAL_SPEECH_ENABLED')==='enabled';
     }
 
     /** Returns only a transcript proposal; measurements and model disagreements remain uncertain. */
     public function transcribe(string $encoded): array {
         if(!self::enabled())throw new RuntimeException('local_speech_disabled');
+        $secret=(string)getenv('OFFICE_TEST_ONSITE_LOCAL_SPEECH_HMAC_SECRET');
+        if(!function_exists('curl_init')||!defined('CURLOPT_UNIX_SOCKET_PATH')
+            ||!preg_match('/^[a-f0-9]{64}$/D',$secret))
+            throw new RuntimeException('local_speech_transport_not_configured');
         $encoded=OnSiteEmployeeLanguageClient::wave($encoded);
         $body=json_encode(['contract'=>'onsite-local-speech-v1','audio_base64'=>$encoded],
             JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
         if(strlen($body)>1300000)throw new InvalidArgumentException('local_speech_request_too_large');
 
-        $secret=(string)getenv('OFFICE_TEST_ONSITE_LOCAL_SPEECH_HMAC_SECRET');
         $bytes=random_bytes(16);$bytes[6]=chr((ord($bytes[6])&15)|64);$bytes[8]=chr((ord($bytes[8])&63)|128);
         $requestId=vsprintf('%s%s-%s-%s-%s-%s%s%s',str_split(bin2hex($bytes),4));
         $timestamp=(string)time();
@@ -85,7 +86,10 @@ final class OnSiteLocalSpeechClient
             ||!is_numeric($result['language_probability']??null)
             ||(float)$result['language_probability']<0||(float)$result['language_probability']>1
             ||!is_bool($result['review_required']??null)
+            ||!is_bool($result['second_read']??null)
             ||!is_array($result['review_reasons']??null)||!array_is_list($result['review_reasons'])
+            ||count($result['review_reasons'])>8
+            ||array_diff($result['review_reasons'],['empty_transcript','numeric_content','construction_or_measurement_term','unsupported_language','model_language_disagreement','model_transcript_disagreement','second_model_low_language_confidence','second_model_unavailable'])
             ||($result['status']==='uncertain'&&!$result['review_required'])
             ||($result['status']==='transcribed'&&$result['review_required']))
             throw new RuntimeException('local_speech_invalid_response');
@@ -117,7 +121,8 @@ final class OnSiteLocalSpeechClient
             'source_text'=>$transcription['source_text'],
             'detected_languages'=>$transcription['detected_languages'],
             'target_language'=>$target,
-            'translated_text'=>$status==='translated'?($translation['translated_text']??null):null,
+            'translated_text'=>$status==='translated'&&is_string($translation['translated_text']??null)
+                ?$translation['translated_text']:null,
             'status'=>$status,
             'human_review_required'=>true,
         ];
