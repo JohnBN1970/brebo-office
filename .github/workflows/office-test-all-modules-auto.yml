@@ -5,6 +5,12 @@ on:
   push:
     branches: [develop, 'feature/**', 'fix/**']
   workflow_dispatch:
+    inputs:
+      deploy_accounting_acceptance:
+        description: "Deploy the isolated read-only Moneybird acceptance worker"
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -703,7 +709,7 @@ jobs:
     name: Office-test deployment and acceptance
     environment: office-test
     needs: validate
-    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
+    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -817,7 +823,7 @@ jobs:
   vps_deploy:
     name: Office-test VPS release
     needs: validate
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
     environment: office-test-vps
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -876,4 +882,63 @@ jobs:
           echo GOVERNANCE_READONLY_DIAGNOSTICS_START
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/office_test_vps -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" \
             'bash -se' < scripts/deployment/check_office_test_governance_readiness.sh
-
+  accounting_acceptance:
+    name: Deploy isolated Moneybird accounting acceptance and prove TEST-2026-001
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.deploy_accounting_acceptance == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: integration-api
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCOUNTING_ACCEPTANCE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      MONEYBIRD_ACCESS_TOKEN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ACCESS_TOKEN }}
+      MONEYBIRD_ADMINISTRATION_ID: ${{ secrets.MONEYBIRD_ACCEPTANCE_ADMINISTRATION_ID }}
+      BREBO_SHARED_SECRET: ${{ secrets.BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: integration-api/package-lock.json
+      - name: Validate isolated acceptance credentials and URL
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID MONEYBIRD_ACCESS_TOKEN MONEYBIRD_ADMINISTRATION_ID BREBO_SHARED_SECRET; do
+            [[ -n "${!name:-}" ]] || { echo "::error::Missing required acceptance configuration: $name"; exit 2; }
+          done
+          [[ "$MONEYBIRD_ADMINISTRATION_ID" =~ ^[0-9]+$ ]]
+          [[ "$BREBO_SHARED_SECRET" =~ ^.{24,}$ ]]
+          echo "ACCOUNTING_ACCEPTANCE_CONFIGURATION=PASS"
+      - name: Install locked dependencies and validate the Worker
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Deploy the dedicated read-only acceptance Worker
+        id: deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          deploy_output="$(npx wrangler deploy --config wrangler.accounting-acceptance.jsonc \
+            --var "MONEYBIRD_ADMINISTRATION_ID:$MONEYBIRD_ADMINISTRATION_ID" \
+            --var "MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED:enabled" 2>&1)"
+          printf '%s\n' "$deploy_output"
+          worker_url="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' <<< "$deploy_output" | head -n 1)"
+          [[ -n "$worker_url" ]] || { echo "::error::Wrangler did not return a workers.dev URL."; exit 3; }
+          printf '%s' "$MONEYBIRD_ACCESS_TOKEN" | npx wrangler secret put MONEYBIRD_ACCESS_TOKEN --config wrangler.accounting-acceptance.jsonc
+          printf '%s' "$BREBO_SHARED_SECRET" | npx wrangler secret put BREBO_SHARED_SECRET --config wrangler.accounting-acceptance.jsonc
+          echo "worker_url=$worker_url" >> "$GITHUB_OUTPUT"
+          echo "ACCOUNTING_ACCEPTANCE_WORKER_DEPLOYED=1"
+      - name: Read back and verify the saved test invoice
+        env:
+          BREBO_ACCOUNTING_ACCEPTANCE_URL: ${{ steps.deploy.outputs.worker_url }}
+          BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET: ${{ env.BREBO_SHARED_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/accounting-acceptance-probe.mjs
