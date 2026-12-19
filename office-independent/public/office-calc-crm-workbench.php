@@ -158,7 +158,7 @@ try {
                 $label=$source['status']==='external_confirmed'?'Bevestigde bronbasis':'Historische bronrevisie · niet actief';
                 echo '<tr><td>Revisie '.$e($source['version_no']).'</td><td>'.$e($source['modified_at_utc']).'</td><td>'.$e($label).'</td><td><code>'.$e(substr((string)$source['source_sha256'],0,12)).'</code></td><td>';
                 if(!empty($source['can_promote'])){
-                    echo '<form method="post" action="'.$workbenchUrl.'"><input type="hidden" name="action" value="promote_external_revision">'
+                    echo '<form method="post" action="'.$workbenchUrl.'?draft_id='.$draft.'"><input type="hidden" name="action" value="promote_external_revision">'
                         .'<input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$e($externalCsrf).'">'
                         .'<input type="hidden" name="source_version_id" value="'.(int)$source['version_id'].'">'
                         .'<input type="hidden" name="expected_revision" value="'.$e($externalExpectedRevision).'">'
