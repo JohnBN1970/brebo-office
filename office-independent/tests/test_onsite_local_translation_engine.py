@@ -38,7 +38,7 @@ class LocalTranslationServiceTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def request(self, text="okno 1200 mm", target="nl", nonce=None):
+    def request(self, text="okno 1200 mm", target="nl", nonce=None, source=None):
         timestamp = int(time.time())
         nonce = nonce or os.urandom(16).hex()
         payload = f"{timestamp}\n{nonce}\n{target}\n{text}".encode()
