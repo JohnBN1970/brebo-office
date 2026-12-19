@@ -2,6 +2,11 @@ name: Deploy CompanyControl accounting acceptance worker
 
 on:
   workflow_dispatch:
+    inputs:
+      worker_url:
+        description: "Exact workers.dev URL of the isolated acceptance worker"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -24,6 +29,7 @@ jobs:
       MONEYBIRD_ACCESS_TOKEN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ACCESS_TOKEN }}
       MONEYBIRD_ADMINISTRATION_ID: ${{ secrets.MONEYBIRD_ACCEPTANCE_ADMINISTRATION_ID }}
       BREBO_SHARED_SECRET: ${{ secrets.BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET }}
+      WORKER_URL: ${{ inputs.worker_url }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -37,6 +43,7 @@ jobs:
           done
           [[ "$MONEYBIRD_ADMINISTRATION_ID" =~ ^[0-9]+$ ]]
           [[ "$BREBO_SHARED_SECRET" =~ ^.{24,}$ ]]
+          [[ "$WORKER_URL" =~ ^https://[a-zA-Z0-9.-]+\.workers\.dev/?$ ]]
           echo "ACCEPTANCE_CREDENTIALS_PRESENT=1"
 
       - name: Setup Node
@@ -68,7 +75,7 @@ jobs:
           node --input-type=module <<'NODE'
           import { createHash, createHmac, randomUUID } from "node:crypto";
 
-          const baseUrl = "https://brebo-companycontrol-accounting-acceptance.${{ secrets.CLOUDFLARE_WORKERS_SUBDOMAIN }}.workers.dev";
+          const baseUrl = process.env.WORKER_URL.replace(/\/$/, "");
           const path = "/v1/accounting/provider/snapshot";
           const secret = process.env.BREBO_SHARED_SECRET;
           const timestamp = Math.floor(Date.now() / 1000).toString();
