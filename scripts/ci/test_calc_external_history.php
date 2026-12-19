@@ -142,7 +142,7 @@ function exerciseExternalCalcHistory(PDO $db,int $draft,int $actor):void
 
         $q=$db->prepare('SELECT version_id FROM office_calc_external_version_sources WHERE calculation_id=? ORDER BY modified_at_utc');
         $q->execute([$native]);$chronology=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
-        $expect($chronology===[$older['version_id'],$first['version_id']],'source_dates_not_version_numbers_define_history');
+        $expect($chronology===[$older['version_id'],$first['version_id'],$later['version_id']],'source_dates_not_version_numbers_define_history');
         $state=$audit->state($draft);
         $expect((int)$state['version']['id']===$active&&$state['lines']===$before['lines']
             &&\Brebo\Office\Crm\OfficeOrderNumbers::calculation($db,$draft)===$number,'active_workbench_and_number_unchanged');
