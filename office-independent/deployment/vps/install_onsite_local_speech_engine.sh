@@ -4,8 +4,15 @@
 set -euo pipefail
 umask 077
 
-if [[ $# != 4 ]]; then
+MODE=install
+if [[ "${1:-}" == "--smoke-only" ]]; then MODE=smoke; fi
+if [[ "$MODE" == install && $# != 4 ]]; then
   echo "Usage: $0 TURBO_MODEL_DIR LARGE_V3_MODEL_DIR EXISTING_WHISPER_VENV SYNTHETIC_FIXTURE_DIR" >&2
+  echo "       $0 --smoke-only SYNTHETIC_FIXTURE_DIR" >&2
+  exit 2
+fi
+if [[ "$MODE" == smoke && $# != 2 ]]; then
+  echo "Usage: $0 --smoke-only SYNTHETIC_FIXTURE_DIR" >&2
   exit 2
 fi
 [[ "$(id -u)" -eq 0 ]] || { echo "Run as root"; exit 2; }
@@ -18,24 +25,61 @@ LARGE="$(realpath -e -- "$2")"
 SOURCE_VENV="$(realpath -e -- "$3")"
 FIXTURES="$(realpath -e -- "$4")"
 GROUP=brebo-office-test-language
-USER=brebo-office-test-language
+SERVICE_USER=brebo-office-test-speech
 APP=/opt/brebo-office-test-onsite-speech
 DATA=/var/lib/brebo/office-test-onsite-speech
 MODELS="$DATA/models"
 ENV_FILE=/etc/brebo/office-test-onsite-local-speech.env
 UNIT=/etc/systemd/system/brebo-office-test-onsite-local-speech.service
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+SOCKET=/run/brebo-office-test-onsite-speech/engine.sock
+
+wait_for_socket() {
+  for attempt in {1..90}; do
+    if [[ -S "$SOCKET" ]]; then return 0; fi
+    if ! systemctl is-active --quiet brebo-office-test-onsite-local-speech.service; then
+      journalctl -u brebo-office-test-onsite-local-speech.service -n 60 --no-pager
+      return 1
+    fi
+    sleep 2
+  done
+  echo "Timed out waiting for the local speech Unix socket" >&2
+  journalctl -u brebo-office-test-onsite-local-speech.service -n 60 --no-pager
+  return 1
+}
+
+run_smoke() {
+  local fixture_dir="$1"
+  if ! systemd-run --wait --pipe --collect \
+    -p EnvironmentFile="$ENV_FILE" \
+    -p NoNewPrivileges=yes \
+    "$APP/venv/bin/python" "$APP/onsite_speech_socket_smoke.py" "$fixture_dir" uk-clean.wav; then
+    journalctl -u brebo-office-test-onsite-local-speech.service -n 60 --no-pager
+    return 1
+  fi
+}
 
 getent group "$GROUP" >/dev/null || { echo "Missing service group $GROUP"; exit 2; }
-if ! id "$USER" >/dev/null 2>&1; then
-  useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --gid "$GROUP" "$USER"
+if [[ "$MODE" == smoke ]]; then
+  FIXTURES="$(realpath -e -- "$2")"
+  [[ -s "$FIXTURES/manifest.json" && -s "$ENV_FILE" && -s "$UNIT" ]] || {
+    echo "Existing local speech installation or synthetic manifest is missing"; exit 2;
+  }
+  systemctl start brebo-office-test-onsite-local-speech.service
+  wait_for_socket
+  run_smoke "$FIXTURES"
+  echo "LOCAL_SYNTHETIC_SOCKET_SMOKE=PASS"
+  exit 0
 fi
-PASSWD_ENTRY="$(getent passwd "$USER")"
+if ! id "$SERVICE_USER" >/dev/null 2>&1; then
+  useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --gid "$GROUP" "$SERVICE_USER"
+fi
+PASSWD_ENTRY="$(getent passwd "$SERVICE_USER")"
 IFS=: read -r account _ uid _ _ home shell <<< "$PASSWD_ENTRY"
-[[ "$account" == "$USER" && "$uid" -gt 0 && "$home" == "/nonexistent" && "$shell" == "/usr/sbin/nologin" ]] || {
+[[ "$account" == "$SERVICE_USER" && "$uid" -gt 0 && "$home" == "/nonexistent" && "$shell" == "/usr/sbin/nologin" ]] || {
   echo "Speech account must be a non-root, no-home, no-login system identity"; exit 2;
 }
-id -Gn "$USER" | tr ' ' '\n' | grep -Fxq "$GROUP" || {
+id -Gn "$SERVICE_USER" | tr ' ' '\n' | grep -Fxq "$GROUP" || {
   echo "Dedicated speech account must belong to $GROUP"; exit 2;
 }
 [[ -x "$SOURCE_VENV/bin/python" && -x "$SOURCE_VENV/bin/pip" ]] || {
@@ -138,10 +182,7 @@ unset SECRET
 install -m 0644 "$SCRIPT_DIR/brebo-office-test-onsite-local-speech.service" "$UNIT"
 systemctl daemon-reload
 systemctl start brebo-office-test-onsite-local-speech.service
-if ! systemctl is-active --quiet brebo-office-test-onsite-local-speech.service; then
-  journalctl -u brebo-office-test-onsite-local-speech.service -n 60 --no-pager
-  exit 1
-fi
+wait_for_socket
 
 echo "LOCAL_ENGINE=ACTIVE"
 echo "BOOT_ENABLE=NO"
@@ -149,13 +190,6 @@ echo "EMPLOYEE_ROUTING=UNCHANGED_AND_DISABLED"
 echo "MODEL_TURBO_SHA256=e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
 echo "MODEL_LARGE_V3_SHA256=69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1"
 
-if ! systemd-run --wait --pipe --collect \
-  -p EnvironmentFile="$ENV_FILE" \
-  -p NoNewPrivileges=yes \
-  "$APP/venv/bin/python" "$APP/onsite_speech_socket_smoke.py" "$FIXTURES" uk-clean.wav; then
-  journalctl -u brebo-office-test-onsite-local-speech.service -n 60 --no-pager
-  exit 1
-fi
-
+run_smoke "$FIXTURES"
 echo "LOCAL_SYNTHETIC_SOCKET_SMOKE=PASS"
 echo "No employee audio was submitted. No paid API was called."
