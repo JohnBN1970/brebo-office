@@ -154,4 +154,12 @@ checkGantt(str_contains($progressBoard,'Werkelijk 62,5%')&&str_contains($progres
 checkGantt(str_contains($progressBoard,'procentpunt'),'show variance in percentage points');
 checkGantt(str_contains($progressBoard,'class="overall-actual-progress"'),'show actual progress as an inner progress bar');
 checkGantt(str_contains($progressBoard,'Voortgang niet beschikbaar'),'do not invent missing percentages');
+$octoberWindow=OfficeProjectPortfolioGantt::window(['from'=>'2026-10-05','range'=>'4'],$today);
+$pastProgressEndpoint=OfficeProjectPortfolioGantt::renderCompact([
+ ['id'=>44,'title'=>'Voortgang voor zichtvenster','status'=>'active','planned_start'=>'2026-01-01','planned_end'=>'2026-12-31',
+  'progress_summary'=>['available'=>true,'actual_percent'=>50.0,'planned_percent'=>48.0,'delta_percent_points'=>2.0,
+    'observed_at'=>'2026-12-19 10:00:00','color'=>'darkgreen','reason'=>'Voor op lineaire kalenderreferentie']],
+],'/office-test',$octoberWindow);
+checkGantt(!str_contains($pastProgressEndpoint,'class="overall-actual-progress"'),
+  'progress endpoint before visible window must not be redrawn across the visible fragment');
 echo "OVERALL_PLANNING_RENDER_TEST_OK\n";
