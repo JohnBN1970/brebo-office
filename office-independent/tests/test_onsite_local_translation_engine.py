@@ -121,6 +121,13 @@ class LocalTranslationServiceTests(unittest.TestCase):
             number_signature("Install twenty one panels.", "en"),
             number_signature("Monteer 20 panelen.", "nl")
         )
+        self.assertTrue(
+            negations_preserved(
+                "Żadna część nie pasuje. Nie montować.",
+                "Geen onderdeel past. Monteren.",
+                "pl", "nl"
+            ) is False
+        )
         self.assertNotEqual(
             number_signature("Install twenty-one panels.", "en"),
             number_signature("Monteer 20 panelen.", "nl")
