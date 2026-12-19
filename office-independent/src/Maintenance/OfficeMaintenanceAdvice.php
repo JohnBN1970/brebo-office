@@ -12,6 +12,8 @@ require_once __DIR__.'/OfficeMaintenanceInput.php';
  */
 final class OfficeMaintenanceAdvice
 {
+    public const PRICE_KINDS = ['estimate'=>'Onderhoudsraming','cost'=>'Kostprijs','offer'=>'Offerteprijs','actual'=>'Werkelijk gerealiseerde kosten'];
+
     /** A deliberately small versioned contract, not an official norm or a second catalogue. */
     public static function rule(array $source): ?array
     {
@@ -33,6 +35,9 @@ final class OfficeMaintenanceAdvice
         if (($price===null)!==($priceYear===null)
             || ($price!==null&&(!is_int($price)||$price<=0||$price>OfficeMaintenanceInput::MAX_CENTS
                 ||!is_int($priceYear)||$priceYear<1900||$priceYear>2260))) throw new DomainException('Ongeldige bronraming of prijspeil.');
+        if (array_key_exists('price_kind',$r) && ($price===null || !is_string($r['price_kind']) || !array_key_exists($r['price_kind'],self::PRICE_KINDS))) {
+            throw new DomainException('Ongeldige herkomstsoort van de bronprijs.');
+        }
         $r['unit_cost_cents']=$price;$r['price_year']=$priceYear;
         return $r;
     }
@@ -112,8 +117,13 @@ final class OfficeMaintenanceAdvice
         } else $result['warnings'][]='Geen bekend onderhoudsjaar of technische uiterste termijn: geen planjaar afgeleid.';
         if ($r['cycle_years']>0&&$result['reference_year']===null) $result['warnings'][]='Onderhoudscyclus niet doorgerekend wegens ontbrekend referentiejaar.';
         if ($result['condition']===null) $result['warnings'][]='Conditie is niet bevestigd; geen normscore afgeleid.';
-        if ($r['unit_cost_cents']!==null&&$r['price_year']===$dossier['settings']['price_year']) $result['unit_cost_cents']=$r['unit_cost_cents'];
-        else $result['warnings'][]='Geen passende bronraming op het dossierprijspeil; bepaal de raming afzonderlijk.';
+        $priceKind=$r['price_kind']??null;
+        if ($priceKind!==null) $result['warnings'][]='Herkomstsoort bronprijs: '.self::PRICE_KINDS[$priceKind].'.';
+        if ($priceKind!==null && $priceKind!=='estimate') {
+            $result['warnings'][]='Historische prijs is bewijsmateriaal, geen vrijgegeven onderhoudsraming. Bepaal de raming afzonderlijk.';
+        } elseif ($r['unit_cost_cents']!==null&&$r['price_year']===$dossier['settings']['price_year']) {
+            $result['unit_cost_cents']=$r['unit_cost_cents'];
+        } else $result['warnings'][]='Geen passende bronraming op het dossierprijspeil; bepaal de raming afzonderlijk.';
         $result['warnings'][]='Hoeveelheid, btw, factoren en definitieve maatregel blijven te bevestigen in het bestaande formulier.';
         $result['calculated']=true;
         return $result;
