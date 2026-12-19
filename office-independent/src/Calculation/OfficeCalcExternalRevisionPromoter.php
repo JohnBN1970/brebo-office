@@ -246,7 +246,7 @@ final class OfficeCalcExternalRevisionPromoter
         $this->db->beginTransaction();
         try{
             $lock=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
-            $q=$this->db->prepare('SELECT d.id,d.opportunity_id,d.project_id,d.calculation_id,c.id AS native_id,c.status AS calculation_status
+            $q=$this->db->prepare('SELECT d.id,d.opportunity_id,d.crm_revision,d.project_id,d.calculation_id,c.id AS native_id,c.status AS calculation_status
                 FROM office_calc_crm_drafts d JOIN office_calc_calculations oc ON oc.id=d.calculation_id
                 JOIN calculations c ON c.office_calculation_id=oc.id
                 WHERE d.id=?'.$lock);
@@ -289,8 +289,23 @@ final class OfficeCalcExternalRevisionPromoter
                 &&($review['revision']['modified_at_utc']??null)===$source['modified_at_utc']
                 &&($review['revision']['modified_origin']??null)===$source['modified_origin'],
                 'De oorspronkelijke, hashgebonden bronreview is niet beschikbaar.');
+            $dealRevision=$review['deal_revision']??(int)$identity['crm_revision'];
+            $this->require(is_int($dealRevision)&&$dealRevision>0,
+                'De oorspronkelijke Deal-revisie van de bronupload ontbreekt.');
+            $verifiedEmbeddedRevision=null;
+            $verifiedEvidenceJson=$uploads->loadCalcPreviewEvidence((string)$actor,(int)$identity['opportunity_id'],
+                $dealRevision,(string)$review['upload_job_id'],(string)$review['preview_review_sha256'],true,$verifiedEmbeddedRevision);
+            $verifiedEvidence=json_decode($verifiedEvidenceJson,true,32,JSON_THROW_ON_ERROR);
             $structured=($review['contract']??null)==='office-calc-confirmed-external-structure-archive-v1';
             $candidate=$structured?($review['structure_evidence']['native_candidate']??null):($review['candidate']??null);
+            $this->require(is_array($verifiedEvidence)
+                &&($verifiedEvidence['source_sha256']??null)===$source['source_sha256']
+                &&($verifiedEvidence['source_manifest_sha256']??null)===$source['source_manifest_sha256']
+                &&($verifiedEvidence['native_candidate']??null)===$candidate
+                &&(!$structured||$verifiedEvidence===$review['structure_evidence'])
+                &&($verifiedEvidence['import_approved']??null)===false
+                &&($verifiedEvidence['canonical_import_performed']??null)===false,
+                'Het oorspronkelijke .calc-bestand of de volledige bronreview is gewijzigd.');
             $this->require(is_array($candidate)
                 &&($candidate['contract']??null)==='office-calc-access-native-candidate-v1'
                 &&($candidate['mapping_version']??null)===$source['mapping_version']
