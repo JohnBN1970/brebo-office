@@ -236,6 +236,15 @@ SQL);
             $audit2=new OfficeCalcDraftCollaboration($db);
             $token2=static fn():string=>$audit2->token($audit2->state($activated['draft_id']));
             $promoter=new \Brebo\Office\Calculation\OfficeCalcExternalRevisionPromoter($db);
+            $sourcePackage=$dir.'/package/source.calc';$sourceBytes=file_get_contents($sourcePackage);
+            file_put_contents($sourcePackage,$sourceBytes.'tampered');
+            $beforePromotionVersions=(int)$db->query('SELECT COUNT(*) FROM calculation_versions')->fetchColumn();
+            $reject(fn()=>$promoter->promote($activated['draft_id'],1,$activated['version_id'],$token2(),$right2,$uploads),
+                'changed_original_calc_package_blocks_native_promotion');
+            $ok((int)$db->query('SELECT COUNT(*) FROM calculation_versions')->fetchColumn()===$beforePromotionVersions
+                &&$audit2->state($activated['draft_id'])['version']['status']==='external_confirmed',
+                'tampered_source_promotion_rolls_back_without_active_version_change');
+            file_put_contents($sourcePackage,$sourceBytes);
             $promoted=$promoter->promote($activated['draft_id'],1,$activated['version_id'],$token2(),$right2,$uploads);
             $state2=$audit2->state($activated['draft_id']);
             $ok($promoted['status']==='native_revision_created'&&$promoted['version_no']>$activated['version_no']
