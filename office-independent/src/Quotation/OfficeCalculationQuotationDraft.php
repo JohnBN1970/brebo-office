@@ -298,19 +298,42 @@ final class OfficeCalculationQuotationDraft
         return ['snapshot_sha256'=>$source['snapshot_sha256'],'text'=>$text];
     }
 
+    /** Explicitly reviewed prose only. Commercial data and other sections remain unchanged. */
+    public static function reviewAiCustomerText(PDO $db,int $deal,int $quote,int $version,int $actor,
+        string $expectedHash,array $reviewed,bool $confirmed): int
+    {
+        if (!self::customerAiAvailable() || !$confirmed || !preg_match('/^[a-f0-9]{64}$/D',$expectedHash)
+            || count($reviewed)!==2 || !isset($reviewed['introduction'],$reviewed['scope'])
+            || count(self::customerText($reviewed))!==2)
+            throw new DomainException('Beoordeel en bevestig beide voorgestelde tekstonderdelen.');
+        return self::setSalePrice($db,$deal,$quote,$version,$actor,null,null,$reviewed,false,$expectedHash);
+    }
+
     /** Each commercial change creates a new quotation version; cost snapshot stays byte-identical. */
-    public static function setSalePrice(PDO $db,int $dealId,int $quotationId,int $version,int $actor,string $price,?string $termInput=null,?array $customerText=null,bool $generateCustomerText=false): int
+    public static function setSalePrice(PDO $db,int $dealId,int $quotationId,int $version,int $actor,?string $price,?string $termInput=null,?array $customerText=null,bool $generateCustomerText=false,?string $expectedSnapshotHash=null): int
     {
         if (min($dealId,$quotationId,$version,$actor)<1 || $db->inTransaction()
-            || !preg_match('/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D',$price)) {
+            || ($price!==null && !preg_match('/^(?:0|[1-9][0-9]{0,9})(?:\\.[0-9]{1,2})?$/D',$price))
+            || ($price===null && ($expectedSnapshotHash===null || $customerText===null || $termInput!==null || $generateCustomerText))) {
             throw new DomainException('Ongeldige commerciële verkoopprijs.');
         }
-        $cents=(int)bcmul($price,'100',0);
+        $textOnly=$price===null;
         $db->beginTransaction();
         try {
             $row=self::lockDraftVersion($db,$dealId,$quotationId,$version,$actor);
             $snapshot=json_decode($row['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
             if (!is_array($snapshot)) throw new DomainException('Ongeldige offerteversie.');
+            if ($expectedSnapshotHash!==null && !hash_equals((string)$row['snapshot_sha256'],$expectedSnapshotHash))
+                throw new DomainException('De offerteversie is gewijzigd.');
+            if ($textOnly) {
+                $price=$snapshot['commercial_sale_price_ex_vat']??null;
+                if (!is_string($price) || !preg_match('/^(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,2})?$/D',$price)
+                    || !is_int($snapshot['amount_ex_vat_cents']??null)
+                    || (int)bcmul($price,'100',0)!==$snapshot['amount_ex_vat_cents']
+                    || (string)$snapshot['amount_ex_vat_cents']!==(string)$row['amount_ex_vat_cents'])
+                    throw new DomainException('De bestaande verkoopprijs is niet bevestigd.');
+            }
+            $cents=(int)bcmul($price,'100',0);
             self::assertCostSnapshot($db,$row);
             if ($row['version_status']==='external_confirmed'||isset($snapshot['commercial_breakdown'])) {
                 self::assertCommercialSnapshot($db, $row, $snapshot);
@@ -318,15 +341,18 @@ final class OfficeCalculationQuotationDraft
                     throw new DomainException('Pas de commerciële correctie in de calculatie aan en vernieuw daarna dit offerteconcept.');
                 }
             }
-            $snapshot['commercial_sale_price_ex_vat']=bcadd($price,'0',2);
-            // Acceptance and project transfer read this exact integer-cents field from the issued snapshot.
-            $snapshot['amount_ex_vat_cents']=$cents;
+            if (!$textOnly) {
+                $snapshot['commercial_sale_price_ex_vat']=bcadd($price,'0',2);
+                // Acceptance and project transfer read this exact integer-cents field from the issued snapshot.
+                $snapshot['amount_ex_vat_cents']=$cents;
+            }
             if ($termInput !== null) {
                 $schedule = OfficeQuotationTermSchedule::parse($termInput);
                 if ($schedule) $snapshot['term_schedule'] = $schedule;
                 else unset($snapshot['term_schedule']);
             }
             if ($customerText!==null) {
+                if ($textOnly) $customerText=array_replace($snapshot['customer_text']??[],$customerText);
                 $text=$generateCustomerText?self::initialCustomerText($snapshot,$customerText):self::customerText($customerText);
                 if ($text) $snapshot['customer_text']=$text;
                 else unset($snapshot['customer_text']);
