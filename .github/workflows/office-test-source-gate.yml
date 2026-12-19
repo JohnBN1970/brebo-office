@@ -131,5 +131,10 @@ jobs:
           grep -Fq 'chmod 0600 "$LOCK_FILE"' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           ! grep -Fq '/tmp/onsite-local-speech-requirements.lock' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           grep -Fq 'Benchmark venv must not be group/world writable' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          grep -Fq 'find "$SOURCE_VENV" -xdev ! -uid 0 -print -quit' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          grep -Fq 'done < <(find "$SOURCE_VENV" -xdev -type l -print0)' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          grep -Fq 'Benchmark executable and resolved target must be root-owned executable files' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          grep -Fq 'Resolved benchmark Python interpreter must be a root-owned executable' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          grep -Fq '"$SOURCE_VENV/bin/python" -m pip freeze --all' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           grep -Fxq 'TimeoutStartSec=660' office-independent/deployment/vps/brebo-office-test-onsite-language.service
           test -s office-independent/deployment/vps/brebo-office-test-onsite-local-speech.service
