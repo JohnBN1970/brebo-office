@@ -119,7 +119,7 @@ final class OfficeMaintenanceKnowledge
         foreach($rows as $row){
             if(($row['currency']??null)!=='EUR'||!is_string($row['unit']??null)||trim($row['unit'])===''
                 ||!is_string($row['source_sha256']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['source_sha256'])
-                ||!is_int((int)($row['import_id']??0))||(int)$row['import_id']<1
+                ||(int)($row['import_id']??0)<1
                 ||!is_string($row['valid_from']??null)||!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D',$row['valid_from'])
                 ||!is_string($row['net_price']??null)||!preg_match('/^[0-9]{1,15}(?:\\.[0-9]{1,4})?$/D',$row['net_price'])
                 ||bccomp($row['net_price'],'0',4)<=0||trim((string)($row['reviewed_at']??''))==='')continue;
@@ -176,6 +176,7 @@ final class OfficeMaintenanceKnowledge
         $result['can_create']=$this->canCreate($actor,$building,$projectId,$domain);
         $result['catalogue']=$this->catalogue($actor,$building,$projectId,$domain,$target);
         $result['price_created']=$priceCreated==='1';
+        $result['material_search']=$materialSearch;$result['material_browse']=$materialBrowse==='1';
         $result['can_read_materials']=(new \\Brebo\\Office\\Materials\\OfficeMaterialAccess($this->db))->allows((string)$actor,'read');
         if($domain==='construction'&&$result['can_create']&&$result['can_read_materials']&&$materialBrowse==='1')
             $result['material_sources']=$this->materialSources($actor,$building,$projectId,$domain,$materialSearch);
