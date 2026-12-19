@@ -53,6 +53,15 @@ class LocalTranslationServiceTests(unittest.TestCase):
     def test_auth_accepts_valid_request(self):
         self.server._auth(self.request())
 
+    def test_auth_accepts_explicit_source_language(self):
+        self.server._auth(self.request(source="pl"))
+
+    def test_source_language_is_bound_to_signature(self):
+        request = self.request(source="pl")
+        request["source_language"] = "uk"
+        with self.assertRaises(PermissionError):
+            self.server._auth(request)
+
     def test_auth_rejects_replayed_nonce(self):
         request = self.request()
         self.server._auth(request)
