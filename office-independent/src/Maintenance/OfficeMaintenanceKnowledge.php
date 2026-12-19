@@ -192,18 +192,41 @@ final class OfficeMaintenanceKnowledge
         return $result;
     }
 
+    /** Re-resolve every approved material evidence revision against its exact reviewed import row. */
+    private function verifiedPriceEvidence(array $row):?array
+    {
+        try{$e=json_decode((string)($row['content']??''),true,32,JSON_THROW_ON_ERROR);}catch(\\JsonException){return null;}
+        if(!is_array($e)||($e['schema']??null)!=='mjop_price_evidence_v1'||($e['price_kind']??null)!=='cost'
+            ||($e['source_type']??null)!=='reviewed_material_catalog')return null;
+        $reader=new \\Brebo\\Office\\Materials\\MaterialCatalogReadModel($this->db);
+        $source=$reader->reviewedPriceById((int)($e['supplier_article_id']??0),(int)($e['price_id']??0),(int)($e['import_id']??0));
+        if(!is_array($source))return null;
+        foreach(['supplier','article_code','description','unit','currency','net_price','valid_from','source_sha256','reviewed_at'] as $field){
+            if(!is_string($e[$field]??null)||!is_string($source[$field]??null)||$e[$field]!==$source[$field])return null;
+        }
+        if(($e['valid_until']??null)!==($source['valid_until']??null))return null;
+        $expected='office:material-price:article:'.$source['supplier_article_id'].':price:'.$source['price_id']
+            .':import:'.$source['import_id'].':sha256:'.$source['source_sha256'];
+        if(!is_string($row['source_reference']??null)||!hash_equals($expected,$row['source_reference']))return null;
+        return $e;
+    }
+
     /** At most 100 current approved sources, as in the existing knowledge store. */
     public function catalogue(int $actor,int $building,int $project,string $domain,?array $target=null): array
     {
         $this->authorize($actor,$building,$project,$domain);
-        $rows=$this->store->approved((string)$actor,'project',(string)$project,$domain);
-        return array_map(static fn(array $row):array=>[
-            'id'=>$row['knowledge_id'],'revision'=>(int)$row['revision'],
-            'title'=>$row['title'],'source'=>$row['source_reference'],
-            'domain'=>$row['domain_code'],'sha256'=>$row['content_sha256'],
-        ] + (($e=json_decode((string)$row['content'],true))&&($e['schema']??null)==='mjop_price_evidence_v1'
-            ? ['price_evidence'=>array_intersect_key($e,array_flip(['supplier','article_code','description','unit','currency','net_price','valid_from','price_id','import_id','price_kind']))] : [])
-          + ($target===null ? [] : ['suggestion'=>OfficeMaintenanceAdvice::suggestion($target,$row)]),$rows);
+        $rows=$this->store->approved((string)$actor,'project',(string)$project,$domain);$result=[];
+        foreach($rows as $row){
+            $decoded=json_decode((string)$row['content'],true);
+            $e=is_array($decoded)&&($decoded['schema']??null)==='mjop_price_evidence_v1'?$this->verifiedPriceEvidence($row):null;
+            if(is_array($decoded)&&($decoded['schema']??null)==='mjop_price_evidence_v1'&&$e===null)continue;
+            $item=['id'=>$row['knowledge_id'],'revision'=>(int)$row['revision'],'title'=>$row['title'],
+                'source'=>$row['source_reference'],'domain'=>$row['domain_code'],'sha256'=>$row['content_sha256']];
+            if($e!==null)$item['price_evidence']=array_intersect_key($e,array_flip(['supplier','article_code','description','unit','currency','net_price','valid_from','price_id','import_id','price_kind']));
+            if($target!==null)$item['suggestion']=OfficeMaintenanceAdvice::suggestion($target,$row);
+            $result[]=$item;
+        }
+        return $result;
     }
 
     /** Exact selected current revisions; stale, withdrawn or cross-project knowledge fails closed. */
@@ -221,6 +244,9 @@ final class OfficeMaintenanceKnowledge
         }
         $rows=(new OfficeAiKnowledgeContext($this->store))->select((string)$actor,(string)$project,$domain,$ids);
         foreach ($rows as &$row) {
+            $decoded=json_decode((string)$row['content'],true);
+            if(is_array($decoded)&&($decoded['schema']??null)==='mjop_price_evidence_v1'&&$this->verifiedPriceEvidence($row)===null)
+                throw new DomainException('Dit prijsbewijs komt niet meer overeen met de exacte beoordeelde materiaalbron.');
             $hash=hash('sha256',$row['content']);
             if ($row['revision']!==$revisions[$row['id']][0] || !hash_equals($revisions[$row['id']][1],$hash)) {
                 throw new DomainException('Kennisbron gewijzigd; kies de actuele goedgekeurde revisie.');
