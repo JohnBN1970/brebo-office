@@ -105,6 +105,11 @@ $db->exec("UPDATE office_ai_knowledge_revisions SET status='approved',approved_b
 $approvedEvidence=array_values(array_filter($service->catalogue(1,1,10,'construction'),static fn(array $row):bool=>$row['id']===$priceDraftId));
 $check(count($approvedEvidence)===1 && isset($approvedEvidence[0]['price_evidence']) && !isset($approvedEvidence[0]['suggestion']),
     'Approved price evidence remains historical and is not an MJOP suggestion after the article price is superseded.');
+$approvedEvidenceToken=$priceDraftId.':1:'.$approvedEvidence[0]['sha256'];
+$selectedEvidence=$service->workspace(1,1,['knowledge_project'=>'10','knowledge_domain'=>'construction','knowledge_source'=>$approvedEvidenceToken]);
+$check(($selectedEvidence['selected']['id']??null)===$priceDraftId,
+    'Approved material price evidence can be opened from its exact source revision and hash.');
+
 $db->exec("UPDATE brebo_article_price SET net_price='99.00' WHERE id=1");
 $check(array_values(array_filter($service->catalogue(1,1,10,'construction'),static fn(array $row):bool=>$row['id']===$priceDraftId))===[],
     'Approved price evidence is hidden if its material row no longer matches the reviewed import receipt.');
