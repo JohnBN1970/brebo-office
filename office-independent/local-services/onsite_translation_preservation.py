@@ -92,10 +92,9 @@ def negation_signature(text, language):
     if language == "tr":
         value = re.sub(r"\bhiç\s+kimse\b", " kimse ", value)
     markers = [words[word] for word in re.findall(r"\b\w+\b", value) if word in words]
-    # Polish, Ukrainian, Czech and Romanian commonly use negative concord:
-    # a negative pronoun plus a negative particle expresses one semantic negation.
-    if language in {"pl", "uk", "cs", "ro"} and "none" in markers:
-        markers = [marker for marker in markers if marker != "not"]
+    # Do not collapse negative concord globally: a later independent
+    # prohibition may contain a second negation. Ambiguous concord is sent
+    # to human review rather than silently suppressing a safety signal.
     return markers
 
 
