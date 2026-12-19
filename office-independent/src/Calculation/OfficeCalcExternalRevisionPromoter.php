@@ -261,7 +261,15 @@ final class OfficeCalcExternalRevisionPromoter
                 'De oorspronkelijke, hashgebonden bronreview is niet beschikbaar.');
             $structured=($review['contract']??null)==='office-calc-confirmed-external-structure-archive-v1';
             $candidate=$structured?($review['structure_evidence']['native_candidate']??null):($review['candidate']??null);
-            $this->require(is_array($candidate),'De bron bevat geen bevestigde native kandidaatgegevens.');
+            $this->require(is_array($candidate)
+                &&($candidate['contract']??null)==='office-calc-access-native-candidate-v1'
+                &&($candidate['mapping_version']??null)===$source['mapping_version']
+                &&($candidate['rate_scope']??null)==='file_level_candidate_only'
+                &&is_array($candidate['pairs']??null)&&is_array($candidate['source_totals']??null),
+                'De bron bevat geen bevestigde native kandidaatgegevens.');
+            foreach(['source_identity_verified','source_rule_semantics_verified','commercial_reconciled',
+                'canonical_import_performed','import_approved'] as $gate)
+                $this->require(($candidate[$gate]??null)===false,'De bronreview claimt een niet-uitgevoerde verificatiestap.');
             if($structured){
                 $this->require(($review['mapping_complete']??null)===false
                     &&($review['archive_only']??null)===true&&($review['structure_archive_confirmed']??null)===true
