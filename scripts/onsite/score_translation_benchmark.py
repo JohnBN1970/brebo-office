@@ -21,7 +21,8 @@ def chrf(reference, hypothesis, max_order=6, beta=2.0):
         overlap = sum((ref & hyp).values())
         p = overlap / sum(hyp.values()) if hyp else 0.0
         r = overlap / sum(ref.values()) if ref else 0.0
-        if p + r:
+        if ref or hyp:
+            # Keep zero-overlap orders; skip only orders unavailable on both sides.
             precisions.append(p)
             recalls.append(r)
     if not precisions or not recalls:
