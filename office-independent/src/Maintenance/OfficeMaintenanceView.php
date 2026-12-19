@@ -365,12 +365,12 @@ final class OfficeMaintenanceView
                     if(!empty($k['material_error']))$h.='<p class="mjop-note" role="status">'.self::h($k['material_error']).'</p>';
                     $sources=$k['material_sources']??[];
                     if($sources){
-                        $h.='<div class="mjop-table-wrap"><table class="mjop-table"><thead><tr><th>Leverancier / artikel</th><th>Omschrijving</th><th>Eenheid</th><th>EUR / EH</th><th>Ingangsdatum</th><th>Importrevisie</th><th>Actie</th></tr></thead><tbody>';
+                        $h.='<div class="mjop-table-wrap"><table class="mjop-table"><thead><tr><th>Leverancier / artikel</th><th>Omschrijving</th><th>Eenheid</th><th>EUR / EH excl. btw</th><th>Ingangsdatum</th><th>Importrevisie</th><th>Actie</th></tr></thead><tbody>';
                         foreach($sources as $source){
                             $url=self::url($c,['tab'=>'inspection','knowledge_project'=>$k['project'],'knowledge_domain'=>'construction',
                                 'material_browse'=>'1','material_search'=>$k['material_search']??'','material_source'=>$source['token']]);
                             $h.='<tr><td>'.self::h($source['supplier'].' · '.$source['article_code']).'</td><td>'.self::h($source['description']).'</td>'
-                                .'<td>'.self::h($source['unit']).'</td><td>€ '.self::h($source['net_price']).'</td><td>'.self::h($source['valid_from']).'</td><td>'.(int)$source['import_id'].'</td>'
+                                .'<td>'.self::h($source['unit']).'</td><td>€ '.self::h(str_replace('.',',',(string)$source['net_price'])).'</td><td>'.self::h($source['valid_from']).'</td><td>'.(int)$source['import_id'].'</td>'
                                 .'<td><a class="mjop-button mjop-button-secondary" href="'.self::h($url).'#mjop-material-price-evidence">Selecteer prijsbewijs</a></td></tr>';
                         }
                         $h.='</tbody></table></div><p class="mjop-note">Maximaal 50 actuele beoordeelde EUR-prijzen per zoekopdracht.</p>';
@@ -424,7 +424,7 @@ final class OfficeMaintenanceView
                 $h.='<h3>Prijsbewijs · '.self::h($selected['title']).'</h3><p>Revisie '.(int)$selected['revision'].' · Bron: '.self::h($selected['source']).'</p>'
                     .OfficeMaintenanceReport::table(['Brongegeven','Vastgelegde waarde'],[
                         ['Leverancier',$evidence['supplier']??''],['Artikelcode',$evidence['article_code']??''],['Omschrijving',$evidence['description']??''],
-                        ['Eenheid',$evidence['unit']??''],['Kostprijs excl. btw',($evidence['currency']??'').' '.($evidence['net_price']??'')],
+                        ['Eenheid',$evidence['unit']??''],['Kostprijs excl. btw',($evidence['currency']??'').' '.str_replace('.',',',(string)($evidence['net_price']??''))],
                         ['Geldig vanaf',$evidence['valid_from']??''],['Prijs-ID',$evidence['price_id']??''],['Importrevisie',$evidence['import_id']??''],
                         ['Bronhash',$evidence['source_sha256']??'']])
                     .'<p class="mjop-note">Dit is een goedgekeurd historisch materiaalprijsbewijs, geen onderhoudsraming. Het bedrag wordt niet door de MJOP-adviesfunctie overgenomen.</p>'
