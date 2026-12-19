@@ -17,6 +17,12 @@ final class OfficeCrmOpportunityRepository {
         $filter=$openOnly?self::OPEN_FILTER:"(o.status='open' OR (o.status IN ('closed','won') AND o.stage IN ('won','lost')))";
         $stmt=$this->db->query("SELECT o.id,o.relation_id,o.title AS name,o.stage,o.next_action,DATE(o.next_action_at) AS due_date,r.display_name AS relation_name FROM office_crm_opportunities o JOIN office_crm_relations r ON r.id=o.relation_id WHERE ".$filter." ORDER BY o.next_action_at IS NULL,o.next_action_at,o.id LIMIT 500");
         $items=$stmt->fetchAll(PDO::FETCH_ASSOC);
+        // Derive Intake/Calculatie/Offerte from actual artifacts. Manual terminal states remain explicit.
+        if (getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
+            && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
+            require_once __DIR__.'/OfficeCrmOpportunityProgress.php';
+            $items=OfficeCrmOpportunityProgress::enrich($this->db,$items);
+        }
         // Resolve only persisted project links, from either accepted transfer path.
         $handoff = new OfficeCrmProjectHandoff($this->db);
         foreach ($items as &$item) {
