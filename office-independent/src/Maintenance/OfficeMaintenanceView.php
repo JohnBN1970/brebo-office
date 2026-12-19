@@ -441,6 +441,7 @@ final class OfficeMaintenanceView
                                 .'<input type="hidden" name="calc_source_hash" value="'.self::h($recipe['reference_source_hash']).'">'
                                 .'<input type="hidden" name="form_complete" value="1"><div class="mjop-form-actions">'
                                 .'<button class="mjop-button" type="submit">Calc-recept als kennisconcept opslaan</button></div></form>';
+                            $h.=$f;
                         }
                     }
                 }
