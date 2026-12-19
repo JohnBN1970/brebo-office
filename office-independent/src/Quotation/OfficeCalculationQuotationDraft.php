@@ -441,6 +441,41 @@ final class OfficeCalculationQuotationDraft
         }
     }
 
+    /** Read-only progress check: verify current cost and commercial source without changing the quote. */
+    public static function sourceIsCurrentForProgress(PDO $db,int $dealId,int $quotationId,int $version,int $actor): bool
+    {
+        if(min($dealId,$quotationId,$version,$actor)<1) return false;
+        try {
+            $q=$db->prepare("SELECT v.snapshot_json,v.snapshot_sha256,b.cost_json,b.cost_sha256,
+                    cv.id AS native_version_id,cv.status AS version_status
+                FROM office_quotations q
+                JOIN office_crm_opportunities o ON o.id=q.opportunity_id AND o.status='open' AND o.relation_id=q.relation_id
+                JOIN office_quotation_versions v ON v.quotation_id=q.id AND v.version=q.version
+                JOIN office_quotation_budget_bindings b ON b.quotation_id=v.quotation_id AND b.quotation_version=v.version
+                  AND b.opportunity_id=q.opportunity_id AND b.calculation_version=q.calculation_version
+                JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=b.opportunity_id AND d.project_id IS NULL
+                JOIN calculations c ON c.office_calculation_id=d.calculation_id AND c.office_project_id IS NULL
+                JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.version_no=b.calculation_version AND cv.status<>'external_history'
+                JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
+                WHERE q.id=? AND q.opportunity_id=? AND q.version=?
+                  AND q.status IN ('draft','approved','sent','accepted','rejected','withdrawn')
+                  AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=a.id))");
+            $q->execute([$actor,$quotationId,$dealId,$version]);
+            $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            if(count($rows)!==1) return false;
+            $row=$rows[0];
+            if(!hash_equals((string)$row['snapshot_sha256'],hash('sha256',(string)$row['snapshot_json']))
+                || !hash_equals((string)$row['cost_sha256'],hash('sha256',(string)$row['cost_json']))) return false;
+            $snapshot=json_decode((string)$row['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
+            if(!is_array($snapshot)) return false;
+            if(isset($snapshot['commercial_breakdown'])) self::assertCommercialSnapshot($db,$row,$snapshot);
+            self::assertCostSnapshot($db,$row);
+            return true;
+        } catch (\\Throwable $e) {
+            return false;
+        }
+    }
+
     private static function lockDraftVersion(PDO $db, int $dealId, int $quotationId, int $version, int $actor): array
     {
         $source = $db->prepare("SELECT v.snapshot_json,v.snapshot_sha256,b.draft_id,b.calculation_version,b.cost_json,b.cost_sha256,
