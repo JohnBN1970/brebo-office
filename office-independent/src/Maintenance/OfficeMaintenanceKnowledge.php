@@ -183,13 +183,18 @@ final class OfficeMaintenanceKnowledge
     }
 
     /** Resolve one recipe from one exact, independently authorized project quotation. */
+    private function resolveCalcRecipeForProject(int $actor,int $project,string $selector,string $instance):array
+    {
+        $point=$this->calcReferenceReader()->readForProject($project,$actor,$selector);
+        $recipe=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::select($point,$instance);
+        return ['point'=>$point,'recipe'=>$recipe,'evidence'=>$this->calcRecipeEvidencePayload($point,$recipe)];
+    }
+
     public function resolveCalcRecipe(int $actor,int $building,int $project,string $domain,string $selector,string $instance):array
     {
         if($domain!=='construction')throw new DomainException('Calc-recepten horen bij het kennisgebied Materialen en bouwtechniek.');
         $this->authorize($actor,$building,$project,$domain);
-        $point=$this->calcReferenceReader()->readForProject($project,$actor,$selector);
-        $recipe=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::select($point,$instance);
-        return ['point'=>$point,'recipe'=>$recipe,'evidence'=>$this->calcRecipeEvidencePayload($point,$recipe)];
+        return $this->resolveCalcRecipeForProject($actor,$project,$selector,$instance);
     }
 
     /** Store only recipe/norm structure and immutable provenance; no historical amounts or quantities. */
@@ -246,22 +251,39 @@ final class OfficeMaintenanceKnowledge
     }
 
     /** Approved recipe evidence is visible only while its exact project quotation and recipe still verify. */
-    private function verifiedCalcRecipeEvidence(array $row,int $actor,int $building,int $project,string $domain):?array
+    private function verifiedCalcRecipeEvidenceForProject(array $row,int $actor,int $project,string $domain):?array
     {
         try{$e=json_decode((string)($row['content']??''),true,64,JSON_THROW_ON_ERROR);}catch(\JsonException){return null;}
         if(!is_array($e)||($e['schema']??null)!=='mjop_calc_recipe_evidence_v1'
             ||($e['source_type']??null)!=='approved_calc_recipe'||($e['project_id']??null)!==$project
-            ||!is_string($e['selector']??null)||!is_string($e['recipe_instance_id']??null))return null;
-        try{
-            $resolved=$this->resolveCalcRecipe($actor,$building,$project,$domain,$e['selector'],$e['recipe_instance_id']);
-            $fresh=$resolved['evidence'];
-        }catch(\Throwable){return null;}
+            ||!is_string($e['selector']??null)||!is_string($e['recipe_instance_id']??null)||$domain!=='construction')return null;
+        try{$fresh=$this->resolveCalcRecipeForProject($actor,$project,$e['selector'],$e['recipe_instance_id'])['evidence'];}
+        catch(\Throwable){return null;}
         if(json_encode($fresh,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)!==json_encode($e,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE))return null;
         $expected='office:calc-approved-recipe:project:'.$project.':quotation:'.$fresh['quotation_id']
             .':version:'.$fresh['quotation_version'].':recipe:'.$fresh['recipe_instance_id']
             .':recipe-sha256:'.$fresh['recipe_snapshot_sha256'].':source-sha256:'.$fresh['quotation_source_sha256'];
         $reference=$row['source_reference']??$row['source']??null;
         return is_string($reference)&&hash_equals($expected,$reference)?$e:null;
+    }
+
+    private function verifiedCalcRecipeEvidence(array $row,int $actor,int $building,int $project,string $domain):?array
+    {
+        try{$this->authorize($actor,$building,$project,$domain);}catch(\Throwable){return null;}
+        return $this->verifiedCalcRecipeEvidenceForProject($row,$actor,$project,$domain);
+    }
+
+    /** Shared knowledge readers use this at the storage boundary before exposing source content. */
+    public function isKnowledgeEvidenceReadable(string $actor,string $type,string $scope,string $domain,array $row):bool
+    {
+        if($type!=='project'||!preg_match('/^[1-9][0-9]{0,18}$/D',$scope)||(string)(int)$scope!==$scope)return false;
+        try{$content=json_decode((string)($row['content']??''),true,64,JSON_THROW_ON_ERROR);}catch(\JsonException){return true;}
+        if(!is_array($content))return true;
+        if(($content['schema']??null)==='mjop_price_evidence_v1')
+            return $this->verifiedPriceEvidence($row)!==null;
+        if(($content['schema']??null)==='mjop_calc_recipe_evidence_v1')
+            return $this->verifiedCalcRecipeEvidenceForProject($row,(int)$actor,(int)$scope,$domain)!==null;
+        return true;
     }
 
     public function workspace(int $actor,int $building,array $query,?array $target=null): array
