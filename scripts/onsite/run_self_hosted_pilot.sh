@@ -45,13 +45,18 @@ echo "BENCHMARK_DIR=$OUT"
 # All CPU-heavy work is contained in a transient systemd unit. No system
 # packages, persistent services, firewall changes or live Office writes.
 systemd-run --wait --pipe --collect \
-  -p CPUQuota=150% -p MemoryHigh=4G -p MemoryMax=5G \
+  -p CPUQuota=100% -p MemoryHigh=4G -p MemoryMax=5G -p MemorySwapMax=0 \
   -p Nice=15 -p IOWeight=20 -p TasksMax=128 \
+  -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p ProtectSystem=strict \
+  -p ProtectHome=yes -p PrivateDevices=yes -p RestrictSUIDSGID=yes \
+  -p 'InaccessiblePaths=-/etc/brebo -/srv/brebo' -p "ReadWritePaths=$OUT" \
   -p RuntimeMaxSec=5400 \
   /bin/bash -s -- "$SCRIPTS" "$SYNTH" "$OUT" "$HUMAN" <<'RUN'
 set -euo pipefail
 umask 077
 SCRIPTS="$1"; SYNTH="$2"; OUT="$3"; HUMAN="$4"
+mkdir -p "$OUT/tmp" "$OUT/cache"
+export TMPDIR="$OUT/tmp" XDG_CACHE_HOME="$OUT/cache" PIP_CACHE_DIR="$OUT/pip-cache"
 export HF_HOME="$OUT/hf-cache" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1
 export PYTHONNOUSERSITE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2
 python3 -m venv "$OUT/venv"
