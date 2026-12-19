@@ -32,19 +32,22 @@ try{
     $localSpeech=new OnSiteLocalSpeechClient();
     $provider=static function(string $kind,string $value,string $target,?string $hint=null)use($client,$localSpeech):array{
         if($kind==='speech'&&OnSiteLocalSpeechClient::enabled()){
-            // Local Whisper owns transcription; the existing text route temporarily
-            // owns translation until the separate local-translation pilot passes.
+            // Fully-local policy: never send a local Whisper transcript to the
+            // external translation provider. Until the local MADLAD adapter is
+            // installed, retain the transcript as an explicit review item.
             $transcription=$localSpeech->transcribe($value);
-            if($transcription['status']!=='transcribed'){
-                return [
-                    'status'=>'uncertain','source_text'=>$transcription['source_text'],
-                    'detected_languages'=>$transcription['detected_languages'],
-                    'target_language'=>$target,'translated_text'=>null,
-                    'human_review_required'=>true,
-                ];
-            }
-            $translation=$client->automaticTranslate($transcription['source_text'],$target);
-            return OnSiteLocalSpeechClient::translatedResult($transcription,$translation,$target);
+            return [
+                'status'=>'uncertain',
+                'source_text'=>$transcription['source_text'],
+                'detected_languages'=>$transcription['detected_languages'],
+                'target_language'=>$target,
+                'translated_text'=>null,
+                'human_review_required'=>true,
+                'review_reasons'=>array_values(array_unique(array_merge(
+                    $transcription['review_reasons']??[],
+                    ['local_translation_not_ready']
+                ))),
+            ];
         }
         return $kind==='speech'
             ?$client->automaticSpeech($value,$target,$hint)
