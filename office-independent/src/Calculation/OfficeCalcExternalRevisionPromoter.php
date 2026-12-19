@@ -345,10 +345,10 @@ final class OfficeCalcExternalRevisionPromoter
                         $saved=$row;$saved['id']=$lineId;$saved['version_id']=$targetVersion;$insertedRows[]=$saved;
                         ++$lineCount;
                     }elseif($kind==='nonfinancial_leaf_candidate'){
-                        $description=trim((string)($record['omschrijving']??''));
+                        $description=(string)($record['omschrijving']??'');
                         $memo=(string)($record['memotekst']??'');
-                        if($description===''&&$memo!=='')$description=$memo;
-                        if($description==='')$description='Bronnotitie '.$ordinal;
+                        if(trim($description)===''&&$memo!=='')$description=$memo;
+                        if(trim($description)==='')$description='Bronnotitie '.$ordinal;
                         if(mb_strlen($description)>500)throw new DomainException('Een brontekstregel is langer dan de native omschrijvingslimiet van 500 tekens.');
                         $row=['parent_id'=>null,'sort_order'=>$ordinal*10,'line_type'=>'item','code'=>'M:ext-'.$ordinal,
                             'description'=>$description,'unit'=>trim((string)($record['eenheid']??''))?:'st','quantity'=>'1.0000',
