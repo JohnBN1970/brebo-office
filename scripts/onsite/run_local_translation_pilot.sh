@@ -43,7 +43,7 @@ systemd-run --wait --pipe --collect \
   /bin/bash -s -- "$SCRIPTS" "$OUT" <<'RUN'
 set -euo pipefail
 umask 077
-SCRIPTS="$OUT/scripts"; OUT="$2"; FLEURS_MANIFEST="$OUT/fleurs-source-manifest.json"
+OUT="$2"; SCRIPTS="$OUT/scripts"; FLEURS_MANIFEST="$OUT/fleurs-source-manifest.json"
 mkdir -p "$OUT/tmp" "$OUT/cache" "$OUT/pip-cache"
 export TMPDIR="$OUT/tmp" XDG_CACHE_HOME="$OUT/cache" PIP_CACHE_DIR="$OUT/pip-cache"
 export HF_HOME="$OUT/hf-cache" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1
