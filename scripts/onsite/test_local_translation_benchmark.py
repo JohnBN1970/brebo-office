@@ -83,6 +83,21 @@ class LocalTranslationTests(unittest.TestCase):
                             measurement_signature("3.5 mm"))
         self.assertNotEqual(measurement_signature("1200 mm"),
                             measurement_signature("1200 cm"))
+
+    def test_area_exponent_is_not_counted_as_a_separate_number(self):
+        self.assertEqual(number_signature("1200 m²"), ["1200"])
+        self.assertEqual(number_signature("1200 m2"), ["1200"])
+        self.assertEqual(number_signature("1200m2"), ["1200"])
+        self.assertEqual(measurement_signature("1200 m²"), [("1200", "m2")])
+        self.assertEqual(measurement_signature("1200 m2"), [("1200", "m2")])
+
+    def test_modifier_first_square_units_are_recognized_and_compared(self):
+        self.assertEqual(measurement_signature("3 square meters"), [("3", "m2")])
+        self.assertEqual(measurement_signature("3 square centimetres"), [("3", "cm2")])
+        self.assertEqual(measurement_signature("3 square millimeters"), [("3", "mm2")])
+        self.assertNotEqual(measurement_signature("3 square meters"),
+                            measurement_signature("3 square centimeters"))
+
         self.assertNotEqual(measurement_signature("3.5 cm"),
                             measurement_signature("3.5 mm"))
 
