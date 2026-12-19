@@ -15,8 +15,6 @@ from collections import Counter
 from importlib.metadata import version
 from pathlib import Path
 
-import ctranslate2
-from transformers import T5Tokenizer
 
 NUMBER_RE = re.compile(r"(?<![\w])\d+(?:[.,]\d+)?(?![\w])")
 
@@ -53,6 +51,10 @@ def run(manifest, model_dir, output, threads=2, beam_size=2, limit=None):
         if not 1 <= limit <= len(rows):
             raise ValueError("limit outside manifest")
         rows = rows[:limit]
+
+    # Keep lightweight scoring/unit tests independent from optional ML wheels.
+    import ctranslate2
+    from transformers import T5Tokenizer
 
     source = json.loads((model_dir / "model-source.json").read_text(encoding="utf-8"))
     model_hash = load_model_hash(model_dir)
