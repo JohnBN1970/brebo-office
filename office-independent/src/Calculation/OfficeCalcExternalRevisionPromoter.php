@@ -303,6 +303,9 @@ final class OfficeCalcExternalRevisionPromoter
                 &&($verifiedEvidence['source_manifest_sha256']??null)===$source['source_manifest_sha256']
                 &&($verifiedEvidence['native_candidate']??null)===$candidate
                 &&(!$structured||$verifiedEvidence===$review['structure_evidence'])
+                &&($verifiedEmbeddedRevision===null
+                    ||(($review['revision']['modified_at_utc']??null)===$verifiedEmbeddedRevision['modified_at_utc']
+                        &&($review['revision']['modified_origin']??null)===$verifiedEmbeddedRevision['modified_origin']))
                 &&($verifiedEvidence['import_approved']??null)===false
                 &&($verifiedEvidence['canonical_import_performed']??null)===false,
                 'Het oorspronkelijke .calc-bestand of de volledige bronreview is gewijzigd.');
