@@ -24,13 +24,13 @@ def number_signature(text):
 
 UNIT_RULES = [
     ("mm2", r"mm(?:²|2)|мм(?:²|2)|millimeters?\s*(?:square|squared)|millimetres?\s*(?:square|squared)"),
-    ("cm2", r"cm(?:²|2)|сm(?:²|2)?|centimeters?\s*(?:square|squared)|centimetres?\s*(?:square|squared)"),
-    ("m2", r"m(?:²|2)|meters?\s*(?:square|squared)|metres?\s*(?:square|squared)"),
+    ("cm2", r"cm(?:²|2)|см(?:²|2)|centimeters?\s*(?:square|squared)|centimetres?\s*(?:square|squared)"),
+    ("m2", r"m(?:²|2)|м(?:²|2)|meters?\s*(?:square|squared)|metres?\s*(?:square|squared)"),
     ("mm", r"mm|мм|millimeters?|millimetres?|milimeters?|milimetres?|milimetr(?:y|ů|ów|ow)?|milimet(?:er|ers|re|res|ro|ros|ri)|milimetro(?:s)?|milímetros?|milimetri|міліметр\w*|миллиметр\w*"),
-    ("cm", r"cm|centimeters?|centimetres?|centymetr(?:y|ů|ów|ow)?|centimet(?:er|ers|re|res|ro|ros|ri)|centimetr(?:y|ů|ów|ow)?|centimetro(?:s)?|centímetros?|centimetri|santimet(?:er|re|ri|ro)?|сантиметр\w*"),
+    ("cm", r"cm|см|centimeters?|centimetres?|centymetr(?:y|ů|ów|ow)?|centimet(?:er|ers|re|res|ro|ros|ri)|centimetr(?:y|ů|ów|ow)?|centimetro(?:s)?|centímetros?|centimetri|santimet(?:er|re|ri|ro)?|сантиметр\w*"),
     ("kg", r"kg|кг|kilograms?|kilogram(?:y|ów|ow)?|кілограми|килограмм\w*"),
     ("g", r"g|г|grams?|gram(?:y|ów|ow)?|gramos?"),
-    ("m", r"m|meters?|metres?|metr(?:y|ů|ów|ow)?|met(?:er|ers|re|res|ro|ros)|метр\w*|метри|metri"),
+    ("m", r"m|м|meters?|metres?|metr(?:y|ů|ów|ow)?|met(?:er|ers|re|res|ro|ros)|метр\w*|метри|metri"),
     ("l", r"l|л|lit(?:er|ers|re|res)|litro(?:s)?|litry|літр\w*"),
     ("%", r"%|percent(?:age)?|procent(?:y|ów|ow)?|відсот\w*|процент\w*"),
 ]
