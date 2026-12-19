@@ -36,10 +36,10 @@ systemd-run --wait --pipe --collect \
   -p ProtectHome=yes -p PrivateDevices=yes -p PrivateTmp=yes -p RestrictSUIDSGID=yes \
   -p 'InaccessiblePaths=-/etc/brebo -/srv/brebo' -p "ReadWritePaths=$OUT" \
   -p RuntimeMaxSec=5400 \
-  /bin/bash -s -- "$SCRIPTS" "$FLEURS" "$OUT" <<'RUN'
+  /bin/bash -s -- "$SCRIPTS" "$OUT" <<'RUN'
 set -euo pipefail
 umask 077
-SCRIPTS="$1"; FLEURS_MANIFEST="$OUT/fleurs-source-manifest.json"; OUT="$3"
+SCRIPTS="$1"; OUT="$2"; FLEURS_MANIFEST="$OUT/fleurs-source-manifest.json"
 mkdir -p "$OUT/tmp" "$OUT/cache" "$OUT/pip-cache"
 export TMPDIR="$OUT/tmp" XDG_CACHE_HOME="$OUT/cache" PIP_CACHE_DIR="$OUT/pip-cache"
 export HF_HOME="$OUT/hf-cache" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1
