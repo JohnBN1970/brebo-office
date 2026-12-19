@@ -40,7 +40,7 @@ describe("Moneybird document-recognition adapter", () => {
       duplicate: false,
       attachments: [{ content_type: "application/pdf", size: input.bytes.byteLength }],
     });
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
     expect(String(fetchMock.mock.calls[0]![0])).toContain("/documents/typeless_documents.json?filter=");
     expect(String(fetchMock.mock.calls[0]![0])).toContain("reference%3ACCDOC-");
     expect(String(fetchMock.mock.calls[0]![0])).not.toContain("period%3A");
