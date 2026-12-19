@@ -52,6 +52,7 @@ class LocalTranslationTests(unittest.TestCase):
         self.assertEqual(number_signature("3,5mm"), ["3,5"])
         self.assertEqual(number_signature("1 200 x 1\u00a0250 mm"), ["1200", "1250"])
         self.assertEqual(measurement_signature("1 200 mm"), [("1200", "mm")])
+        self.assertEqual(measurement_signature("1\u00a0200 mm"), [("1200", "mm")])
         self.assertEqual(measurement_signature("1200 mm"), [("1200", "mm")])
 
     def test_chrf_includes_zero_overlap_orders(self):
