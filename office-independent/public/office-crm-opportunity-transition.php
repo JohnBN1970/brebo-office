@@ -395,7 +395,7 @@ if ($method==='POST') {
                 return $_POST[$key];
             };
             $received=str_replace('T',' ',$field('received_at')).':00';
-            (new \Brebo\Office\Crm\OfficeExternalChangeRequestWriter($db))->register($id,(int)$operator->operatorId,$field('requester'),$received,$field('reason'),$field('evidence'),['scope'=>$field('impact_scope'),'cost'=>$field('impact_cost'),'planning'=>$field('impact_planning')]);
+            (new \Brebo\Office\Crm\OfficeExternalChangeRequestWriter($db))->register($id,(int)$operator->operatorId,$field('requester'),$received,$field('reason'),$field('evidence'),['scope'=>$field('impact_scope'),'cost'=>$field('impact_cost'),'planning'=>$field('impact_planning')],(string)$item['stage']);
             $db->commit();
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             $_SESSION['external_change_notice']='Wijzigingsverzoek geregistreerd.';
