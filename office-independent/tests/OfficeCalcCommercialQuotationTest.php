@@ -86,6 +86,10 @@ $reject(fn()=>OfficeCalculationQuotationDraft::approve($db,11,$quote,3,8),'Equal
 $db->exec("UPDATE calculation_lines SET quantity='16.0000',material_unit_cost='62.5000' WHERE id=61");
 // SQLite text fixtures preserve entered scale; restore its original lexical quantity.
 if (!$mysql) $db->exec("UPDATE calculation_lines SET quantity='16' WHERE id=61");
+$previewPdf=OfficeIssuedQuotationPdf::previewDraft($db,11,$quote,3,8);
+$expect(str_starts_with($previewPdf,'%PDF') && str_contains($previewPdf,'CONCEPT-DEAL-11')
+    && str_contains($previewPdf,'1.152,04'),'Authorized current draft produces a non-persistent customer PDF preview');
+$expect((string)$db->query('SELECT status FROM office_quotations')->fetchColumn()==='draft','PDF preview does not approve or issue the quotation');
 OfficeCalculationQuotationDraft::approve($db,11,$quote,3,8);
 $expect((string)$db->query('SELECT status FROM office_quotations')->fetchColumn()==='approved','Second authorized actor approves exact current calculation');
 $render=new ReflectionMethod(OfficeIssuedQuotationPdf::class,'render');

@@ -82,6 +82,38 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='preview_quotation_pdf') {
+        $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
+        $fetchSite=(string)($_SERVER['HTTP_SEC_FETCH_SITE']??'');
+        if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
+            || $item['status']!=='open' || !in_array($item['stage'],['proposal','negotiation'],true)
+            || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
+            || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled'
+            || ($origin!==''&&!hash_equals('https://'.$allowed,$origin))
+            || ($fetchSite!==''&&!in_array($fetchSite,['same-origin','none'],true))) {
+            http_response_code(403);exit('Offertepreview niet beschikbaar.');
+        }
+        $quotationId=filter_var($_POST['quotation_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $quotationVersion=filter_var($_POST['quotation_version']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!is_int($quotationId)||!is_int($quotationVersion)) {http_response_code(400);exit('Ongeldige offerteversie.');}
+        try {
+            require_once dirname(__DIR__).'/src/Quotation/OfficeIssuedQuotationPdf.php';
+            $bytes=\Brebo\Office\Quotation\OfficeIssuedQuotationPdf::previewDraft(
+                $db,$id,$quotationId,$quotationVersion,(int)$operator->operatorId);
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: inline; filename="offerte-concept-deal-'.$id.'-v'.$quotationVersion.'.pdf"');
+            header('Content-Length: '.strlen($bytes));
+            header('Cache-Control: no-store, private');
+            header('X-Robots-Tag: noindex, nofollow, noarchive');
+            echo $bytes;
+            exit;
+        } catch (\DomainException $e) {
+            http_response_code(409);exit($e->getMessage());
+        } catch (\Throwable $e) {
+            error_log('Deal quotation PDF preview failed ('.get_class($e).')');
+            http_response_code(503);exit('PDF-preview tijdelijk niet beschikbaar.');
+        }
+    }
     if ($action==='preview_external_calc') {
         if (!$calcPreviewAccess) {http_response_code(403);exit('Externe calculatieproef niet vrijgegeven.');}
         $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
@@ -1277,7 +1309,8 @@ if ($tab==='offertes') {
                 echo '<p>Prijsregister: '.($issued?'O-nummer geregistreerd':'niet uitgegeven').' · '.($isApproved?'goedgekeurde versie':'geen actuele goedkeuring').'</p>';
 
                 if ($offer['status']==='draft' && $version===(int)$offer['current_version']
-                    && $item['status']==='open' && $operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled') {
+                    && $item['status']==='open' && $operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled'
+                    && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
                     $fields='<input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">'
                         .'<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'">'
                         .'<input type="hidden" name="quotation_version" value="'.$version.'">';
@@ -1320,6 +1353,7 @@ if ($tab==='offertes') {
                         $customerFields.='<label>'.$h($label).'<textarea name="customer_text['.$h($key).']" maxlength="4000" rows="3">'.$h($priceSnapshot['customer_text'][$key]??'').'</textarea></label>';
                     }
                     echo '<form class="office-dossier-form" method="post">'.$fields.'<input type="hidden" name="action" value="set_quotation_sale_price"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required value="'.$h($priceSnapshot['commercial_sale_price_ex_vat']??'').'" placeholder="25000.00"></label><label>Termijnschema (optioneel, samen 100%)<textarea name="term_schedule" placeholder="20% Bij opdracht" maxlength="16000">'.$h(implode("\n",$termLines)).'</textarea></label>'.$customerFields.'<button type="submit" name="generate_customer_text" value="1">Basisoffertetekst opstellen</button><button type="submit">Offerteconcept opslaan als nieuwe versie</button></form>';
+                    echo '<form class="office-dossier-form" method="post">'.$fields.'<input type="hidden" name="action" value="preview_quotation_pdf"><button type="submit">PDF-preview bekijken</button></form>';
                     if ($validCents && (int)$priceCents>0 && in_array($item['stage'],['proposal','negotiation'],true)
                         && !in_array((int)$operator->operatorId,[(int)$offer['quotation_creator'],(int)$offer['version_creator']],true)) {
                         echo '<form class="office-dossier-form" method="post">'.$fields.'<button name="action" value="approve_quotation">Offerteversie goedkeuren</button></form>';
