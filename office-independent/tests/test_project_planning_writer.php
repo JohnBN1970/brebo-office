@@ -152,7 +152,7 @@ $db->prepare("UPDATE office_project_plan_events SET after_json=? WHERE activity_
 $staleProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
 if(($staleProjection[0]['progress_summary']['color']??null)!=='gray')
   throw new RuntimeException('Stale progress must remain gray, never green');
-$db->exec("UPDATE office_project_plan_activities SET ends_at='2026-12-18 16:00:00' WHERE id=2");
+$db->exec("UPDATE office_project_plan_activities SET starts_at='2026-12-17 08:00:00',ends_at='2026-12-18 16:00:00' WHERE id=2");
 $currentEvidence=json_encode(['progress_percent'=>25,'observed_at'=>$observed,'status'=>'in_progress','revision'=>2],JSON_THROW_ON_ERROR);
 $db->prepare("UPDATE office_project_plan_events SET after_json=? WHERE activity_id=2")->execute([$currentEvidence]);
 $lateProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
