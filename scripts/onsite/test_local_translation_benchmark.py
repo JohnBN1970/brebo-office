@@ -2,7 +2,7 @@ import unittest
 
 from prepare_translation_benchmark import build_cases
 from run_madlad_local import number_signature
-from score_translation_benchmark import score
+from score_translation_benchmark import chrf, score
 
 
 LANGS = ("nl", "pl", "uk", "cs", "ro", "tr", "en")
@@ -40,6 +40,12 @@ class LocalTranslationTests(unittest.TestCase):
         self.assertEqual(number_signature("maat 1200 x 1250, 3.5 mm"),
                          ["1200", "1250", "3.5"])
         self.assertNotEqual(number_signature("1200 mm"), number_signature("200 mm"))
+        self.assertEqual(number_signature("1200mm"), ["1200"])
+        self.assertNotEqual(number_signature("1200mm"), number_signature("200mm"))
+        self.assertEqual(number_signature("3,5mm"), ["3,5"])
+
+    def test_chrf_includes_zero_overlap_orders(self):
+        self.assertAlmostEqual(chrf("abcdef", "axxxxx"), 1 / 36, places=6)
 
     def test_score_requires_complete_prediction_set(self):
         manifest = [{"case_id": "1:pl>nl", "source_language": "pl",
