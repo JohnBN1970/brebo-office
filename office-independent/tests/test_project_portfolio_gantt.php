@@ -99,7 +99,7 @@ $compact=OfficeProjectPortfolioGantt::renderCompact([
 checkGantt(str_contains($compact,'W53')&&str_contains($compact,'2027'),'ISO year boundary');
 checkGantt(str_contains($compact,'x1="28.571" x2="28.571"'),'weekly standline fractional position');
 checkGantt(str_contains($compact,'<rect x="0" y="9" width="100" height="14"/>'),'clipped inclusive weekly dates');
-checkGantt(str_contains($compact,'overall-bar overall-red'),'critical source shown');
+checkGantt(str_contains($compact,'overall-gray')&&str_contains($compact,'Levering vertraagd'),'unknown progress stays gray while registered critical risk detail remains visible');
 checkGantt(str_contains($compact,'Project &lt;compact&gt;')&&!str_contains($compact,'<unsafe>'),'safe text');
 checkGantt(str_contains($compact,'Planning nog niet beschikbaar'),'missing source visible');
 checkGantt(str_contains($compact,'<td>1,0</td><td>0,0</td><td>—</td><td>2,0</td>'),'zero and unknown capacity distinct');
