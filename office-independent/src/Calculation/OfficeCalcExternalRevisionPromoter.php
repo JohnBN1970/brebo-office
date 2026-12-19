@@ -177,9 +177,13 @@ final class OfficeCalcExternalRevisionPromoter
             foreach(['quantity','labour_unit_cost','material_unit_cost','equipment_unit_cost',
                 'subcontracting_unit_cost','other_unit_cost','calc_labor_norm','calc_labor_hours',
                 'calc_labor_hourly_rate'] as $field){
-                if(array_key_exists($field,$original)&&$original[$field]!==null
-                    &&($row[$field]===null||bccomp((string)$row[$field],(string)$original[$field],24)!==0))
-                    throw new DomainException('De oorspronkelijke financiële bronwaarde is gewijzigd: '.$field.'.');
+                if(array_key_exists($field,$original)){
+                    if($original[$field]===null){
+                        if($row[$field]!==null)throw new DomainException('De oorspronkelijke financiële bron-nullwaarde is gewijzigd: '.$field.'.');
+                    }elseif($row[$field]===null||bccomp((string)$row[$field],(string)$original[$field],24)!==0){
+                        throw new DomainException('De oorspronkelijke financiële bronwaarde is gewijzigd: '.$field.'.');
+                    }
+                }
             }
         }
         if((int)$version['calculation_id']!==(int)$source['calculation_id']
@@ -249,7 +253,9 @@ final class OfficeCalcExternalRevisionPromoter
             $this->require(is_array($review)&&($review['draft_id']??null)===$draft
                 &&($review['native_calculation_id']??null)===$native
                 &&($review['reviewed_by']??null)===$actor&&($review['source_retained']??null)===true
-                &&($review['source_manifest_sha256']??null)===$source['source_manifest_sha256'],
+                &&($review['source_manifest_sha256']??null)===$source['source_manifest_sha256']
+                &&($review['revision']['modified_at_utc']??null)===$source['modified_at_utc']
+                &&($review['revision']['modified_origin']??null)===$source['modified_origin'],
                 'De oorspronkelijke, hashgebonden bronreview is niet beschikbaar.');
             $structured=($review['contract']??null)==='office-calc-confirmed-external-structure-archive-v1';
             $candidate=$structured?($review['structure_evidence']['native_candidate']??null):($review['candidate']??null);
@@ -335,7 +341,7 @@ final class OfficeCalcExternalRevisionPromoter
                         if($description==='')$description='Bronnotitie '.$ordinal;
                         if(mb_strlen($description)>500)throw new DomainException('Een brontekstregel is langer dan de native omschrijvingslimiet van 500 tekens.');
                         $row=['parent_id'=>null,'sort_order'=>$ordinal*10,'line_type'=>'item','code'=>'M:ext-'.$ordinal,
-                            'description'=>$description,'unit'=>trim((string)($record['eenheid']??''))?:'st','quantity'=>'0.0000',
+                            'description'=>$description,'unit'=>trim((string)($record['eenheid']??''))?:'st','quantity'=>'1.0000',
                             'labour_unit_cost'=>'0.0000','material_unit_cost'=>'0.0000','equipment_unit_cost'=>'0.0000',
                             'subcontracting_unit_cost'=>'0.0000','other_unit_cost'=>'0.0000','calc_labor_norm'=>null,
                             'calc_labor_hours'=>null,'calc_labor_hourly_rate'=>null,'calc_labor_driver'=>null,
