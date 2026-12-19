@@ -15,7 +15,10 @@ final class OfficeCrmOpportunityProgress
         if(!$ids)return $items;
         $marks=implode(',',array_fill(0,count($ids),'?'));
         $latestDraft="(SELECT d2.id FROM office_calc_crm_drafts d2 WHERE d2.opportunity_id=o.id AND d2.project_id IS NULL ORDER BY d2.id DESC LIMIT 1)";
-        $sql="SELECT o.id,o.stage AS stored_stage,o.status AS deal_status,
+        $resumeSelect=getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')==='enabled'
+            ? "(SELECT e.old_stage FROM office_crm_opportunity_stage_events e WHERE e.opportunity_id=o.id AND e.new_stage='onhold' ORDER BY e.id DESC LIMIT 1) AS onhold_resume_stage,"
+            : "NULL AS onhold_resume_stage,";
+        $sql="SELECT o.id,o.stage AS stored_stage,o.status AS deal_status,$resumeSelect
           $latestDraft AS calc_draft_id,
           (SELECT MAX(cv.version_no) FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.status<>'external_history' WHERE d.id=$latestDraft) AS calc_revision,
           (SELECT cv.status FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.status<>'external_history' WHERE d.id=$latestDraft ORDER BY cv.version_no DESC,cv.id DESC LIMIT 1) AS calc_version_status,
@@ -58,15 +61,17 @@ final class OfficeCrmOpportunityProgress
     {
         $stored=(string)($row['stored_stage']??$row['stage']??'prospect');
         if(in_array($stored,['won','lost'],true)){
-            return ['stage'=>$stored,'status'=>match($stored){'won'=>'Gegund — projectoverdracht','lost'=>'Verloren — afgesloten'},'automatic'=>false,'calc_draft_id'=>null,'quotation_id'=>null,'calc_revision'=>null];
+            return ['stage'=>$stored,'status'=>match($stored){'won'=>'Gegund — projectoverdracht','lost'=>'Verloren — afgesloten'},'automatic'=>false,'calc_draft_id'=>null,'quotation_id'=>null,'calc_revision'=>null,'quotation_version'=>null];
         }
         $isOnHold=$stored==='onhold';
-        $finish=static function(array $result) use ($isOnHold): array {
+        $resumeStage=(string)($row['onhold_resume_stage']??'');
+        $finish=static function(array $result) use ($isOnHold,$resumeStage): array {
             if(!$isOnHold) return $result;
-            $resume=(string)$result['stage'];
-            $result['resume_stage']=$resume;
+            $result['resume_stage']=in_array($resumeStage,['prospect','opportunity','proposal','negotiation'],true)?$resumeStage:null;
             $result['stage']='onhold';
-            $result['status']='On hold · hervatten in '.OfficeCrmFunnel::label($resume).' — '.$result['status'];
+            $result['status']=$result['resume_stage']!==null
+                ? 'On hold · hervatten in '.OfficeCrmFunnel::label($result['resume_stage'])
+                : 'On hold · hervatfase ontbreekt; beheercontrole vereist';
             $result['automatic']=false;
             return $result;
         };
@@ -96,7 +101,7 @@ final class OfficeCrmOpportunityProgress
                 $label='Onderhandeling · herziening '.$quoteStatus.' · versie '.(int)($row['quotation_version']??1);
             }
             return $finish(['stage'=>'negotiation','status'=>$label,'automatic'=>true,
-                'calc_draft_id'=>$draft,'quotation_id'=>$quotation,'calc_revision'=>$revision]);
+                'calc_draft_id'=>$draft,'quotation_id'=>$quotation,'calc_revision'=>$revision,'quotation_version'=>isset($row['quotation_version'])?(int)$row['quotation_version']:null]);
         }
         if($effectiveRank>=2){
             if(!$quoteCurrent){
@@ -113,7 +118,7 @@ final class OfficeCrmOpportunityProgress
                 };
             }
             return $finish(['stage'=>'proposal','status'=>$label,'automatic'=>true,
-                'calc_draft_id'=>$draft,'quotation_id'=>$quotation,'calc_revision'=>$revision]);
+                'calc_draft_id'=>$draft,'quotation_id'=>$quotation,'calc_revision'=>$revision,'quotation_version'=>isset($row['quotation_version'])?(int)$row['quotation_version']:null]);
         }
         if($draft!==null){
             if($revision===null)$label='Calculatie aangemaakt · nog geen revisie';
@@ -125,7 +130,7 @@ final class OfficeCrmOpportunityProgress
                 'locked'=>'Calculatie vergrendeld · revisie '.sprintf('%02d',$revision),
                 default=>'Calculatie · revisie '.sprintf('%02d',$revision)
             };}
-            return $finish(['stage'=>'opportunity','status'=>$label,'automatic'=>true,'calc_draft_id'=>$draft,'quotation_id'=>$quotation,'calc_revision'=>$revision]);
+            return $finish(['stage'=>'opportunity','status'=>$label,'automatic'=>true,'calc_draft_id'=>$draft,'quotation_id'=>$quotation,'calc_revision'=>$revision,'quotation_version'=>isset($row['quotation_version'])?(int)$row['quotation_version']:null]);
         }
-        return $finish(['stage'=>'prospect','status'=>'Intake · calculatie nog niet gestart','automatic'=>true,'calc_draft_id'=>null,'quotation_id'=>null,'calc_revision'=>null]);
+        return $finish(['stage'=>'prospect','status'=>'Intake · calculatie nog niet gestart','automatic'=>true,'calc_draft_id'=>null,'quotation_id'=>null,'calc_revision'=>null,'quotation_version'=>null]);
     }}
