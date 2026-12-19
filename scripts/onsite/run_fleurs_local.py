@@ -48,6 +48,8 @@ def main():
     parser.add_argument('--summary', type=Path, help='Write quality and resource measurements as JSON')
     parser.add_argument('--selected-manifest', type=Path, help='Manifest of precisely the selected recordings')
     args = parser.parse_args()
+    if args.workers * args.cpu_threads > 8:
+        parser.error('Use at most 8 inference threads in this benchmark')
     if args.per_language is not None and args.selected_manifest is None:
         parser.error('--per-language requires --selected-manifest')
     paths = [path for path in (args.output, args.summary, args.selected_manifest) if path is not None]
@@ -60,6 +62,10 @@ def main():
     if args.selected_manifest is not None:
         with args.selected_manifest.open("x", encoding="utf-8") as out:
             json.dump(rows, out, ensure_ascii=False, indent=2)
+    # A missing tokenizer could cause a library fallback to the Hub. Never do so.
+    for name in ('model.bin', 'config.json', 'tokenizer.json'):
+        if not (args.model / name).is_file():
+            parser.error(f'Missing local model file: {name}')
     model_hash = hashlib.sha256()
     with (args.model / "model.bin").open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
