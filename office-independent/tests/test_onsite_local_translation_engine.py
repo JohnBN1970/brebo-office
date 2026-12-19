@@ -116,6 +116,16 @@ class LocalTranslationServiceTests(unittest.TestCase):
             with self.assertRaisesRegex(TranslationLengthError, "output_token_limit"):
                 enforce_output_length(["x"] * size)
 
+    def test_number_words_and_decades_are_language_aware(self):
+        self.assertEqual(number_signature("tien agenten", "nl"), ["10"])
+        self.assertEqual(number_signature("10 agentów", "pl"), ["10"])
+        self.assertEqual(number_signature("dziewiętnastu policjantów", "pl"), ["19"])
+        self.assertEqual(number_signature("19 agenten", "nl"), ["19"])
+        self.assertEqual(number_signature("anilor 1960", "ro"), ["decade:1960s"])
+        self.assertEqual(number_signature("jaren 60", "nl"), ["decade:1960s"])
+        self.assertEqual(number_signature("během dvacátých let", "cs"), ["decade:20s"])
+        self.assertEqual(number_signature("jaren 20 van de vorige eeuw", "nl"), ["decade:20s"])
+
     def test_negation_preservation_is_language_aware(self):
         self.assertEqual(negation_signature("niet plaatsen", "nl"), ["not"])
         self.assertTrue(negations_preserved("do not install", "niet plaatsen", "en", "nl"))
