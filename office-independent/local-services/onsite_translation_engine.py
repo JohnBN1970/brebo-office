@@ -29,41 +29,11 @@ MAX_CLOCK_SKEW = 60
 NONCE_TTL = 300
 MAX_NONCES = 10000
 MAX_WORKERS = 2
-NUMBER_TOKEN = r"[+\-−]?(?:\d{1,3}(?:[ .,'’\u00a0\u202f]\d{3})+|\d+)(?:[.,]\d+)?"
-NUMBER_RE = re.compile(rf"(?<!\d){NUMBER_TOKEN}(?!\d)")
-AREA_EXPONENT = re.compile(r"(?i)(?:(?<=\d)|(?<!\w))(?:mm|мм|cm|см|m|м)2(?!\w)")
-UNITS = [
-    ("mm2", r"mm(?:²|2)|мм(?:²|2)|square\s+millimeters?|square\s+millimetres?|millimeters?\s*(?:square|squared)|millimetres?\s*(?:square|squared)"),
-    ("cm2", r"cm(?:²|2)|см(?:²|2)|square\s+centimeters?|square\s+centimetres?|centimeters?\s*(?:square|squared)|centimetres?\s*(?:square|squared)"),
-    ("m2", r"m(?:²|2)|м(?:²|2)|square\s+meters?|square\s+metres?|meters?\s*(?:square|squared)|metres?\s*(?:square|squared)"),
-    ("mm", r"mm|мм|millimeters?|millimetres?|milimetr(?:y|ů|ów|ow)?|milimetro(?:s)?|milímetros?|milimetri|міліметр\w*|миллиметр\w*"),
-    ("cm", r"cm|см|centimeters?|centimetres?|centymetr(?:y|ů|ów|ow)?|centimetro(?:s)?|centímetros?|centimetri|сантиметр\w*"),
-    ("m", r"m|м|meters?|metres?|metr(?:y|ů|ów|ow)?|met(?:er|ers|re|res|ro|ros)|метр\w*|метри|metri"),
-    ("kg", r"kg|кг|kilograms?|kilogram(?:y|ów|ow)?|кілограми|килограмм\w*"),
-    ("g", r"g|г|grams?|gram(?:y|ów|ow)?|gramos?"),
-    ("l", r"l|л|lit(?:er|ers|re|res)|litro(?:s)?|litry|літр\w*"),
-    ("%", r"%|percent(?:age)?|procent(?:y|ów|ow)?|відсот\w*|процент\w*"),
-]
-UNIT_RE = re.compile(
-    rf"(?<!\d)(?P<number>{NUMBER_TOKEN})\s*(?P<unit>" +
-    "|".join(f"(?:{pattern})" for _, pattern in UNITS) + r")(?![\w])", re.I
+from onsite_translation_preservation import (
+    number_signature, measurement_signature, negation_signature, negations_preserved,
+    MAX_INPUT_TOKENS, MAX_OUTPUT_TOKENS, TranslationLengthError,
+    enforce_input_length, enforce_output_length,
 )
-
-
-def number_signature(text):
-    normalized = AREA_EXPONENT.sub(lambda m: m.group()[:-1], text)
-    return [re.sub(r"[ \u00a0\u202f]", "", m.group()) for m in NUMBER_RE.finditer(normalized)]
-
-
-def measurement_signature(text):
-    result = []
-    for match in UNIT_RE.finditer(text):
-        unit = match.group("unit").casefold()
-        for canonical, pattern in UNITS:
-            if re.fullmatch(pattern, unit, re.I):
-                result.append((re.sub(r"[ \u00a0\u202f]", "", match.group("number")), canonical))
-                break
-    return result
 
 
 def read_secret(path):
@@ -75,52 +45,6 @@ def read_secret(path):
     if len(secret) < 32:
         raise RuntimeError("HMAC secret must contain at least 32 bytes")
     return secret
-
-
-# Lexical guard only: it flags missing/changed negation markers; it does not
-# establish semantic equivalence, grammatical scope, or construction safety.
-NEGATION_WORDS = {
-    "en": {"not": "not", "no": "none", "never": "never", "without": "without"},
-    "nl": {"niet": "not", "geen": "none", "nooit": "never", "zonder": "without"},
-    "pl": {"nie": "not", "żaden": "none", "żadna": "none", "żadne": "none", "nigdy": "never", "bez": "without"},
-    "uk": {"не": "not", "ні": "not", "жоден": "none", "жодна": "none", "ніколи": "never", "без": "without"},
-    "cs": {"ne": "not", "žádný": "none", "žádná": "none", "nikdy": "never", "bez": "without"},
-    "ro": {"nu": "not", "niciun": "none", "nicio": "none", "niciodată": "never", "fără": "without"},
-    "tr": {"değil": "not", "yok": "none", "asla": "never", "olmadan": "without"},
-}
-
-
-def negation_signature(text, language):
-    words = NEGATION_WORDS[language]
-    return [words[word] for word in re.findall(r"\b\w+\b", text.casefold()) if word in words]
-
-
-def negations_preserved(source, translated, source_language, target_language):
-    target = negation_signature(translated, target_language)
-    if source_language is None:
-        # Without a known source language, possible negation needs review;
-        # never infer its meaning solely from an ambiguous multilingual token.
-        return not target and not any(negation_signature(source, lang) for lang in NEGATION_WORDS)
-    return negation_signature(source, source_language) == target
-
-MAX_INPUT_TOKENS = 512
-MAX_OUTPUT_TOKENS = 256
-
-
-class TranslationLengthError(ValueError):
-    pass
-
-
-def enforce_input_length(tokens):
-    if len(tokens) > MAX_INPUT_TOKENS:
-        raise TranslationLengthError("input_token_limit")
-
-
-def enforce_output_length(tokens):
-    # The decoder may omit its end token from the returned hypothesis.
-    # Near the limit, fail conservatively rather than publish partial text.
-    if len(tokens) >= MAX_OUTPUT_TOKENS - 1:
-        raise TranslationLengthError("output_token_limit")
 
 
 class LocalTranslator:

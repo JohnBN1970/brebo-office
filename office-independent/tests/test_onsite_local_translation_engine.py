@@ -99,6 +99,14 @@ class LocalTranslationServiceTests(unittest.TestCase):
             measurement_signature("1200 cm")
         )
 
+    def test_runtime_accepts_the_same_spelled_out_measurements_as_benchmark(self):
+        for text, expected in (("1200 milimetre", [("1200", "mm")]),
+                               ("12 santimetre", [("12", "cm")]),
+                               ("3 square meters", [("3", "m2")])):
+            self.assertEqual(measurement_signature(text), expected)
+        self.assertNotEqual(measurement_signature("1200 milimetre"),
+                            measurement_signature("1200 santimetre"))
+
     def test_translation_length_limits_reject_possible_truncation(self):
         enforce_input_length([0] * 512)
         with self.assertRaisesRegex(TranslationLengthError, "input_token_limit"):

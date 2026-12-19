@@ -42,3 +42,5 @@ The pilot requires at least three logical CPUs, 7 GiB available RAM and 10 GiB f
 No production activation is included.
 
 The negation metric is a language-specific lexical marker check, not semantic proof. Ambiguous source language with any recognized negation marker is conservatively flagged for review. Correct matching marker categories across known source/target languages are counted separately from number and unit preservation; grammatical scope, inflections and construction meaning still require human acceptance.
+
+Runtime and benchmark import the same pure preservation module from `office-independent/local-services/onsite_translation_preservation.py`; the installer copies it alongside the runtime. Run the pilot from the checked-out repository, not a standalone copy of the runner.

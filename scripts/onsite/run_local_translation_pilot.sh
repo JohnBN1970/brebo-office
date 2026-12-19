@@ -9,6 +9,7 @@ if [[ $# != 2 ]]; then
   exit 2
 fi
 SCRIPTS="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+[[ -s "$SCRIPTS/../../office-independent/local-services/onsite_translation_preservation.py" ]] || { echo "Shared translation preservation module missing" >&2; exit 2; }
 FLEURS="$(realpath -e -- "$1")"
 OUT="$(realpath -m -- "$2")"
 [[ -s "$FLEURS/manifest.json" && ! -L "$FLEURS/manifest.json" && ! -e "$OUT" && -d "$(dirname -- "$OUT")" ]]

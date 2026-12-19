@@ -77,6 +77,7 @@ chown -R root:root "$MODEL"
 chgrp -hR "$GROUP" "$MODEL"
 chmod -R g+rX,go-w,o-rwx "$MODEL"
 install -o root -g root -m 0444 office-independent/local-services/onsite_translation_engine.py "$APP/onsite_translation_engine.py"
+install -o root -g root -m 0444 office-independent/local-services/onsite_translation_preservation.py "$APP/onsite_translation_preservation.py"
 
 python3 -m venv "$APP/venv"
 "$APP/venv/bin/python" -m pip install --no-input --disable-pip-version-check \

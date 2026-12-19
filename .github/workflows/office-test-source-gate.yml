@@ -137,7 +137,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m unittest discover -s office-independent/tests -p 'test_onsite_local_translation_engine.py'
-          python3 -m py_compile office-independent/local-services/onsite_translation_engine.py
+          python3 -m py_compile office-independent/local-services/onsite_translation_engine.py office-independent/local-services/onsite_translation_preservation.py
           php -l office-independent/src/Inzet/OnSiteLocalTranslationClient.php
           bash -n office-independent/deployment/vps/install_onsite_local_translation_engine.sh
           grep -Fq 'Model source ancestors must be root-owned directories' office-independent/deployment/vps/install_onsite_local_translation_engine.sh
