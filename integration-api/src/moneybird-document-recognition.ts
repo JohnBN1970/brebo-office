@@ -138,8 +138,9 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
     if (matches[0]) return matches[0];
 
     // Classification moves a document out of the typeless collection. Search
-    // the two supported incoming-document collections by the immutable source
-    // reference before considering a new provider write.
+    // the two supported incoming-document collections by the original source
+    // reference as a reconciliation fallback. References are mutable; the route's
+    // retained source receipt provides deduplication for guarded uploads.
     const classified: MoneybirdTypelessDocument[] = [];
     for (const collection of ["purchase_invoices", "receipts"] as const) {
       const typedUrl = `${this.base}/documents/${collection}.json?filter=${encodeURIComponent(`reference:${reference}`)}&per_page=100&page=1`;

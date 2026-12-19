@@ -241,7 +241,7 @@ async function submitRecognitionDocument(request: Request, env: Env, path: strin
     record: { state: "provider_pending" | "completed" | "reconciliation_required"; response_json: string | null; updated_at: number };
   };
   try {
-    started = await guard.begin(commandHash, now + numberSetting(env.OUTBOUND_IDEMPOTENCY_TTL_SECONDS, 2_592_000), now);
+    started = await guard.beginRetained(commandHash, now);
   } catch {
     return errorResponse(503, "document_intake_guard_unavailable", "Document intake could not be safely authorized.", requestId);
   }

@@ -50,7 +50,7 @@ const baseEnv = {
 };
 
 describe("authenticated Moneybird document-recognition routes", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
   it("keeps document intake disabled until both explicit flags are enabled", async () => {
     const { body } = await fixture();
@@ -114,6 +114,20 @@ describe("authenticated Moneybird document-recognition routes", () => {
     expect(replay.status).toBe(200);
     expect(await replay.json()).toMatchObject({ idempotent_replay: true, document: { provider_document_id: "987654321" } });
     expect(fetchMock).toHaveBeenCalledTimes(6);
+
+    // Classification may replace the provider reference; replay must not depend
+    // on querying that mutable field after ordinary 30-day dispatch cleanup.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31 * 86400 * 1000);
+    const later = Math.floor(Date.now() / 1000);
+    const commandHash = await sha256Hex("document-recognition:moneybird:" + input.sourceHash);
+    const guard = env.SALES_INVOICE_DISPATCH_GUARD.getByName(commandHash.slice(0, 2));
+    await guard.begin("unrelated-" + crypto.randomUUID(), later + 60, later);
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async () => { throw new Error("Provider reference has changed; no new request is allowed"); });
+    const retainedReplay = await router.fetch(await signedRequest(path, "POST", input.body), baseEnv as Parameters<typeof router.fetch>[1]);
+    expect(retainedReplay.status).toBe(200);
+    expect(await retainedReplay.json()).toMatchObject({ idempotent_replay: true, document: { provider_document_id: "987654321" } });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("rejects a PDF payload whose bytes do not match the declared content type", async () => {
@@ -168,6 +182,16 @@ describe("authenticated Moneybird document-recognition routes", () => {
     const retry = await router.fetch(await signedRequest(path, "POST", input.body), baseEnv as Parameters<typeof router.fetch>[1]);
     expect(retry.status).toBe(409);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31 * 86400 * 1000);
+    const later = Math.floor(Date.now() / 1000);
+    const commandHash = await sha256Hex("document-recognition:moneybird:" + input.sourceHash);
+    const guard = env.SALES_INVOICE_DISPATCH_GUARD.getByName(commandHash.slice(0, 2));
+    await guard.begin("unrelated-" + crypto.randomUUID(), later + 60, later);
+    fetchMock.mockClear();
+    const retainedRetry = await router.fetch(await signedRequest(path, "POST", input.body), baseEnv as Parameters<typeof router.fetch>[1]);
+    expect(retainedRetry.status).toBe(409);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("returns pending typeless documents as metadata only", async () => {

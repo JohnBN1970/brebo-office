@@ -25,7 +25,7 @@ Official references:
 
 POST /v1/document-recognition/documents
 
-Server-to-server HMAC authentication is required. JSON body contains filename, content_type and content_base64. PDF, JPEG and PNG only; maximum binary size 10 MiB. The source hash is calculated from exact bytes and becomes the Moneybird typeless-document reference and idempotency key. A durable guard prevents repeated external writes for the same source hash. An uncertain provider response moves the command to reconciliation-required; it is not retried blindly.
+Server-to-server HMAC authentication is required. JSON body contains filename, content_type and content_base64. PDF, JPEG and PNG only; maximum binary size 10 MiB. The source hash is calculated from exact bytes and becomes the Moneybird typeless-document reference and idempotency key. Document-source receipts use non-expiring records in the existing durable guard (expires_at = 0), while ordinary sales dispatch records retain their existing TTL. Completed receipts, in-progress attempts and uncertain outcomes survive ordinary cleanup; classification or editing a Moneybird reference cannot create another guarded upload of the same source. An uncertain provider response moves the command to reconciliation-required; it is not retried blindly. Still-present legacy records are promoted before cleanup when reused; already-deleted historical records cannot be reconstructed by this change. A repeated result is the original upload receipt, not the current classification status.
 
 The route requires both MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED=enabled and MONEYBIRD_DOCUMENT_INTAKE_ENABLED=enabled. Both are disabled by default. The Moneybird token needs the documents scope.
 
