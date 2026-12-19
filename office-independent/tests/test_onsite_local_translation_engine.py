@@ -123,8 +123,8 @@ class LocalTranslationServiceTests(unittest.TestCase):
         self.assertEqual(number_signature("19 agenten", "nl"), ["19"])
         self.assertEqual(number_signature("anilor 1960", "ro"), ["decade:1960s"])
         self.assertEqual(number_signature("jaren 60", "nl"), ["decade:1960s"])
-        self.assertEqual(number_signature("během dvacátých let", "cs"), ["decade:20s"])
-        self.assertEqual(number_signature("jaren 20 van de vorige eeuw", "nl"), ["decade:20s"])
+        self.assertEqual(number_signature("během dvacátých let", "cs"), ["decade:1920s"])
+        self.assertEqual(number_signature("jaren 20 van de vorige eeuw", "nl"), ["decade:1920s"])
 
     def test_negation_preservation_is_language_aware(self):
         self.assertEqual(negation_signature("niet plaatsen", "nl"), ["not"])
