@@ -9,7 +9,7 @@ foreach ([
     'posix_geteuid() !== 0'=>'root-only',
     'CONFIRM-OFFICE-TEST-CALC-FLAGS'=>'explicit apply consent',
     'CALC_SCHEMA=VERIFIED'=>'database schema prerequisite',
-    '13a3910386474aa9ee4a0b51ddfc4570a8a8839b'=>'reviewed migrator blob',
+    '2ced8425f4c211512c6ebce5096663111df12f2e'=>'reviewed migrator blob',
     'OFFICE_CALC_UNIT_CATALOG_SCHEMA_VERIFIED'=>'explicit unit catalog schema flag',
     'OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED'=>'explicit print profile schema flag',
     '/etc/php/8.3/fpm/pool.d/brebo-office-test.conf'=>'dedicated test pool',
@@ -21,6 +21,17 @@ foreach ([
     'FPM_ACTIVATION_FAILED_CONFIG_RESTORED'=>'rollback on error',
     'CALC_FPM_PROCESS_FLAGS=REQUIRE_AUTHENTICATED_ACCEPTANCE'=>'do not claim runtime acceptance',
 ] as $token=>$why) $check(str_contains($source,$token),$why);
+$vpsDir=dirname(__DIR__).'/deployment/vps';
+$blob=static function(string $path):string {
+    $bytes=(string)file_get_contents($path);
+    return sha1('blob '.strlen($bytes)."\0".$bytes);
+};
+$migratorSource=(string)file_get_contents($vpsDir.'/calc-migrate.php');
+$check(str_contains($source,"'".$blob($vpsDir.'/calc-migrate.php')."'"),'activator pin matches actual migrator');
+$check(str_contains($migratorSource,"'".$blob($vpsDir.'/OfficeCalcWorkbenchSchemaPlan.php')."'"),'migrator pin matches actual planner');
+$docs=(string)file_get_contents(dirname(__DIR__,2).'/docs/OFFICE_CALC_VPS_ACTIVATION.md');
+$check(str_contains($docs,'EXPECTED_BLOB="'.$blob($vpsDir.'/calc-migrate.php').'"')
+    &&str_contains($docs,'FLAG_BLOB="'.$blob($vpsDir.'/calc-activate-flags.php').'"'),'installation pins match actual scripts');
 $schemaAt=strpos($source,'CALC_SCHEMA=VERIFIED');
 $backupAt=strpos($source,'CALC_FPM_BACKUP=VERIFIED');
 $replaceAt=strpos($source,'rename($temporary,$poolPath)');

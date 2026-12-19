@@ -19,6 +19,7 @@ if (getenv('OFFICE_BASE_PATH')!=='/office-test'
     || getenv('OFFICE_TEST_CRM_ENABLED')!=='enabled'
     || getenv('OFFICE_CRM_AUTH_MODE')!=='session_only'
     || (!$collaborationEnabled&&(getenv('OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED')!=='enabled'||getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')!=='enabled'))) $deny(404);
+$orderedTailRows=[];$orderedTailPreview=null;$orderedTailError='';$orderedTailSaved=false;
 $conflict='';$actionError='';$writeAuthorized=false;$recipeGroups=[];$commercial=null;$materialSource=null;$catalog=null;$materialRows=[];$materialQuery='';$materialWarning='';
 $method=$_SERVER['REQUEST_METHOD']??'';
 if (!in_array($method,['GET','POST'],true)) $deny(405);
@@ -211,7 +212,44 @@ try {
                 $_POST['geometry_proposal_hash'],$_POST['expected_revision'],$rights,$documentTakeoff);
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&edit_line_id='.rawurlencode($_POST['line_id']),true,303);exit;
         }
-        if(!in_array($action,['quantity_control','review_recipe_dwellings','review_recipe_geometry'],true)){
+        if($action==='preview_ordered_tail'){
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcCommercialRepository.php';
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcOrderedTailInput.php';
+            if(!$collaborationEnabled||!\Brebo\Office\Calculation\OfficeCalcCommercialRepository::available())$deny(403,'COMMERCIAL_PREVIEW_DISABLED');
+            try{
+                $submittedRows=$_POST['tail_rows']??[];
+                if(!is_array($submittedRows)||count($submittedRows)>50||!array_is_list($submittedRows))throw new DomainException('Ongeldige staartregels.');
+                foreach($submittedRows as $r)if(!is_array($r))throw new DomainException('Ongeldige staartregel.');
+                $orderedTailRows=$submittedRows;
+                $command=$_POST['tail_command']??'calculate';
+                if(!is_string($command))throw new DomainException('Ongeldige actie.');
+                if($command==='add'){
+                    if(count($orderedTailRows)>=50)throw new DomainException('Maximaal 50 regels.');
+                    $used=array_column($orderedTailRows,'id');$n=1;
+                    while(in_array('s'.$n,$used,true))++$n;
+                    $orderedTailRows[]=['id'=>'s'.$n,'label'=>'','type'=>'percentage','basis'=>'direct','percentage'=>'0'];
+                }elseif(preg_match('/^(remove|up|down):([0-9]{1,2})$/D',$command,$m)){
+                    $i=(int)$m[2];
+                    if(!isset($orderedTailRows[$i]))throw new DomainException('Staartregel ontbreekt.');
+                    if($m[1]==='remove')array_splice($orderedTailRows,$i,1);
+                    else{
+                        $j=$i+($m[1]==='up'?-1:1);
+                        if(isset($orderedTailRows[$j]))[$orderedTailRows[$i],$orderedTailRows[$j]]=[$orderedTailRows[$j],$orderedTailRows[$i]];
+                    }
+                }elseif(!in_array($command,['calculate','save'],true))throw new DomainException('Ongeldige actie.');
+                if($command!=='add'){
+                    $rules=\Brebo\Office\Calculation\OfficeCalcOrderedTailInput::rules($orderedTailRows);
+                    $tailRepo=new \Brebo\Office\Calculation\OfficeCalcCommercialRepository($db);
+                    if($command==='save'){
+                        $orderedTailPreview=$tailRepo->saveOrderedTailDraft($draft,$actor,$rules,$rights,(string)($_POST['expected_revision']??''));
+                        $orderedTailSaved=true;
+                    }else{
+                        $orderedTailPreview=$tailRepo->previewOrderedTail($draft,$actor,$rules,$rights,(string)($_POST['expected_revision']??''));
+                    }
+                }
+            }catch(DomainException $e){$orderedTailError=$e->getMessage();http_response_code(422);}
+        }
+        if(!in_array($action,['quantity_control','review_recipe_dwellings','review_recipe_geometry','preview_ordered_tail'],true)){
         if($action==='move_calc_block'){
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcBlockOrderService.php';
             $headingId=$_POST['heading_id']??'';$blockKey=$_POST['block_key']??'';$beforeKey=$_POST['before_block_key']??'';

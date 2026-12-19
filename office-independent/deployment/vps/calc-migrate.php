@@ -18,8 +18,9 @@ if (PHP_SAPI !== 'cli' || !function_exists('posix_geteuid') || posix_geteuid() !
 }
 $requestedMode = $argv[1] ?? '';
 $externalOnly = in_array($requestedMode,['--plan-external','--apply-external','--verify-external'],true);
-$mode = $externalOnly ? substr($requestedMode,0,-9) : $requestedMode;
-$requiredConfirmation = $externalOnly ? 'CONFIRM-OFFICE-TEST-CALC-EXTERNAL' : 'CONFIRM-OFFICE-TEST-CALC';
+$orderedTailOnly = in_array($requestedMode,['--plan-ordered-tail','--apply-ordered-tail','--verify-ordered-tail'],true);
+$mode = $externalOnly ? substr($requestedMode,0,-9) : ($orderedTailOnly ? substr($requestedMode,0,-13) : $requestedMode);
+$requiredConfirmation = $externalOnly ? 'CONFIRM-OFFICE-TEST-CALC-EXTERNAL' : ($orderedTailOnly ? 'CONFIRM-OFFICE-TEST-CALC-ORDERED-TAIL' : 'CONFIRM-OFFICE-TEST-CALC');
 $expectedSha = $argv[2] ?? '';
 $confirmation = $argv[3] ?? '';
 if (!in_array($mode, ['--plan', '--apply', '--verify'], true)
@@ -52,7 +53,7 @@ try {
     $planFile = $release.'/deployment/vps/OfficeCalcWorkbenchSchemaPlan.php';
     if (!is_file($planFile) || is_link($planFile)) calcVpsBlock('SCHEMA_PLAN_SOURCE_MISSING');
     $planBytes = file_get_contents($planFile);
-    $planGitBlob = '79576a05fdd757b6a6383795e7259fcca0c3d95e';
+    $planGitBlob = '4c9702e9371d00a15146d3db8b50e474881afd2d';
     if (!is_string($planBytes)
         || !hash_equals($planGitBlob, sha1('blob '.strlen($planBytes)."\0".$planBytes))) {
         calcVpsBlock('REVIEWED_SCHEMA_PLAN_BLOB_CHANGED');
@@ -123,6 +124,10 @@ try {
         $features=['external_labor','external_history'];
         $flagMap=['external_labor'=>['OFFICE_CALC_LABOR_SCHEMA_VERIFIED'],
             'external_history'=>['OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED']];
+    }
+    if($orderedTailOnly){
+        $features=['ordered_tail'];
+        $flagMap=['ordered_tail'=>['OFFICE_CALC_ORDERED_TAIL_SCHEMA_VERIFIED']];
     }
     $states=OfficeCalcWorkbenchSchemaPlan::plan($db,$release,$features);
     foreach ($features as $feature) {
