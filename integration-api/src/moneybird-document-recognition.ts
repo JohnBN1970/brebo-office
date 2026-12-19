@@ -110,6 +110,9 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
       const rows = raw.map(value => this.parseDocument(value));
       documents.push(...rows);
       if (rows.length < 100) break;
+      if (page === 10) {
+        throw new MoneybirdResponseError(502, "Pending Moneybird document list exceeds the 1,000-document safety limit; reconciliation is incomplete.");
+      }
     }
     return documents.map(document => ({
       provider: this.provider,
