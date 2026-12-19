@@ -14,7 +14,7 @@ FLEURS_SOURCE = "https://huggingface.co/datasets/google/fleurs"
 FLEURS_REVISION = "70bb2e84b976b7e960aa89f1c648e09c59f894dd"
 
 
-def build_cases(rows, source_ids=3):
+def build_cases(rows, source_ids=10):
     if not 1 <= source_ids <= 100:
         raise ValueError("source_ids must be 1..100")
     grouped = defaultdict(dict)
@@ -63,7 +63,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fleurs_manifest", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--source-ids", type=int, default=3)
+    parser.add_argument("--source-ids", type=int, default=10)
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Output must be a new file")
