@@ -146,6 +146,8 @@ function exerciseExternalCalcHistory(PDO $db,int $draft,int $actor):void
         $state=$audit->state($draft);
         $expect((int)$state['version']['id']===$active&&$state['lines']===$before['lines']
             &&\Brebo\Office\Crm\OfficeOrderNumbers::calculation($db,$draft)===$number,'active_workbench_and_number_unchanged');
+        // Restore the synthetic active draft for the following real HTTP workbench check.
+        $db->prepare('UPDATE calculation_versions SET status=? WHERE id=?')->execute(['draft',$active]);
         $deny(fn()=>\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::create($db,$deal,$draft,$older['version_no'],$actor),
             'historical_source_cannot_create_quotation');
 
