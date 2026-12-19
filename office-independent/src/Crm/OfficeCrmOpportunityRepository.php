@@ -48,7 +48,7 @@ final class OfficeCrmOpportunityRepository {
         $decisionFrom=$effectiveFrom??$from;
         if ($id<1 || !OfficeCrmFunnel::canTransition($decisionFrom,$to)) return false;
         if (($from==='onhold'||$to==='onhold') && getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')!=='enabled') {
-            throw new \\DomainException('On hold vereist vastgelegde hervatfase; fasehistorie is niet vrijgegeven.');
+            throw new \DomainException('On hold vereist vastgelegde hervatfase; fasehistorie is niet vrijgegeven.');
         }
         $recordAward=$to==='won' && getenv('OFFICE_CRM_AWARD_HISTORY_SCHEMA_VERIFIED')==='enabled';
          $recordHistory=getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')==='enabled';
