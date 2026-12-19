@@ -348,6 +348,46 @@ final class OfficeMaintenanceView
             $reviewUrl='/office-test/beheer/ai-kennis?'.http_build_query(['project_id'=>$k['project'],'domain'=>$k['domain'],'status'=>($k['created']??false)?'draft':'all']);
             $h.='<p><a class="mjop-button mjop-button-secondary" href="'.self::h($reviewUrl).'" target="_blank" rel="noopener">Kennis beoordelen en beheren</a></p>';
             $h.=self::knowledgeRuleForm($c,$k);
+            if(!empty($k['price_created']))$h.='<p class="mjop-note" role="status">Materiaalprijs als projectgebonden prijsbewijsconcept opgeslagen. Het betreft een historische kostprijs, geen MJOP-raming; onafhankelijke beoordeling is nog nodig.</p>';
+            if(($k['domain']??'')==='construction'&&($k['can_create']??false)){
+                $h.='<details class="mjop-editor" id="mjop-material-price-evidence"><summary>Beoordeelde materiaalprijs als prijsbewijs toevoegen</summary>'
+                    .'<p class="mjop-note">Zoek in de centrale, beoordeelde materialenprijslijst. De exacte EUR-prijs, eenheid, ingangsdatum, importrevisie en bronhash worden opnieuw op de server gecontroleerd. De kostprijs wordt nooit automatisch een onderhoudsraming.</p>';
+                if(!($k['can_read_materials']??false)){
+                    $h.='<p class="mjop-note">Voor deze bron is afzonderlijk leesrecht op Materialen nodig.</p>';
+                }else{
+                    $searchUrl=self::url($c,['tab'=>'inspection','knowledge_project'=>$k['project'],'knowledge_domain'=>'construction','material_browse'=>'1']);
+                    $h.='<form class="mjop-form" method="get" action="/office-test/onderhoud">'.self::hiddenScope($c)
+                        .'<input type="hidden" name="tab" value="inspection"><input type="hidden" name="knowledge_project" value="'.(int)$k['project'].'">'
+                        .'<input type="hidden" name="knowledge_domain" value="construction"><input type="hidden" name="material_browse" value="1">';
+                    if(!empty($c['edit']))$h.='<input type="hidden" name="edit" value="'.self::h($c['edit']).'">';
+                    $h.='<label class="mjop-field"><span>Zoek leverancier, artikelcode of omschrijving</span><input type="search" name="material_search" maxlength="120" value="'.self::h($k['material_search']??'').'" placeholder="Zoek materiaal…"></label>'
+                        .'<div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit">Zoek materiaalprijzen</button></div></form>';
+                    if(!empty($k['material_error']))$h.='<p class="mjop-note" role="status">'.self::h($k['material_error']).'</p>';
+                    $sources=$k['material_sources']??[];
+                    if($sources){
+                        $h.='<div class="mjop-table-wrap"><table class="mjop-table"><thead><tr><th>Leverancier / artikel</th><th>Omschrijving</th><th>Eenheid</th><th>EUR / EH excl. btw</th><th>Ingangsdatum</th><th>Importrevisie</th><th>Actie</th></tr></thead><tbody>';
+                        foreach($sources as $source){
+                            $url=self::url($c,['tab'=>'inspection','knowledge_project'=>$k['project'],'knowledge_domain'=>'construction',
+                                'material_browse'=>'1','material_search'=>$k['material_search']??'','material_source'=>$source['token']]);
+                            $h.='<tr><td>'.self::h($source['supplier'].' · '.$source['article_code']).'</td><td>'.self::h($source['description']).'</td>'
+                                .'<td>'.self::h($source['unit']).'</td><td>€ '.self::h(str_replace('.',',',(string)$source['net_price'])).'</td><td>'.self::h($source['valid_from']).'</td><td>'.(int)$source['import_id'].'</td>'
+                                .'<td><a class="mjop-button mjop-button-secondary" href="'.self::h($url).'#mjop-material-price-evidence">Selecteer prijsbewijs</a></td></tr>';
+                        }
+                        $h.='</tbody></table></div><p class="mjop-note">Maximaal 50 actuele beoordeelde EUR-prijzen per zoekopdracht.</p>';
+                    }elseif(($k['material_browse']??false)===true)$h.='<p class="mjop-note">Geen passende actuele beoordeelde materiaalprijzen gevonden.</p>';
+                    if(is_array($source=$k['material_selected']??null)){
+                        $h.='<h3>Geselecteerd prijsbewijs</h3><p><strong>'.self::h($source['supplier'].' · '.$source['article_code']).'</strong> · '.self::h($source['description']).'</p>'
+                            .'<p>'.self::h($source['unit']).' · € '.self::h($source['net_price']).' · EUR · geldig vanaf '.self::h($source['valid_from']).'</p>'
+                            .'<p class="mjop-note">Bronprijssoort: kostprijs. Deze prijs wordt alleen als bewijs vastgelegd en kan niet rechtstreeks in de MJOP-raming worden overgenomen.</p>';
+                        $f=self::form($c,'save_material_price_evidence');
+                        $f.='<input type="hidden" name="knowledge_project" value="'.(int)$k['project'].'"><input type="hidden" name="knowledge_domain" value="construction">'
+                            .'<input type="hidden" name="material_source_token" value="'.self::h($source['token']).'"><input type="hidden" name="form_complete" value="1">'
+                            .'<div class="mjop-form-actions"><button class="mjop-button" type="submit">Prijsbewijs als concept opslaan</button></div></form>';
+                        $h.=$f;
+                    }
+                }
+                $h.='</details>';
+            }
             $rows=$k['catalogue']??[];
             $suggestions=array_filter($rows,static fn(array $row):bool=>isset($row['suggestion']));
             if ($suggestions) {
@@ -379,7 +419,19 @@ final class OfficeMaintenanceView
             if ($suggestions) $h.='</details>';
         }
         if (is_array($selected=$k['selected']??null)) {
-            $h.='<h3>'.self::h($selected['title']).'</h3><p>Revisie '.(int)$selected['revision'].' · Bron: '.self::h($selected['source']).'</p><p>'.nl2br(self::h($selected['content'])).'</p><p class="mjop-note">Bronhash: '.self::h($selected['sha256']).'</p>';
+            $evidence=json_decode((string)$selected['content'],true);
+            if(is_array($evidence)&&($evidence['schema']??null)==='mjop_price_evidence_v1'){
+                $h.='<h3>Prijsbewijs · '.self::h($selected['title']).'</h3><p>Revisie '.(int)$selected['revision'].' · Bron: '.self::h($selected['source']).'</p>'
+                    .OfficeMaintenanceReport::table(['Brongegeven','Vastgelegde waarde'],[
+                        ['Leverancier',$evidence['supplier']??''],['Artikelcode',$evidence['article_code']??''],['Omschrijving',$evidence['description']??''],
+                        ['Eenheid',$evidence['unit']??''],['Kostprijs excl. btw',($evidence['currency']??'').' '.str_replace('.',',',(string)($evidence['net_price']??''))],
+                        ['Geldig vanaf',$evidence['valid_from']??''],['Prijs-ID',$evidence['price_id']??''],['Importrevisie',$evidence['import_id']??''],
+                        ['Bronhash',$evidence['source_sha256']??'']])
+                    .'<p class="mjop-note">Dit is een goedgekeurd historisch materiaalprijsbewijs, geen onderhoudsraming. Het bedrag wordt niet door de MJOP-adviesfunctie overgenomen.</p>'
+                    .'<p class="mjop-note">Kennisbronhash: '.self::h($selected['sha256']).'</p>';
+            }else{
+                $h.='<h3>'.self::h($selected['title']).'</h3><p>Revisie '.(int)$selected['revision'].' · Bron: '.self::h($selected['source']).'</p><p>'.nl2br(self::h($selected['content'])).'</p><p class="mjop-note">Bronhash: '.self::h($selected['sha256']).'</p>';
+            }
         }
         return '<details class="mjop-editor" id="mjop-knowledge"'.(($k['project']??null)!==null||!empty($k['suggesting'])||!empty($k['error'])?' open':'').'><summary>Kennisbibliotheek</summary>'.$h.'</details>';
     }

@@ -179,6 +179,12 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
         CREATE TABLE office_project_memberships (project_id INTEGER,operator_id INTEGER,permission TEXT);
         CREATE TABLE office_module_permissions (operator_id INTEGER,module TEXT,permission TEXT);
         CREATE TABLE office_ai_knowledge_revisions (knowledge_id TEXT,revision INTEGER,scope_type TEXT,scope_id TEXT,domain_code TEXT,title TEXT,content TEXT,source_reference TEXT,content_sha256 TEXT,authored_by TEXT,status TEXT DEFAULT 'draft',approved_by TEXT,approved_at TEXT,PRIMARY KEY(knowledge_id,revision));
+        CREATE TABLE brebo_supplier (id INTEGER PRIMARY KEY,name TEXT,active INTEGER);
+        CREATE TABLE brebo_article (id INTEGER PRIMARY KEY,description TEXT,active INTEGER);
+        CREATE TABLE brebo_supplier_article (id INTEGER PRIMARY KEY,supplier_id INTEGER,article_id INTEGER,supplier_article_no TEXT,use_unit TEXT,active INTEGER);
+        CREATE TABLE brebo_catalog_import (id INTEGER PRIMARY KEY,status TEXT);
+        CREATE TABLE brebo_material_import_reviews (catalog_import_id INTEGER PRIMARY KEY,source_sha256 TEXT,reviewed_at TEXT,actor_id TEXT,reviewed_rows_json TEXT);
+        CREATE TABLE brebo_article_price (id INTEGER PRIMARY KEY,supplier_article_id INTEGER,catalog_import_id INTEGER,net_price TEXT,currency TEXT,quantity_from INTEGER,valid_from TEXT,valid_until TEXT);
         INSERT INTO office_module_permissions VALUES (1,'ai_knowledge','read');
         CREATE TABLE office_buildings (id INTEGER PRIMARY KEY,building_name TEXT,street_address TEXT,postal_code TEXT,city TEXT,active INTEGER);
         CREATE TABLE office_project_buildings (project_id INTEGER,building_id INTEGER);
@@ -200,6 +206,14 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
         INSERT INTO office_document_contexts VALUES (100,'building','10'),(200,'building','20');
     """)
     db.execute("INSERT INTO office_document_originals VALUES (1,?,'office_private',?,?)", (photo_sha, photo_key, len(photo_bytes)))
+    material_hash = "b" * 64
+    db.execute("INSERT INTO brebo_supplier VALUES (1,'CI Leverancier',1)")
+    db.execute("INSERT INTO brebo_article VALUES (1,'CI EPDM-materiaal',1)")
+    db.execute("INSERT INTO brebo_supplier_article VALUES (1,1,1,'EPDM-1','m2',1)")
+    db.execute("INSERT INTO brebo_catalog_import VALUES (1,'actief')")
+    db.execute("INSERT INTO brebo_material_import_reviews VALUES (1,?,?,?,?)",
+               (material_hash, "2026-12-19 00:00:00", "9", json.dumps([{"supplier":"CI Leverancier","article_code":"EPDM-1","description":"CI EPDM-materiaal","price_date":"2026-01-01","currency":"EUR","unit":"m2","net_price":"12.34"}])))
+    db.execute("INSERT INTO brebo_article_price VALUES (1,1,1,'12.34','EUR',1,'2026-01-01',NULL)")
     knowledge_id = "a" * 32
     knowledge_content = "<script>CI onderhoudsbron</script>"
     knowledge_hash = sha256(knowledge_content.encode()).hexdigest()
@@ -231,6 +245,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                OFFICE_INTAKE_PDO_DSN=f"sqlite:{database}", OFFICE_INTAKE_DB_USER="", OFFICE_INTAKE_DB_PASSWORD="",
                OFFICE_TEST_AI_MAINTENANCE_PHOTO_ENABLED="disabled",
                OFFICE_TEST_AI_KNOWLEDGE_ENABLED="enabled", OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED="enabled",
+               OFFICE_TEST_MATERIAL_CATALOG_PDO="enabled",
                OFFICE_MAIL_OUTBOUND_ENABLED="disabled", OFFICE_MAIL_TRANSPORT_ENABLED="disabled")
     router = temp / "router.php"
     # TLS terminates outside PHP in production; emulate only that transport fact.
@@ -323,6 +338,49 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                     "knowledge_domain":"inspection","knowledge_rule":rule}
             demand(request(query={"tab":"inspection"},data=post)[0]==403,"Creation without knowledge grant")
             db.execute("INSERT INTO office_module_permissions VALUES (1,'ai_knowledge','create')")
+            db.execute("INSERT INTO office_module_permissions VALUES (1,'materials','read')")
+            db.commit()
+            material_query = {"tab":"inspection","knowledge_project":"1","knowledge_domain":"construction",
+                              "material_browse":"1","material_search":"EPDM"}
+            status, _, page = request(query=material_query, accept="text/html")
+            demand(status==200 and b"Beoordeelde materiaalprijs als prijsbewijs toevoegen" in page
+                   and b"CI Leverancier" in page and b"EPDM-1" in page and b"12,34" in page,
+                   "Reviewed material price source picker missing or unauthorized")
+            material_token = "1:1:1:" + material_hash
+            selected_material_query = {**material_query,"material_source":material_token}
+            status, _, page = request(query=selected_material_query, accept="text/html")
+            demand(status==200 and b"Geselecteerd prijsbewijs" in page and b"Prijsbewijs als concept opslaan" in page
+                   and b"niet rechtstreeks in de MJOP-raming" in page,
+                   "Selected material price evidence is not clearly distinguished from an estimate")
+            material_post = {**controls(),"action":"save_material_price_evidence","knowledge_project":"1",
+                             "knowledge_domain":"construction","material_source_token":material_token}
+            status, _, body = request(query={"tab":"inspection"},data=material_post)
+            demand(status==200,"Material price evidence creation failed: "+repr(body[:200]))
+            material_evidence_id = json.loads(body)["knowledge_id"]
+            material_evidence = db.execute("SELECT status,content,source_reference,content_sha256 FROM office_ai_knowledge_revisions WHERE knowledge_id=?",
+                                           (material_evidence_id,)).fetchone()
+            material_content = json.loads(material_evidence[1])
+            demand(material_evidence[0]=="draft" and material_content["schema"]=="mjop_price_evidence_v1"
+                   and material_content["price_kind"]=="cost" and material_content["net_price"]=="12.34"
+                   and material_content["source_sha256"]==material_hash and material_content["price_id"]==1
+                   and material_evidence[2].endswith(material_hash)
+                   and material_evidence[3]==sha256(material_evidence[1].encode()).hexdigest(),
+                   "Material price source hash, revision, or cost classification not persisted")
+            db.execute("UPDATE office_ai_knowledge_revisions SET status='approved',approved_by='9',approved_at='2026-12-19' WHERE knowledge_id=?",
+                       (material_evidence_id,))
+            db.commit()
+            status, _, page = request(query=material_query, accept="text/html")
+            demand(status==200 and b"Materiaalprijs" in page and b"Voorstel bekijken" not in page,
+                   "Approved material cost evidence was exposed as an MJOP advice rule")
+            db.execute("INSERT INTO brebo_article_price VALUES (2,1,1,'13.00','EUR',1,'2026-12-19',NULL)")
+            db.commit()
+            status, _, body = request(query={"tab":"inspection"},data=material_post)
+            demand(status==422,"Replaced material price ID was accepted as current evidence")
+            db.execute("DELETE FROM office_module_permissions WHERE operator_id=1 AND module='materials' AND permission='read'")
+            db.commit()
+            status, _, body = request(query={"tab":"inspection"},data={**material_post,"material_source_token":"1:2:1:"+material_hash})
+            demand(status!=200,"Material evidence write bypassed materials.read")
+
             db.commit()
             status, _, body = request(query=knowledge_query, accept="text/html")
             demand(status==200 and b"Kennisregel als concept opslaan" in body, "Authorized creation form absent")

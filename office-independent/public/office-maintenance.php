@@ -46,6 +46,11 @@ try {
     foreach (['OfficeMount','WebsiteCrmOperatorContext','WebsiteCrmOperatorSessionProviderInterface','WebsiteOfficeCrmSessionRepository','WebsiteOfficeCrmCookieSessionProvider'] as $name) require_once $src . 'Intake/' . $name . '.php';
     foreach (['OfficeMaintenanceSchema','OfficeMaintenanceAccess','OfficeMaintenanceRepository','OfficeMaintenanceActions'] as $name) require_once $src . 'Maintenance/' . $name . '.php';
     $db = new PDO((string)getenv('OFFICE_INTAKE_PDO_DSN'), getenv('OFFICE_INTAKE_DB_USER') ?: '', getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES=>false]);
+    // Synthetic HTTP fixtures may inject their disposable catalogue PDO; Office-test uses the canonical catalogue connection.
+    $knowledgeService = static function(PDO $coreDb): \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge {
+        $fixtureCatalog = getenv('OFFICE_TEST_MATERIAL_CATALOG_PDO')==='enabled' ? $coreDb : null;
+        return new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($coreDb,$fixtureCatalog);
+    };
     $provider = new \Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider(new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db), $_COOKIE, time());
     $operator = $provider->currentOperator();
     if ($operator === null) { header('Location: ' . OfficeMount::route('inloggen'), true, 302); exit; }
@@ -193,11 +198,26 @@ try {
                 $domain=$_POST['knowledge_domain']??null;$fields=$_POST['knowledge_rule']??null;
                 if(!is_int($project)||!is_string($domain)||!is_array($fields))throw new InvalidArgumentException('Ongeldige kennisselectie.');
                 require_once $src.'Maintenance/OfficeMaintenanceKnowledge.php';
-                $service=new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db);
+                $service=$knowledgeService($db);
                 if(!$service->canCreate($actor,$buildingId,$project,$domain))$respondError(403,'Kennis aanmaken niet toegestaan.');
                 $id=$service->createRule($actor,$buildingId,$project,$domain,$fields);
                 if($jsonRequested){header('Content-Type: application/json; charset=utf-8');echo json_encode(['knowledge_id'=>$id,'status'=>'draft','revision'=>$revision],JSON_THROW_ON_ERROR);exit;}
                 header('Location: /office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'inspection','scenario_id'=>$scenarioId,'scope'=>$scope,'knowledge_project'=>$project,'knowledge_domain'=>$domain,'knowledge_created'=>'1']).'#mjop-knowledge',true,303);exit;
+            }
+            if ($action==='save_material_price_evidence') {
+                if($tab!=='inspection'||isset($_GET['report'])||isset($_GET['view']))throw new InvalidArgumentException('Open de inspectiewerkplek.');
+                $current=$repository->load($actor,$buildingId);
+                if($current['revision']!==$revision)throw new DomainException('Revisieconflict: open de inspectiewerkplek opnieuw.');
+                $project=filter_var($_POST['knowledge_project']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                $domain=$_POST['knowledge_domain']??null;$token=$_POST['material_source_token']??null;
+                if(!is_int($project)||$domain!=='construction'||!is_string($token))throw new InvalidArgumentException('Ongeldige materiaalprijsselectie.');
+                require_once $src.'Maintenance/OfficeMaintenanceKnowledge.php';
+                $service=$knowledgeService($db);
+                if(!$service->canCreate($actor,$buildingId,$project,'construction'))$respondError(403,'Kennis aanmaken niet toegestaan.');
+                $id=$service->createMaterialPriceEvidence($actor,$buildingId,$project,'construction',$token);
+                if($jsonRequested){header('Content-Type: application/json; charset=utf-8');echo json_encode(['knowledge_id'=>$id,'status'=>'draft','revision'=>$revision,'price_kind'=>'cost'],JSON_THROW_ON_ERROR);exit;}
+                header('Location: /office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'inspection','scenario_id'=>$scenarioId,'scope'=>$scope,
+                    'knowledge_project'=>$project,'knowledge_domain'=>'construction','knowledge_price_created'=>'1']).'#mjop-knowledge',true,303);exit;
             }
             if ($action === 'export_twinq') {
                 // A download must never mutate the dossier or issue a report.
@@ -424,14 +444,15 @@ try {
     }
     // Rebuild only the authorized authoring context after a recoverable validation error.
     // Never rebase a stale submission or select an advice source from an authoring POST.
-    $retryKnowledge=$method==='POST' && ($action??null)==='save_knowledge_rule'
+    $retryKnowledge=$method==='POST' && in_array(($action??null),['save_knowledge_rule','save_material_price_evidence'],true)
         && ($status??null)===422 && $error!=='' && $state['revision']===$revision
         && !isset($_GET['report']) && !isset($_GET['view']);
     if ($tab==='inspection' && ($method==='GET'||$retryKnowledge)) {
         require_once $src . 'Maintenance/OfficeMaintenanceKnowledge.php';
         try {
             $knowledgeQuery=$retryKnowledge
-                ? ['knowledge_project'=>$_POST['knowledge_project']??'', 'knowledge_domain'=>$_POST['knowledge_domain']??'inspection']
+                ? ['knowledge_project'=>$_POST['knowledge_project']??'', 'knowledge_domain'=>$_POST['knowledge_domain']??'inspection',
+                    'material_browse'=>'1','material_source'=>$_POST['material_source_token']??'']
                 : $_GET;
             $target=null;
             if ($method==='GET' && $canManage && $csrf!=='' && preg_match('/^new-measure(?:-for-defect)?:/D',$context['edit'])) {
@@ -439,7 +460,7 @@ try {
                 try { $target=\Brebo\Office\Maintenance\OfficeMaintenanceAdvice::target($state['dossier'],$context['edit']); }
                 catch (DomainException $e) { /* No suggestions for missing inspection targets. */ }
             }
-            $context['knowledge_workspace']=(new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db))->workspace($actor,$buildingId,$knowledgeQuery,$target);
+            $context['knowledge_workspace']=($knowledgeService($db))->workspace($actor,$buildingId,$knowledgeQuery,$target);
             $context['knowledge_workspace']['suggesting']=$target!==null;
             if ($target!==null && isset($library) && ($context['reference_library']['available']??false)
                 && ($context['knowledge_workspace']['can_create']??false)) {
