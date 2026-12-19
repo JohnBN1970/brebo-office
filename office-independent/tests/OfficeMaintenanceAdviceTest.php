@@ -6,7 +6,7 @@ use Brebo\Office\Maintenance\OfficeMaintenanceAdvice;
 $d=['settings'=>['start_year'=>2027,'horizon'=>30,'price_year'=>2026],
 'elements'=>[['id'=>'a','name'=>'CI kozijn','classification'=>'31','condition_verified'=>true,'condition_score'=>4]],
 'defects'=>[['id'=>'b','element_id'=>'a','code'=>'CI-VERF','risk'=>'high','latest_year'=>2030]]];
-$r=['schema'=>'mjop_advice_v1','classification'=>'31','material'=>'Hout (fictief)','description'=>'CI herstel','kind'=>'herstel','defect_code'=>'CI-VERF','cycle_years'=>6,'cycle_basis'=>'maintenance','building_year_fallback'=>false,'unit'=>'m2','unit_cost_cents'=>12345,'price_year'=>2026];
+$r=['schema'=>'mjop_advice_v1','classification'=>'31','material'=>'Hout (fictief)','description'=>'CI herstel','kind'=>'herstel','defect_code'=>'CI-VERF','cycle_years'=>6,'cycle_basis'=>'maintenance','building_year_fallback'=>false,'unit'=>'m2','unit_cost_cents'=>12345,'price_year'=>2026,'price_kind'=>'estimate'];
 $source=static fn(array $rule):array=>['content'=>json_encode($rule,JSON_THROW_ON_ERROR),'id'=>str_repeat('a',32),'revision'=>1,'sha256'=>hash('sha256',json_encode($rule,JSON_THROW_ON_ERROR)),'source'=>'Fictieve bron, geen norm'];
 $q=['advice_preview'=>'1','advice_material_confirm'=>'1','advice_basis'=>'maintenance','advice_year'=>'2025'];
 $n=0;
@@ -50,6 +50,11 @@ foreach(['cost','offer','actual'] as $kind){
     $check($historical['unit_cost_cents']===null && OfficeMaintenanceAdvice::draftFields($historical,2027,2026)['unit_cost_euros']==='', 'Historical price is not a maintenance estimate: '.$kind);
 }
 $check($preview($d,$source(array_replace($r,['price_kind'=>'estimate'])),$q)['unit_cost_cents']===12345,'Explicit approved maintenance estimate remains usable.');
+$legacy=$r;unset($legacy['price_kind']);
+$legacyAdvice=$preview($d,$source($legacy),$q);
+$check($legacyAdvice['unit_cost_cents']===null && OfficeMaintenanceAdvice::draftFields($legacyAdvice,2027,2026)['unit_cost_euros']==='', 'Legacy untyped price remains visible only as source evidence.');
+$check(in_array('Oude bronprijs heeft geen herkomstclassificatie en wordt daarom niet als onderhoudsraming overgenomen.',$legacyAdvice['warnings'],true),'Legacy untyped price explains why it is excluded.');
+$check($preview($d,$source(array_replace($r,['price_kind'=>'estimate','price_year'=>2025])),$q)['unit_cost_cents']===null,'Typed maintenance estimate must match exact dossier price year.');
 $reject(fn()=>OfficeMaintenanceAdvice::rule($source(array_replace($r,['price_kind'=>'invalid']))),'Unknown price kind rejected.');
 $reject(fn()=>OfficeMaintenanceAdvice::rule($source(array_replace($r,['price_kind'=>'actual','unit_cost_cents'=>null,'price_year'=>null]))),'Price kind without amount rejected.');
 require_once __DIR__.'/../src/Maintenance/OfficeMaintenanceRuleInput.php';
