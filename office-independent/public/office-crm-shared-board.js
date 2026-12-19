@@ -35,7 +35,7 @@ Object.entries(configs).forEach(([type,cfg])=>{
    if(stage(card)==='onhold')
     return !!card.dataset.crmResumeStage && [card.dataset.crmResumeStage,'lost'].includes(target);
    if(target==='onhold'&&card.dataset.crmOnholdEnabled!=='1')return false;
-   if(card.dataset.crmAutoStage==='1')return ['onhold','won','lost'].includes(target);
+   if(card.dataset.crmAutoStage==='1')return ['onhold','won','lost'].includes(target)&&(cfg.next[stage(card)]||[]).includes(target);
   }
   return (cfg.next[stage(card)]||[]).includes(target);
  };
