@@ -100,6 +100,14 @@ $check($deniedWorkspace['can_read_materials']===false && $deniedWorkspace['mater
 $db->exec("INSERT INTO office_module_permissions VALUES(1,'materials','read')");
 $db->exec("INSERT INTO brebo_article_price VALUES(2,1,1,'13.00','EUR',1,'2026-12-19',NULL)");
 $reject(fn()=>$service->createMaterialPriceEvidence(1,1,10,'construction',$priceToken),'Replaced material price ID is rejected as stale.');
+$db->exec("UPDATE office_ai_knowledge_revisions SET status='approved',approved_by='9',approved_at='2026-12-19' WHERE knowledge_id='".$priceDraftId."'");
+$approvedEvidence=array_values(array_filter($service->catalogue(1,1,10,'construction'),static fn(array $row):bool=>$row['id']===$priceDraftId));
+$check(count($approvedEvidence)===1 && isset($approvedEvidence[0]['price_evidence']) && !isset($approvedEvidence[0]['suggestion']),
+    'Approved price evidence remains historical and is not an MJOP suggestion after the article price is superseded.');
+$db->exec("UPDATE brebo_article_price SET net_price='99.00' WHERE id=1");
+$check(array_values(array_filter($service->catalogue(1,1,10,'construction'),static fn(array $row):bool=>$row['id']===$priceDraftId))===[],
+    'Approved price evidence is hidden if its material row no longer matches the reviewed import receipt.');
+
 
 
 $check($service->catalogue(1,1,10,'construction')[0]['id']===$construction,'Construction domain available separately.');
