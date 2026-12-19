@@ -123,7 +123,7 @@ function exerciseExternalCalcHistory(PDO $db,int $draft,int $actor):void
         // Once the first imported source is confirmed, later .calc uploads
         // still append to the same canonical calculation as immutable history.
         $db->prepare('UPDATE calculation_versions SET status=? WHERE id=?')
-            ->execute([BreboOfficeCalculationOfficeCalcVersionSelection::EXTERNAL_CONFIRMED,$active]);
+            ->execute(['external_confirmed',$active]);
         $confirmedBefore=$audit->state($draft);
         $laterReview=$make('f','2026-11-15T10:00:00Z');
         $later=$append($laterReview);
@@ -137,7 +137,7 @@ function exerciseExternalCalcHistory(PDO $db,int $draft,int $actor):void
             &&$counts()===$afterLater,'confirmed_source_reupload_is_idempotent');
         $confirmedAfter=$audit->state($draft);
         $expect((int)$confirmedAfter['version']['id']===$active
-            &&$confirmedAfter['version']['status']===BreboOfficeCalculationOfficeCalcVersionSelection::EXTERNAL_CONFIRMED
+            &&$confirmedAfter['version']['status']==='external_confirmed'
             &&$confirmedAfter['lines']===$confirmedBefore['lines'],'later_source_does_not_replace_active_revision');
 
         $q=$db->prepare('SELECT version_id FROM office_calc_external_version_sources WHERE calculation_id=? ORDER BY modified_at_utc');
