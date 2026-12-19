@@ -90,6 +90,7 @@ final class MaterialCatalogReadModel
         if(count($matches)!==1)return null;
         unset($row['reviewed_rows_json']);
         $row['reviewed_at']=(string)$row['reviewed_at'];
+        $row['valid_until']=is_string($row['valid_until']??null)&&$row['valid_until']!==''?$row['valid_until']:null;
         return $row;
     }
 
