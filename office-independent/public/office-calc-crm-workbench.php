@@ -114,7 +114,32 @@ try {
         require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalHistoryStore.php';
         $external=\Brebo\Office\Calculation\OfficeCalcExternalHistoryStore::confirmedWorkbench($db,$draft,$actor,$rights);
         if($external!==null){
-            if($method!=='GET')$deny(409,'EXTERNAL_READ_ONLY');
+            $externalActionError='';
+            $externalCsrf=$_COOKIE['office_project_csrf']??null;
+            if(!is_string($externalCsrf)||!preg_match('/^[a-f0-9]{64}$/D',$externalCsrf)){
+                if($method==='POST')$deny(403,'CSRF_COOKIE');
+                $externalCsrf=bin2hex(random_bytes(32));
+                if(!setcookie('office_project_csrf',$externalCsrf,['path'=>'/office-test','secure'=>true,'httponly'=>true,'samesite'=>'Strict']))$deny(503);
+            }
+            $externalState=$collaboration->state($draft);
+            $externalExpectedRevision=$collaboration->token($externalState);
+            if($method==='POST'){
+                if(!is_string($_POST['csrf']??null)||!hash_equals($externalCsrf,$_POST['csrf']))$deny(403,'CSRF_MISMATCH');
+                if(($_POST['action']??null)!=='promote_external_revision')$deny(409,'EXTERNAL_READ_ONLY');
+                $selectedVersion=filter_var($_POST['source_version_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                $expected=$_POST['expected_revision']??null;
+                if(!is_int($selectedVersion)||!is_string($expected))$deny(400,'SOURCE_REVISION_INPUT');
+                try{
+                    require_once dirname(__DIR__).'/src/Documents/OfficeArchiveUpload.php';
+                    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalRevisionPromoter.php';
+                    $uploads=new \Brebo\Office\Documents\OfficeArchiveUpload(getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')?:'');
+                    $promoted=(new \Brebo\Office\Calculation\OfficeCalcExternalRevisionPromoter($db))
+                        ->promote($draft,$actor,$selectedVersion,$expected,$rights,$uploads);
+                    header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&source_promoted=1&source_version='.$promoted['version_no'],true,303);exit;
+                }catch(Throwable $error){
+                    $externalActionError=$error instanceof DomainException?$error->getMessage():'De bronrevisie kon niet worden omgezet. Er is niets gewijzigd.';
+                }
+            }
             $e=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalDisplayNumber.php';
             $money=\Brebo\Office\Calculation\OfficeCalcExternalDisplayNumber::money(...);
@@ -127,10 +152,19 @@ try {
             echo '<section class="panel"><h2>Bevestigde WpCalc-calculatie (alleen lezen)</h2><p>Financiële bron vastgelegd. De bronindeling wordt alleen getoond ter inzage; geen native herberekening. Geen klantakkoord of project.</p>';
             echo '<p>Bronrevisie: '.$e($external['revision']['modified_at_utc']).' · '.$e($external['revision']['modified_origin']==='embedded_modified'?'Interne WpCalc-datum (Nederlandse tijd)':'Bevestigde externe datum').'</p>';
             echo '<dl><dt>Directe kosten</dt><dd>€ '.$e($money($summary['direct_cost_ex_vat'])).'</dd><dt>Arbeidsuren</dt><dd>'.$e($quantity($external['hours'])).'</dd><dt>Verkoop excl. btw</dt><dd>€ '.$e($money($summary['sales_price_ex_vat'])).'</dd><dt>Btw</dt><dd>€ '.$e($money($summary['vat_amount'])).'</dd><dt>Verkoop incl. btw</dt><dd>€ '.$e($money($summary['sale_incl_vat'])).'</dd></dl></section>';
-            echo '<section class="panel"><h2>Bronhistorie</h2><p>Elke nieuwe bronhash wordt als aparte revisie aan dezelfde calculatie gekoppeld. De actieve calculatie en bestaande offerte wijzigen hierdoor niet.</p><div class="table-wrap"><table><thead><tr><th>Revisie</th><th>Wijzigingsdatum</th><th>Status</th><th>Bronherkenning</th></tr></thead><tbody>';
+            if($externalActionError!=='')echo '<p class="calc-alert" role="alert">'.$e($externalActionError).'</p>';
+            echo '<section class="panel"><h2>Bronhistorie</h2><p>Elke nieuwe bronhash wordt als aparte revisie aan dezelfde calculatie gekoppeld. De actieve calculatie en bestaande offerte wijzigen hierdoor niet.</p><p>Omzetten maakt een nieuwe bewerkbare native revisie. De oorspronkelijke bron en bestaande offerte blijven behouden; de verkoopprijs uit de bron wordt niet automatisch een nieuwe offerteprijs.</p><div class="table-wrap"><table><thead><tr><th>Revisie</th><th>Wijzigingsdatum</th><th>Status</th><th>Bronherkenning</th><th>Actie</th></tr></thead><tbody>';
             foreach(($external['source_history']??[]) as $source){
                 $label=$source['status']==='external_confirmed'?'Bevestigde bronbasis':'Historische bronrevisie · niet actief';
-                echo '<tr><td>Revisie '.$e($source['version_no']).'</td><td>'.$e($source['modified_at_utc']).'</td><td>'.$e($label).'</td><td><code>'.$e(substr((string)$source['source_sha256'],0,12)).'</code></td></tr>';
+                echo '<tr><td>Revisie '.$e($source['version_no']).'</td><td>'.$e($source['modified_at_utc']).'</td><td>'.$e($label).'</td><td><code>'.$e(substr((string)$source['source_sha256'],0,12)).'</code></td><td>';
+                if(!empty($source['can_promote'])){
+                    echo '<form method="post" action="'.$workbenchUrl.'"><input type="hidden" name="action" value="promote_external_revision">'
+                        .'<input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$e($externalCsrf).'">'
+                        .'<input type="hidden" name="source_version_id" value="'.(int)$source['version_id'].'">'
+                        .'<input type="hidden" name="expected_revision" value="'.$e($externalExpectedRevision).'">'
+                        .'<button type="submit">Omzetten naar bewerkbare revisie</button></form>';
+                }else echo '<small>Alleen beschikbaar voor de oorspronkelijke bronbeoordelaar.</small>';
+                echo '</td></tr>';
             }
             echo '</tbody></table></div></section>';
             echo '<section class="panel"><h2>'.($external['structure']===null?'Financiële calculatieregels':'Calculatieregels').'</h2><div class="table-wrap"><table><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Norm</th><th>Uren</th><th>Uurtarief</th><th>Arbeid/eh</th><th>Materiaal/eh</th><th>Materieel/eh</th><th>Onderaanneming/eh</th><th>Overig/eh</th><th>Direct totaal</th></tr></thead><tbody>';
@@ -830,6 +864,7 @@ if($method==='GET'&&array_key_exists('print_profile',$_GET)){
 $returnDealId=(int)($dealRevisionState['opportunity_id']??0);
 $calcReturnUrl=$returnDealId>0?'/office-test/crm/verkoopkansen/fase?id='.$returnDealId:$workbenchUrl;
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculatie '.($calculationNumber??('concept #'.$draft)).' | CompanyControl Calc</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body class="calc-standalone"><main><header class="office-app-bar calc-standalone-bar"><div class="calc-brand-links"><a class="calc-return" href="'.$h($calcReturnUrl).'">← Terug naar CompanyControl</a><strong>Calc</strong><a class="calc-return" href="'.$workbenchUrl.'">Calculatieoverzicht</a></div><!--calc-standalone-controls--></header><header class="calc-document-header"><div><h1>Calculatie '.($calculationNumber??('concept #'.$draft)).'</h1><p class="muted">Concept · Zonder project · Bedragen exclusief btw</p></div></header>';
+if(($_GET['source_promoted']??null)==='1')echo '<p class="calc-alert" role="status">Bronrevisie omgezet naar een nieuwe bewerkbare native revisie. De oorspronkelijke bron en bestaande offerte zijn behouden; controleer de commerciële opbouw opnieuw.</p>';
 if($actionError!=='')echo '<p class="calc-alert" role="alert">'.$h($actionError).'</p>';
 echo '<p id="calc-grid-status" role="status" class="calc-alert" hidden></p>';
 // Read-only navigation to the Deal quotation tab. No quotation is issued here.
@@ -1142,7 +1177,14 @@ foreach($gridEntries as $gridEntry) {
         echo '<td class="numeric">€ '.$rowTotal.'</td><td>'.$h($sourceLabel).'</td><td>'.$h((string)($line['vat_percent']??'21')).'%</td><td>'.(!empty($line['reviewed'])?'OK':'Open').'</td>';
         echo '<td><button form="'.$formId.'" type="submit">Opslaan</button> <a href="'.$workbenchUrl.'?draft_id='.$draft.'">Annuleren</a></td></tr>';
     }else{
-        echo '<tr class="calc-collapsible-line'.(!empty($line['reviewed'])?' calc-line-reviewed':'').(in_array($line['rule_type']??'normal',['option','note'],true)?' calc-line-excluded':'').'"'.$gridPath.' tabindex="0" data-calc-row="'.$rowNumber.'"><td>'.$rowNumber.'</td><td>'.$h((string)$line['description']).(($line['rule_type']??'normal')!=='normal'?'<small class="calc-rule-label">'.$h((string)($line['rule_label']??'')).'</small>':'').'</td><td>'.$h($typeLabels[(string)$line['cost_type']]??(string)$line['cost_type']).'</td><td class="numeric">'.$h($displayQuantity($line['effective_quantity']??$line['quantity_decimal']??$line['quantity'])).(($line['actual_quantity']??null)!==null?'<small class="calc-rule-label">Contract: '.$h($displayQuantity($line['quantity_decimal'])).'</small>':'').'</td><td>'.$h((string)($line['unit']??'')).'</td><td class="numeric">'.$h((string)($line['component_adjustment']['material_loss_percent']??$line['material_loss_percent']??'—')).(isset($line['component_adjustment'])?'<small class="calc-rule-label">Bruto '.$h($displayQuantity($line['component_adjustment']['material_gross_quantity']).' '.$line['unit']).'</small>':'').'</td><td class="numeric">'.$h((string)($line['labor_norm']??'—')).'</td><td class="numeric">'.$h((string)(array_key_exists('effective_labor_hours',$line)?($line['effective_labor_hours']??'—'):($line['labor_hours']??'—'))).(isset($line['component_adjustment']['base_labor'])?'<small class="calc-rule-label">Basis '.$h($line['component_adjustment']['base_labor']['hours']).' + '.$h($line['component_adjustment']['extra_labor_hours']).'</small>':'').'</td><td>'.$h((string)($line['labor_rate_code']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hourly_rate']??'—')).'</td>';
+        $externalSource=$line['external_source']??null;$sourceMarkup='';
+        if(is_array($externalSource)){
+            $sourceMarkup='<small class="calc-rule-label">Bronregel #'.$h((string)$externalSource['source_ordinal'])
+                .($externalSource['source_code']!==''?' · code '.$h((string)$externalSource['source_code']):'').'</small>';
+            if(($externalSource['memo']??'')!=='')$sourceMarkup.='<small class="calc-rule-label">Memo: '.$h((string)$externalSource['memo']).'</small>';
+        }
+        $quantityDisplay=($line['rule_type']??'normal')==='note'?'—':$displayQuantity($line['effective_quantity']??$line['quantity_decimal']??$line['quantity']);
+        echo '<tr class="calc-collapsible-line'.(!empty($line['reviewed'])?' calc-line-reviewed':'').(in_array($line['rule_type']??'normal',['option','note'],true)?' calc-line-excluded':'').'"'.$gridPath.' tabindex="0" data-calc-row="'.$rowNumber.'"><td>'.$rowNumber.'</td><td>'.$h((string)$line['description']).(($line['rule_type']??'normal')!=='normal'?'<small class="calc-rule-label">'.$h((string)($line['rule_label']??'')).'</small>':'').$sourceMarkup.'</td><td>'.$h($typeLabels[(string)$line['cost_type']]??(string)$line['cost_type']).'</td><td class="numeric">'.$h($quantityDisplay).(($line['actual_quantity']??null)!==null?'<small class="calc-rule-label">Contract: '.$h($displayQuantity($line['quantity_decimal'])).'</small>':'').'</td><td>'.$h((string)($line['unit']??'')).'</td><td class="numeric">'.$h((string)($line['component_adjustment']['material_loss_percent']??$line['material_loss_percent']??'—')).(isset($line['component_adjustment'])?'<small class="calc-rule-label">Bruto '.$h($displayQuantity($line['component_adjustment']['material_gross_quantity']).' '.$line['unit']).'</small>':'').'</td><td class="numeric">'.$h((string)($line['labor_norm']??'—')).'</td><td class="numeric">'.$h((string)(array_key_exists('effective_labor_hours',$line)?($line['effective_labor_hours']??'—'):($line['labor_hours']??'—'))).(isset($line['component_adjustment']['base_labor'])?'<small class="calc-rule-label">Basis '.$h($line['component_adjustment']['base_labor']['hours']).' + '.$h($line['component_adjustment']['extra_labor_hours']).'</small>':'').'</td><td>'.$h((string)($line['labor_rate_code']??'—')).'</td><td class="numeric">'.$h((string)($line['labor_hourly_rate']??'—')).'</td>';
         foreach($costCells as $kind){
             $component=(string)($line['cost_components'][$kind]??'0');
             echo '<td class="numeric">€ '.number_format((float)$component,2,',','.').'</td>';
