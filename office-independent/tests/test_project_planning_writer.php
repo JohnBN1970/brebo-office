@@ -132,7 +132,8 @@ $observed=(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->f
 $db->exec("UPDATE office_project_plan_activities SET status='done',revision=4,starts_at='2027-01-04 08:00:00',ends_at='2027-01-04 12:00:00',planned_minutes=240 WHERE id=1");
 $db->exec("UPDATE office_project_plan_activities SET status='in_progress',revision=2,starts_at='2027-01-05 08:00:00',ends_at='2027-01-05 16:00:00',planned_minutes=480 WHERE id=2");
 $db->exec("UPDATE office_project_plan_activities SET status='cancelled' WHERE id=3");
-$evidence1=json_encode(['progress_percent'=>100,'observed_at'=>$observed,'status'=>'done','revision'=>4],JSON_THROW_ON_ERROR);
+$completedObserved=(new DateTimeImmutable('yesterday',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d H:i:s');
+$evidence1=json_encode(['progress_percent'=>100,'observed_at'=>$completedObserved,'status'=>'done','revision'=>4],JSON_THROW_ON_ERROR);
 $evidence2=json_encode(['progress_percent'=>25,'observed_at'=>$observed,'status'=>'in_progress','revision'=>2],JSON_THROW_ON_ERROR);
 $eventInsert=$db->prepare("INSERT INTO office_project_plan_events VALUES (NULL,4,?,0,?,1,'progress_recorded','{}',?)");
 $eventInsert->execute([1,4,$evidence1]);
