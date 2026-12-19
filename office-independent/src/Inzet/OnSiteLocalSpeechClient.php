@@ -99,7 +99,7 @@ final class OnSiteLocalSpeechClient
             ||count($result['review_reasons'])>8
             ||array_diff($result['review_reasons'],['empty_transcript','numeric_content','construction_or_measurement_term','unsupported_language','model_language_disagreement','model_transcript_disagreement','second_model_low_language_confidence','second_model_unavailable'])
             ||($result['status']==='uncertain'&&!$result['review_required'])
-            ||($result['status']==='transcribed'&&$result['review_required']))
+            ||($result['status']==='transcribed'&&($result['review_required']||count($result['review_reasons'])>0)))
             throw new RuntimeException('local_speech_invalid_response');
 
         return [
@@ -117,9 +117,13 @@ final class OnSiteLocalSpeechClient
     /** Merge local transcription with the existing text-translation contract. */
     public static function translatedResult(array $transcription,array $translation,string $target): array {
         if(!in_array($target,['nl','pl','uk','cs','ro','tr','en'],true)
+            ||!in_array($transcription['status']??null,['transcribed','uncertain'],true)
             ||($transcription['human_review_required']??null)!==true
             ||!is_string($transcription['source_text']??null)
             ||!is_array($transcription['detected_languages']??null)
+            ||!array_is_list($transcription['detected_languages'])
+            ||count($transcription['detected_languages'])>32
+            ||array_filter($transcription['detected_languages'],static fn($tag)=>!is_string($tag)||!in_array($tag,['nl','pl','uk','cs','ro','tr','en','und'],true))
             ||($translation['human_review_required']??null)!==true
             ||($translation['source_text']??null)!==$transcription['source_text']
             ||!in_array($translation['status']??null,['translated','uncertain','unsupported'],true)
