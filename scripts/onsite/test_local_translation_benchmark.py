@@ -70,6 +70,12 @@ class LocalTranslationTests(unittest.TestCase):
         self.assertEqual(measurement_signature("1200 santimetre"), [("1200", "cm")])
         self.assertEqual(measurement_signature("1200 мм"), [("1200", "mm")])
         self.assertEqual(measurement_signature("1200 мм²"), [("1200", "mm2")])
+        self.assertEqual(measurement_signature("1200 см"), [("1200", "cm")])
+        self.assertEqual(measurement_signature("1200 см²"), [("1200", "cm2")])
+        self.assertEqual(measurement_signature("1200 м"), [("1200", "m")])
+        self.assertEqual(measurement_signature("1200 м²"), [("1200", "m2")])
+        self.assertNotEqual(measurement_signature("1200 см"),
+                            measurement_signature("1200 м"))
         self.assertNotEqual(measurement_signature("1200 мм"),
                             measurement_signature("1200 мм²"))
         self.assertEqual(measurement_signature("-3.5 mm"), [("-3.5", "mm")])
