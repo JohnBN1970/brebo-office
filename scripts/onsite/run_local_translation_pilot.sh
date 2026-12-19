@@ -28,7 +28,7 @@ mkdir -- "$OUT"
 cp -- "$FLEURS/manifest.json" "$OUT/fleurs-source-manifest.json"
 chmod 0600 "$OUT/fleurs-source-manifest.json"
 install -d -m 0500 "$OUT/scripts"
-for script in prepare_translation_benchmark.py run_madlad_local.py score_translation_benchmark.py; do
+for script in prepare_translation_benchmark.py run_madlad_local.py score_translation_benchmark.py score_fleurs_benchmark.py; do
   install -m 0400 "$SCRIPTS/$script" "$OUT/scripts/$script"
 done
 echo "TRANSLATION_PILOT_DIR=$OUT"
