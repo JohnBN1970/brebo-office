@@ -197,8 +197,7 @@ $restoredCatalogue=$calcKnowledge->catalogue(12,1,901,'construction');
 $expect(count(array_filter($restoredCatalogue,static fn(array $row):bool=>$row['id']===$calcEvidenceId))===1,
     'Restoring the exact verified transfer restores the historical evidence without changing it.');
 $sharedAccess=new \Brebo\Office\Documents\OfficeAiKnowledgeAccess($db);
-$sharedStore=new \Brebo\Office\Documents\OfficeAiKnowledgeStore($db,Closure::fromCallable($sharedAccess),
-    Closure::fromCallable([$calcKnowledge,'isKnowledgeEvidenceReadable']));
+$sharedStore=new \Brebo\Office\Documents\OfficeAiKnowledgeStore($db,Closure::fromCallable($sharedAccess));
 $sharedHistory=$sharedStore->history('12','project','901',$calcEvidenceId);
 $sharedContext=$sharedStore->approvedSelected('12','project','901','construction',[$calcEvidenceId]);
 $expect(count($sharedHistory)===1&&count($sharedContext)===1,
