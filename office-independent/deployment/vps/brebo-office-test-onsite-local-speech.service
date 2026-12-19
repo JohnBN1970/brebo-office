@@ -5,7 +5,7 @@ Wants=local-fs.target
 
 [Service]
 Type=simple
-User=brebo-office-test-language
+User=brebo-office-test-speech
 Group=brebo-office-test-language
 EnvironmentFile=/etc/brebo/office-test-onsite-local-speech.env
 WorkingDirectory=/opt/brebo-office-test-onsite-speech
