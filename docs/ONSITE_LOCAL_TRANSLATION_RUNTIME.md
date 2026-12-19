@@ -16,7 +16,7 @@ This is the persistent runtime counterpart to the offline 120-case MADLAD benchm
 
 ## Installation
 
-The model must first pass the 120-case benchmark and construction-specific human review. Copy the already downloaded model directory to a root-owned, non-writable location on the VPS. Then run the installer from a checked-out Office release:
+The model must first pass the 120-case benchmark and construction-specific human review. Install the Whisper service first so the shared `brebo-office-test-language` group exists; then install MADLAD. The OnSite worker uses `OFFICE_TEST_ONSITE_LOCAL_SPEECH_ENABLED` and `OFFICE_TEST_ONSITE_LOCAL_TRANSLATION_ENABLED`; both remain `disabled` until the local end-to-end acceptance and human review are signed off. Copy the already downloaded model directory to a root-owned, non-writable location on the VPS. Then run the installer from a checked-out Office release:
 
     sudo bash office-independent/deployment/vps/install_onsite_local_translation_engine.sh /var/tmp/onsite-madlad-pilot/model
 
