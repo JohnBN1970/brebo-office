@@ -405,6 +405,7 @@ final class OfficeMaintenanceView
                     }
                     $h.='</select></label><div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit">Bronversies zoeken</button></div></form>';
                     if(!empty($k['calc_error']))$h.='<p class="mjop-note" role="status">'.self::h($k['calc_error']).'</p>';
+                    if(($k['calc_browse']??false)===true&&(int)($k['calc_sources']['count']??0)===0)$h.='<p class="mjop-note">Geen goedgekeurde offerteversies met een aantoonbare projectoverdracht gevonden.</p>';
                     if(is_array($reference=$k['calc_reference_data']??null)){
                         $h.='<p><strong>'.self::h($reference['label']).'</strong> · '.self::h($reference['approval']).' · valuta '.self::h($reference['currency']).'</p>';
                         if((int)$reference['unavailable_count']>0)$h.='<p class="mjop-note">Een of meer bronrecepten zijn niet volledig controleerbaar en worden niet aangeboden.</p>';
