@@ -1,7 +1,7 @@
 import unittest
 
 from prepare_translation_benchmark import build_cases
-from run_madlad_local import number_signature
+from run_madlad_local import measurement_signature, number_signature
 from score_translation_benchmark import chrf, score
 
 
@@ -46,6 +46,26 @@ class LocalTranslationTests(unittest.TestCase):
 
     def test_chrf_includes_zero_overlap_orders(self):
         self.assertAlmostEqual(chrf("abcdef", "axxxxx"), 1 / 36, places=6)
+
+    def test_measurement_signature_preserves_units_and_attached_units(self):
+        self.assertEqual(measurement_signature("maat 1200mm x 1250 mm, 3.5 cm"),
+                         [("1200", "mm"), ("1250", "mm"), ("3.5", "cm")])
+        self.assertEqual(measurement_signature("1200 millimeters"), [("1200", "mm")])
+        self.assertEqual(measurement_signature("1200 milimetrů"), [("1200", "mm")])
+        self.assertNotEqual(measurement_signature("1200 mm"),
+                            measurement_signature("1200 cm"))
+        self.assertNotEqual(measurement_signature("3.5 cm"),
+                            measurement_signature("3.5 mm"))
+
+    def test_score_reports_unit_preservation_separately(self):
+        manifest = [{"case_id": "1:pl>nl", "source_language": "pl",
+                     "target_language": "nl", "reference_text": "raam 1200 mm"}]
+        prediction = {"case_id": "1:pl>nl", "source_language": "pl",
+                      "target_language": "nl", "translation": "raam 1200 cm",
+                      "numbers_preserved": True, "measurements_preserved": False}
+        result = score(manifest, {"1:pl>nl": prediction})
+        self.assertEqual(result["pairs"]["pl->nl"]["number_preservation_rate"], 1)
+        self.assertEqual(result["pairs"]["pl->nl"]["measurement_preservation_rate"], 0)
 
     def test_score_requires_complete_prediction_set(self):
         manifest = [{"case_id": "1:pl>nl", "source_language": "pl",
