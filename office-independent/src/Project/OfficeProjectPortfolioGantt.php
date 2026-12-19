@@ -249,8 +249,8 @@ final class OfficeProjectPortfolioGantt {
       $dateLabel = $valid ? $startDate->format('d-m-Y').' / '.$finishDate->format('d-m-Y') : 'Niet vastgesteld';
       $progress = is_array($project['progress_summary'] ?? null) ? $project['progress_summary'] : null;
       $endExpired = $valid && !$closed($project) && $finishDate < $today;
-      $progressColor = in_array($progress['color'] ?? null,['purple','gray','green','darkgreen','red'],true)
-        ? $progress['color'] : ($endExpired ? 'purple' : 'gray');
+      $progressColor = $endExpired ? 'purple'
+        : (in_array($progress['color'] ?? null,['purple','gray','green','darkgreen','red'],true) ? $progress['color'] : 'gray');
       $progressLabel = match($progressColor) {
         'purple'=>'Achter / einddatum verstreken','green'=>'Op lineaire planning','darkgreen'=>'Voor op planning',
         'red'=>'Kritieke afhankelijkheid','gray'=>'Voortgang onbekend',default=>'Voortgang onbekend'
@@ -288,9 +288,6 @@ final class OfficeProjectPortfolioGantt {
           $barLabel = $progressText.'; '.$progressLabel;
           $html .= '<a class="overall-bar overall-'.$e($progressColor).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$barLabel).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="7" width="'.round($barWidth*100,3).'" height="18"/>';
           if ($actualWidth > 0) $html .= '<rect class="overall-actual-progress" x="'.round($left*100,3).'" y="12" width="'.round($actualWidth*100,3).'" height="8"/>';
-          if (($progress['available'] ?? false) === true) {
-            $html .= '<text class="overall-progress-label" x="'.round(($left+$barWidth/2)*100,3).'" y="6" text-anchor="middle">'.$e(number_format((float)$progress['actual_percent'],0,',','.').'%').'</text>';
-          }
           $html .= '</a>';
         }
       }
@@ -326,7 +323,7 @@ final class OfficeProjectPortfolioGantt {
         .'});})();</script>';
     }
     if (!$weekly) $html .= '<p class="portfolio-gantt-note">Vierjaars-overzicht per maand. Kies Kwartaal of 4 weken voor weekdetail.</p>';
-    $html .= '<p class="portfolio-gantt-note">Kleur toont alleen de vastgelegde planningsstatus of een geregistreerd knelpunt; geen voor- of achterstand ten opzichte van een vastgestelde basisplanning.</p>';
+    $html .= '<p class="portfolio-gantt-note">Paars markeert een aantoonbaar verstreken einddatum of achterstand; grijs betekent dat voortgang niet betrouwbaar is vastgesteld. Groen en donkergroen volgen uitsluitend actuele voortgangsbewijzen ten opzichte van de lineaire kalenderreferentie. Deze referentie is geen resource-loaded basisplanning. Rood wordt pas gebruikt wanneer een kritieke afhankelijkheid aantoonbaar is.</p>';
     if ($window['mode'] === 'capacity') $html .= '<p class="portfolio-gantt-note">Geplande uren zijn de som van bruto geplande diensten uit Inzet voor alle toegankelijke projecten, onafhankelijk van de projectfilter. Dit is geen capaciteits- of bezettingsgraad: benodigde en beschikbare medewerkers zijn nog niet gekoppeld. — = bron niet beschikbaar.</p>';
     return $html.'</div>';
   }
