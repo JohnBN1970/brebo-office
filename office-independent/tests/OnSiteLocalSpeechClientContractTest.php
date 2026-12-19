@@ -35,6 +35,20 @@ try{OnSiteLocalSpeechClient::translatedResult($transcription,$mismatch,'nl');}
 catch(RuntimeException){$rejected=true;}
 if(!$rejected)throw new RuntimeException('expected_rejection');
 
+$invalidStatus=$transcription;
+$invalidStatus['status']='transcribed_with_review_reasons';
+$rejected=false;
+try{OnSiteLocalSpeechClient::translatedResult($invalidStatus,$translation,'nl');}
+catch(RuntimeException){$rejected=true;}
+if(!$rejected)throw new RuntimeException('invalid_transcription_status_rejected');
+
+$invalidLanguages=$transcription;
+$invalidLanguages['detected_languages']=['source'=>'pl'];
+$rejected=false;
+try{OnSiteLocalSpeechClient::translatedResult($invalidLanguages,$translation,'nl');}
+catch(RuntimeException){$rejected=true;}
+if(!$rejected)throw new RuntimeException('invalid_detected_languages_rejected');
+
 $wrongTarget=$translation;
 $wrongTarget['target_language']='pl';
 $rejected=false;
