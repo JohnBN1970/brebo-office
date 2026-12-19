@@ -873,6 +873,29 @@ $calcReturnUrl=$returnDealId>0?'/office-test/crm/verkoopkansen/fase?id='.$return
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculatie '.($calculationNumber??('concept #'.$draft)).' | CompanyControl Calc</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body class="calc-standalone"><main><header class="office-app-bar calc-standalone-bar"><div class="calc-brand-links"><a class="calc-return" href="'.$h($calcReturnUrl).'">← Terug naar CompanyControl</a><strong>Calc</strong><a class="calc-return" href="'.$workbenchUrl.'">Calculatieoverzicht</a></div><!--calc-standalone-controls--></header><header class="calc-document-header"><div><h1>Calculatie '.($calculationNumber??('concept #'.$draft)).'</h1><p class="muted">Concept · Zonder project · Bedragen exclusief btw</p></div></header>';
 if(($_GET['source_promoted']??null)==='1')echo '<p class="calc-alert" role="status">Bronrevisie omgezet naar een nieuwe bewerkbare native revisie. De oorspronkelijke bron en bestaande offerte zijn behouden; controleer de commerciële opbouw opnieuw.</p>';
 if($actionError!=='')echo '<p class="calc-alert" role="alert">'.$h($actionError).'</p>';
+if($collaborationEnabled&&getenv('OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED')==='enabled'){
+    try{
+        $sourceHistoryQuery=$db->prepare('SELECT v.id AS version_id,v.version_no,v.status,s.modified_at_utc,s.modified_origin,s.source_sha256
+            FROM office_calc_external_version_sources s JOIN calculation_versions v ON v.id=s.version_id AND v.calculation_id=s.calculation_id
+            JOIN calculations c ON c.id=s.calculation_id JOIN office_calc_crm_drafts d ON d.calculation_id=c.office_calculation_id
+            WHERE d.id=? AND d.project_id IS NULL AND c.office_project_id IS NULL
+            ORDER BY s.modified_at_utc,v.version_no');
+        $sourceHistoryQuery->execute([$draft]);$nativeSourceHistory=$sourceHistoryQuery->fetchAll(PDO::FETCH_ASSOC);
+        if($nativeSourceHistory!==[]){
+            $selectedSourceId=null;
+            foreach($lines as $nativeLine)if(is_array($nativeLine['external_source']??null)){
+                $selectedSourceId=(int)$nativeLine['external_source']['source_version_id'];break;
+            }
+            echo '<section class="panel"><h2>Bronhistorie .calc</h2><p>De oorspronkelijke bronversies blijven onveranderd bewaard. De huidige bewerkbare revisie is een afzonderlijke native kopie.</p><div class="table-wrap"><table><thead><tr><th>Bronrevisie</th><th>Wijzigingsdatum</th><th>Status</th><th>Bronherkenning</th></tr></thead><tbody>';
+            foreach($nativeSourceHistory as $source){
+                $selected=$selectedSourceId===(int)$source['version_id'];
+                $label=$selected?'Bron van deze native revisie':($source['status']==='external_confirmed'?'Bevestigde bronbasis':'Historische bronrevisie · niet actief');
+                echo '<tr><td>Bronrevisie '.$h($source['version_no']).'</td><td>'.$h($source['modified_at_utc']).'</td><td>'.$h($label).'</td><td><code>'.$h(substr((string)$source['source_sha256'],0,12)).'</code></td></tr>';
+            }
+            echo '</tbody></table></div></section>';
+        }
+    }catch(Throwable $error){error_log('Office Calc source history unavailable: '.$error::class);}
+}
 echo '<p id="calc-grid-status" role="status" class="calc-alert" hidden></p>';
 // Read-only navigation to the Deal quotation tab. No quotation is issued here.
 if (isset($dealRevisionState) && is_array($dealRevisionState)) {
