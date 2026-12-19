@@ -29,6 +29,7 @@ try {
     foreach (['OfficeMount','WebsiteCrmOperatorContext','WebsiteCrmOperatorSessionProviderInterface','WebsiteOfficeCrmSessionRepository','WebsiteOfficeCrmCookieSessionProvider'] as $name) require_once $src.'Intake/'.$name.'.php';
     require_once $src.'Project/OfficeNativeProjectAccess.php';
     foreach (['OfficeAiKnowledgeAccess','OfficeAiKnowledgeStore','OfficeAiKnowledgeView','OfficeAiKnowledgeReview'] as $name) require_once $src.'Documents/'.$name.'.php';
+    require_once $src.'Maintenance/OfficeMaintenanceKnowledge.php';
     $db=new PDO((string)getenv('OFFICE_INTAKE_PDO_DSN'),getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
     $operator=(new WebsiteOfficeCrmCookieSessionProvider(new WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time()))->currentOperator();
     if ($operator===null) {
@@ -37,6 +38,8 @@ try {
     }
     $actor=(string)$operator->operatorId;
     $access=new OfficeAiKnowledgeAccess($db);
+    $maintenanceKnowledge=new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db);
+    $validateSource=Closure::fromCallable([$maintenanceKnowledge,'isKnowledgeEvidenceReadable']);
     $project=$_GET['project_id']??'';$domain=$_GET['domain']??'inspection';$id=$_GET['knowledge_id']??'';$status=$_GET['status']??'all';$offset=$_GET['offset']??'0';
     if (!is_string($project)||($project!==''&&(!preg_match('/^[1-9][0-9]{0,18}$/D',$project)||(string)(int)$project!==$project))
         || !is_string($domain)||!isset(OfficeAiKnowledgeView::DOMAINS[$domain])
@@ -47,7 +50,7 @@ try {
         http_response_code(400);exit('Ongeldige kennisselectie.');
     }
     if ($project!==''&&!$access($actor,'project',$project,'read')) {http_response_code(403);exit('Geen toegang tot projectkennis.');}
-    $store=new OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
+    $store=new OfficeAiKnowledgeStore($db,Closure::fromCallable($access),$validateSource);
     $secret=getenv('OFFICE_CL204_CSRF_SECRET');
     $withdrawError='';$retryReason='';$revisionError='';$retryFields=[];$actualsPanel='';
     $actualsRequested=($_GET['actuals']??null)==='1';
@@ -96,7 +99,7 @@ try {
         } catch(InvalidArgumentException $e){http_response_code(400);exit('Ongeldig of onvolledig beoordelingsformulier.');}
         catch(RuntimeException $e){
             if(in_array($e->getMessage(),['knowledge_access_denied','knowledge_csrf_denied'],true)){http_response_code(403);exit('Kennisactie niet toegestaan.');}
-            if(in_array($e->getMessage(),['knowledge_approval_denied','knowledge_approval_conflict','knowledge_revision_conflict','knowledge_withdrawal_conflict'],true)){http_response_code(409);exit('De bron of revisie is gewijzigd, of de actie is niet mogelijk. Open de bron opnieuw.');}
+            if(in_array($e->getMessage(),['knowledge_approval_denied','knowledge_approval_conflict','knowledge_revision_conflict','knowledge_withdrawal_conflict','knowledge_source_unavailable'],true)){http_response_code(409);exit('De bron of revisie is gewijzigd, of de actie is niet mogelijk. Open de bron opnieuw.');}
             if($action==='withdraw'&&$e->getMessage()==='knowledge_withdrawal_reason_required'){
                 // Only a valid, authorized withdrawal envelope reaches this case.
                 // Recheck identity below before restoring input; never rebase stale actions.
