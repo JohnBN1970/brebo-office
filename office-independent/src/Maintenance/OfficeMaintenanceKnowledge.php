@@ -128,16 +128,22 @@ final class OfficeMaintenanceKnowledge
         if(!(new \Brebo\Office\Materials\OfficeMaterialAccess($this->db))->allows((string)$actor,'read'))
             throw new DomainException('Geen leesrecht op de beoordeelde materialenprijslijst.');
         $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->materialCatalogDatabase());
-        $rows=$reader->search($search,null,gmdate('Y-m-d'),0,true);
-        $result=[];
-        foreach($rows as $candidate){
-            $row=$reader->reviewedPriceById((int)$candidate['supplier_article_id'],(int)$candidate['price_id'],(int)$candidate['import_id']);
-            if(!is_array($row))continue;
-            $token=(int)$row['supplier_article_id'].':'.(int)$row['price_id'].':'.(int)$row['import_id'].':'.$row['source_sha256'];
-            $result[]=['token'=>$token,'supplier'=>(string)$row['supplier'],'article_code'=>(string)$row['article_code'],
-                'description'=>(string)$row['description'],'unit'=>(string)$row['unit'],'currency'=>'EUR',
-                'net_price'=>(string)$row['net_price'],'valid_from'=>(string)$row['valid_from'],
-                'price_id'=>(int)$row['price_id'],'import_id'=>(int)$row['import_id']];
+        $result=[];$seen=[];
+        for($page=0;$page<20&&count($result)<50;$page++){
+            $candidates=$reader->search($search,null,gmdate('Y-m-d'),$page,true);
+            foreach($candidates as $candidate){
+                $key=(int)$candidate['supplier_article_id'].':'.(int)$candidate['price_id'];
+                if(isset($seen[$key]))continue;$seen[$key]=true;
+                $row=$reader->reviewedPriceById((int)$candidate['supplier_article_id'],(int)$candidate['price_id'],(int)$candidate['import_id']);
+                if(!is_array($row))continue;
+                $token=(int)$row['supplier_article_id'].':'.(int)$row['price_id'].':'.(int)$row['import_id'].':'.$row['source_sha256'];
+                $result[]=['token'=>$token,'supplier'=>(string)$row['supplier'],'article_code'=>(string)$row['article_code'],
+                    'description'=>(string)$row['description'],'unit'=>(string)$row['unit'],'currency'=>'EUR',
+                    'net_price'=>(string)$row['net_price'],'valid_from'=>(string)$row['valid_from'],
+                    'price_id'=>(int)$row['price_id'],'import_id'=>(int)$row['import_id']];
+                if(count($result)>=50)break;
+            }
+            if(count($candidates)<51)break;
         }
         return $result;
     }
