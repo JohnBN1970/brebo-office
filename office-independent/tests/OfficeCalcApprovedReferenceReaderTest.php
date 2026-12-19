@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../src/Calculation/OfficeCalcDraftComparison.php';
+require_once __DIR__.'/../src/Calculation/OfficeCalcApprovedRecipeLibrary.php';
 require_once __DIR__.'/../src/Quotation/OfficeCalculationQuotationDraft.php';
 use Brebo\Office\Calculation\{OfficeCalcApprovedReferenceReader,OfficeCalcDraftComparison,OfficeCalcDraftCollaboration};
 use Brebo\Office\Quotation\OfficeCalculationQuotationDraft;
@@ -111,6 +112,24 @@ $filtered=$comparison->read(1,7,$rights,$reference,'current',1,1,'Verborgen doss
 $expect($filtered['references']['count']===0,'Search cannot reveal another operator\'s dossier');
 $project=$read('approved:'.$q4.':1');
 $expect($project['from']['reference']['project_id']===901&&str_starts_with($project['from']['reference']['evidence'],'Bestaande bronregels'),'Read project membership authorizes verified transferred source; unchanged rows prove exact source without inventing an audit');
+$projectReader=new OfficeCalcApprovedReferenceReader($db);
+$projectSources=$projectReader->projectOptions(901,7);
+$projectSelectors=array_column($projectSources['options'],'selector');
+$expect($projectSources['count']===1&&$projectSelectors===['approved:'.$q4.':1'],
+    'Project source list contains only exact approved quotations transferred to this project.');
+$projectPoint=$projectReader->readForProject(901,7,'approved:'.$q4.':1');
+$expect($projectPoint['verified']===true&&$projectPoint['reference']['project_id']===901
+    &&$projectPoint['reference']['currency']==='EUR'&&$projectPoint['reference']['source_hash']===$project['from']['reference']['source_hash'],
+    'Project-scoped read returns the same exact verified quotation source and immutable hash.');
+$projectLibrary=OfficeCalcApprovedRecipeLibrary::fromVerifiedReference($projectPoint);
+$expect($projectLibrary['unavailable_count']===0&&count($projectLibrary['recipes'])===1
+    &&$projectLibrary['recipes'][0]['name']==='FICTIEF herbruikbaar recept'
+    &&$projectLibrary['recipes'][0]['source_unit']==='st',
+    'Existing recipe parser reconstructs the approved source recipe without a target calculation draft.');
+$reject(fn()=>$projectReader->projectOptions(901,10),'Project source list rejects an operator without project membership.');
+$reject(fn()=>$projectReader->readForProject(901,10,'approved:'.$q4.':1'),'Project source read rejects an operator without project membership.');
+$reject(fn()=>$projectReader->readForProject(902,7,'approved:'.$q4.':1'),'Project source read rejects another project.');
+
 $projectNumber=$db->query('SELECT * FROM office_order_quotation_numbers WHERE quotation_id='.$q4)->fetch(PDO::FETCH_ASSOC);
 $db->exec("DELETE FROM office_order_quotation_numbers WHERE quotation_id=$q4;UPDATE calculation_versions SET general_cost_pct='99' WHERE id=604");
 $currentApproved=$read('approved:'.$q4.':1');
