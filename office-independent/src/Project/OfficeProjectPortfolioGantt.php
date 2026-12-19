@@ -283,11 +283,20 @@ final class OfficeProjectPortfolioGantt {
         $outsidePeriod = $right <= $left;
         if (!$outsidePeriod) {
           $barWidth = $right - $left;
-          $actualWidth = (($progress['available'] ?? false) === true)
-            ? $barWidth * max(0.0,min(100.0,(float)$progress['actual_percent'])) / 100.0 : 0.0;
+          $actualLeft = $left;
+          $actualWidth = 0.0;
+          if (($progress['available'] ?? false) === true) {
+            $fullLeft = $positionForDate($startDateForPosition);
+            $fullRight = $positionForDate($finishExclusive);
+            $fullWidth = max(0.0,$fullRight-$fullLeft);
+            $actualEnd = $fullLeft + $fullWidth * max(0.0,min(100.0,(float)$progress['actual_percent'])) / 100.0;
+            $actualLeft = max(0.0,min((float)$periodCount,$fullLeft));
+            $actualRight = max(0.0,min((float)$periodCount,$actualEnd));
+            $actualWidth = max(0.0,$actualRight-$actualLeft);
+          }
           $barLabel = $progressText.'; '.$progressLabel;
           $html .= '<a class="overall-bar overall-'.$e($progressColor).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$barLabel).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round($barWidth*100,3).'" height="14"/>';
-          if ($actualWidth > 0) $html .= '<rect class="overall-actual-progress" x="'.round($left*100,3).'" y="12" width="'.round($actualWidth*100,3).'" height="8"/>';
+          if ($actualWidth > 0) $html .= '<rect class="overall-actual-progress" x="'.round($actualLeft*100,3).'" y="12" width="'.round($actualWidth*100,3).'" height="8"/>';
           $html .= '</a>';
         }
       }
