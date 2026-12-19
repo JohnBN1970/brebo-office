@@ -25,7 +25,7 @@ final class OnSiteLocalTranslationClient
         $secret=trim($secret);
         $timestamp=time();
         $nonce=bin2hex(random_bytes(16));
-        $canonical=$timestamp."\n".$nonce."\n".$target."\n".$text;
+        $canonical=$timestamp."\n".$nonce."\n".($source??"\0")."\n".$target."\n".$text;
         $request=[
             'timestamp'=>$timestamp,'nonce'=>$nonce,'target_language'=>$target,
             'source_language'=>$source,'source_text'=>$text,
