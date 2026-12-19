@@ -912,7 +912,7 @@ echo '</div><aside class="panel"><h2>Werkstroom</h2><p>Huidige fase: '.$h(\Brebo
 foreach (array_unique($instruments??[]) as $instrument) {
     echo '<div class="contact-row"><strong>'.$h($instrument).'</strong>';
     if ($instrument==='Calculatie') echo '<p><a href="'.$h($dealUrl.'&tab=calculaties').'">Naar calculaties</a></p>';
-    elseif ($instrument==='Offertestudio') echo '<p><a href="'.$h($dealUrl.'&tab=offertes').'">Naar offerteoverzicht</a> · Studio-koppeling nog open</p>';
+    elseif ($instrument==='Offertestudio') echo '<p><a href="'.$h($dealUrl.'&tab=offertes').'">Offerte maken en bewerken</a></p><p>De offerte wordt vanuit deze Deal opgebouwd met de geselecteerde calculatierevisie. Concept, tekst, prijs en uitgifte staan bij elkaar in het tabblad Offertes.</p>';
     else echo '<p>Werkbankkoppeling nog niet beschikbaar</p>';
     echo '</div>';
 }
@@ -1117,6 +1117,15 @@ else {
 }
 if ($tab==='overzicht') echo '</div>';
 if ($tab==='offertes') {
+    echo '<div class="panel"><h2>Offerte maken en bewerken</h2>';
+    if (getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')!=='enabled') {
+        echo '<p>De koppeling met calculaties is op deze Office-testomgeving nog niet beschikbaar. De Deal blijft ongewijzigd.</p><p><a href="'.$h($dealUrl.'&tab=calculaties').'">Naar calculaties</a></p>';
+    } elseif (getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled' || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled') {
+        echo '<p>De calculatie kan worden gecontroleerd, maar het opslaan van een offerteconcept is op deze Office-testomgeving nog niet vrijgegeven. Er wordt niets gewijzigd.</p>';
+    } else {
+        echo '<p>Selecteer hieronder de juiste calculatierevisie om een offerteconcept te maken. De offerte blijft gekoppeld aan deze Deal.</p>';
+    }
+    echo '</div>';
     // Read-only, revision-specific source selection. A draft is not an issued quotation.
     if ($operator->canEditCrm && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled') {
         echo '<div class="panel"><h2>Calculaties als offertebron</h2>';
