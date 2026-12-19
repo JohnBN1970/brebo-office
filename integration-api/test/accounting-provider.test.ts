@@ -3,12 +3,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { hmacSha256Hex, sha256Hex } from "../src/crypto";
 import { MoneybirdAccountingProvider } from "../src/moneybird-accounting-provider";
 import router from "../src/router";
+import acceptance from "../src/accounting-acceptance-router";
 
 const providerEnv = { MONEYBIRD_ADMINISTRATION_ID: "999", MONEYBIRD_ACCESS_TOKEN: "private-token" } as Env;
 
 function providerFetchMock() {
-  return vi.fn(async (input: RequestInfo | URL) => {
-    const url = String(input);
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const endpoint = new URL(url);
+    expect(endpoint.origin).toBe("https://moneybird.com");
+    expect(endpoint.pathname.startsWith("/api/v2/999/")).toBe(true);
+    expect(init?.method).toBe("GET");
+    expect(init?.redirect).toBe("manual");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer private-token");
     if (url.includes("/documents/purchase_invoices.json")) return Response.json([{
       id: "100", contact_id: "77", contact: { id: "77", company_name: "Leverancier BV" },
       reference: "INK-2026-44", date: "2026-08-24", due_date: "2026-09-23", entry_number: 44,
@@ -91,11 +98,14 @@ async function signedRequest(pathname: string): Promise<Request> {
   } });
 }
 
-describe("provider-neutral accounting snapshot route", () => {
+describe.each([
+  ["shared router", router],
+  ["isolated acceptance worker", acceptance],
+] as const)("%s provider-neutral accounting snapshot route", (_name, route) => {
   afterEach(() => vi.unstubAllGlobals());
-  it("keeps the normalized provider snapshot disabled by default", async () => {
+  it("keeps the normalized provider snapshot disabled when its flag is disabled", async () => {
     const fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock);
-    const response = await router.fetch(await signedRequest("/v1/accounting/provider/snapshot"), {
+    const response = await route.fetch(await signedRequest("/v1/accounting/provider/snapshot"), {
       ...env, AI: { toMarkdown: vi.fn() }, BREBO_SHARED_SECRET: secret, MONEYBIRD_ADMINISTRATION_ID: "999",
       MONEYBIRD_ACCESS_TOKEN: "private-token", MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED: "disabled",
     } as Parameters<typeof router.fetch>[1]);
@@ -105,7 +115,7 @@ describe("provider-neutral accounting snapshot route", () => {
   });
   it("returns a normalized, read-only snapshot when explicitly enabled", async () => {
     const fetchMock = providerFetchMock(); vi.stubGlobal("fetch", fetchMock);
-    const response = await router.fetch(await signedRequest("/v1/accounting/provider/snapshot"), {
+    const response = await route.fetch(await signedRequest("/v1/accounting/provider/snapshot"), {
       ...env, AI: { toMarkdown: vi.fn() }, BREBO_SHARED_SECRET: secret, MONEYBIRD_ADMINISTRATION_ID: "999",
       MONEYBIRD_ACCESS_TOKEN: "private-token", MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED: "enabled",
     } as Parameters<typeof router.fetch>[1]);

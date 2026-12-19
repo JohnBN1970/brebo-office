@@ -10,7 +10,7 @@ The provider-neutral contracts are integration-api/src/document-recognition.ts a
 
 Moneybird's API supports creating a typeless document and attaching the original file. A typeless document has no final document type. Moneybird's current API documentation says the type cannot yet be set through the API; it must be assigned in the Moneybird website. Therefore the upload response is deliberately reported as uploaded_untyped and manual_classification_required. This is not evidence that Scan & Recognize has completed.
 
-After an operator classifies/processes the document in Moneybird, the read-only purchase-invoice endpoint can retrieve the typed invoice and its details. The actual email-inbox → Scan & Recognize → typed invoice → detail-lines chain must still be proven with a synthetic Moneybird sandbox document before automatic email forwarding is enabled.
+After an operator classifies/processes the document in Moneybird, the read-only purchase-invoice endpoint can retrieve the typed invoice and its details. The actual email-inbox → Scan & Recognize → typed invoice → detail-lines chain still requires separate acceptance. The authorized read-only acceptance on 19 December 2026 uses the synthetic invoice TEST-2026-001 in the existing administration. A successful read does not prove automatic email forwarding, classification or storage in CompanyControl.
 
 Official references:
 - [Typeless documents](https://developer.moneybird.com/api/documents-typeless-documents/)
@@ -50,5 +50,27 @@ The normalized invoice detail includes ledger-account IDs, tax-rate IDs, project
 - No Moneybird type assignment is attempted through the API.
 - Provider errors never return bearer tokens or provider response bodies.
 - A source with an uncertain upload result requires reconciliation before retry.
-- All three feature flags remain disabled until a synthetic sandbox test proves end-to-end recognition and the Moneybird administration has the required documents scope.
+- The default configuration leaves all three feature flags disabled. The separately authorized read-only acceptance enables only MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED temporarily on the isolated Worker; document intake and classification are not enabled by this test.
 - Human-reviewed corrections, model versions and final accounting classifications are a later training-data phase; raw OCR output is not treated as ground truth.
+
+## Isolated accounting acceptance
+
+The entrypoint `integration-api/src/accounting-acceptance-router.ts` accepts only `GET /v1/accounting/provider/snapshot` and delegates to the existing core authentication and provider handler. Other routes and HTTP methods return 404 without provider access. Its dedicated Wrangler config has no AI or Durable Object bindings and contains no administration ID or credentials. Read access is disabled by default.
+
+The existing central AI/API job runs the shared and isolated route tests, the Node probe checks and both Wrangler dry-runs. These fixtures and dry-runs are build evidence, not live Moneybird or Office-test acceptance.
+
+### Authorized runtime preparation
+
+Use a checked source revision in the existing authorized operator runtime. Provision the dedicated Worker's MONEYBIRD_ADMINISTRATION_ID, MONEYBIRD_ACCESS_TOKEN and separate BREBO_SHARED_SECRET through the existing secret-management route. Keep their values out of Git, logs and chat. The existing production deployment workflow targets the shared Worker and is not the route for this acceptance.
+
+From integration-api, the explicit command `npm run deploy:acceptance` targets only brebo-companycontrol-accounting-acceptance. Its initial read flag remains disabled. Enable MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED temporarily in that Worker's runtime after credential setup, as authorized. Record the deployed source revision and verify the configured administration separately; the snapshot currently does not return administration identity.
+
+### Targeted proof
+
+Supply BREBO_ACCOUNTING_ACCEPTANCE_URL with the dedicated Worker's expected HTTPS origin and BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET from the private runtime environment. Run `npm run acceptance:accounting`. The command accepts only the configured acceptance origin, signs one GET, forbids redirects, applies a 30-second timeout and emits no unrelated invoices or raw error bodies.
+
+It requires exactly one TEST-2026-001 dated 2026-12-19 from the synthetic BREBO supplier, EUR, exclusive prices, net 130.00 and gross 157.30. It verifies the two source lines (Montagewerk — testregel: 2 × 50.00; Materiaal — testregel: 3 × 10.00), their 21% VAT references, unambiguous ledger references and PDF metadata. Ledger names are returned for human classification review; resolving an ID is not a bookkeeping approval. Differences fail explicitly rather than weakening the source expectations.
+
+A passed result proves only the normalized read of that test invoice. PDF byte identity, administration identity, CC persistence and the full inbound recognition chain remain listed as unverified. The provider reads current-year purchase invoices, so this dated 2026 probe is not a permanent archive-sync test. Restore the isolated read flag to disabled after the authorized evidence run.
+
+No live response or successful deployment is claimed by this document.

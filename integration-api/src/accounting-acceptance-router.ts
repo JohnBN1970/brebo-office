@@ -1,4 +1,4 @@
-import router from "./router";
+import core from "./index";
 
 /**
  * Isolated acceptance worker. It exposes exactly one authenticated, read-only
@@ -14,6 +14,6 @@ export default {
         { status: 404, headers: { "Cache-Control": "no-store, private" } },
       );
     }
-    return router.fetch(request, env);
+    return core.fetch(request, env);
   },
 } satisfies ExportedHandler<Env>;
