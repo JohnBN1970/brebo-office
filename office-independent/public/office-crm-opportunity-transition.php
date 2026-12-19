@@ -178,6 +178,46 @@ if ($method==='POST') {
         } catch (DomainException $e) {http_response_code(409);exit('Deal-intake niet opgeslagen: '.$e->getMessage());}
         catch (Throwable $e) {http_response_code(503);exit('Deal-intake tijdelijk niet beschikbaar.');}
     }
+    if (in_array($action,['propose_quotation_ai','review_quotation_ai','discard_quotation_ai'],true)) {
+        $origin=(string)($_SERVER['HTTP_ORIGIN']??'');$fetchSite=(string)($_SERVER['HTTP_SEC_FETCH_SITE']??'');
+        if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
+            || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
+            || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled'
+            || ($origin!==''&&!hash_equals('https://'.$allowed,$origin))
+            || ($fetchSite!==''&&!in_array($fetchSite,['same-origin','none'],true))) {http_response_code(403);exit('Offertebewerking niet vrijgegeven.');}
+        require_once dirname(__DIR__).'/src/Quotation/OfficeCalculationQuotationDraft.php';
+        $actor=(int)$operator->operatorId;
+        $quote=filter_var($_POST['quotation_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $version=filter_var($_POST['quotation_version']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $hash=$_POST['snapshot_sha256']??null;
+        $identity=['actor'=>$actor,'deal'=>$id,'quote'=>$quote,'version'=>$version,'hash'=>$hash];
+        try {
+            if (!is_int($quote)||!is_int($version)||!is_string($hash)||!preg_match('/^[a-f0-9]{64}$/D',$hash))
+                throw new DomainException('Ongeldige offerteversie.');
+            $saved=$_SESSION['quotation_ai_proposal']??null;
+            $matches=is_array($saved)&&($saved['identity']??null)===$identity&&($saved['expires']??0)>=time();
+            if ($action==='discard_quotation_ai') {
+                if ($matches) unset($_SESSION['quotation_ai_proposal']);
+                $message='AI-voorstel verworpen; de opgeslagen offerte blijft ongewijzigd.';
+            } elseif ($action==='propose_quotation_ai') {
+                $proposal=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::proposeCustomerText($db,$id,$quote,$version,$actor,$hash,($_POST['confirm_ai_context']??null)==='yes');
+                $_SESSION['quotation_ai_proposal']=['identity'=>$identity,'expires'=>time()+1800,'text'=>$proposal['text']];
+                $message='AI-tekstvoorstel ontvangen. Controleer en bewerk het voorstel; er is nog geen offerteversie opgeslagen.';
+            } else {
+                if (!$matches || !is_array($_POST['reviewed_text']??null)) throw new DomainException('Vraag eerst een actueel AI-tekstvoorstel aan.');
+                $next=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::reviewAiCustomerText($db,$id,$quote,$version,$actor,$hash,$_POST['reviewed_text'],($_POST['confirm_reviewed_text']??null)==='yes');
+                unset($_SESSION['quotation_ai_proposal']);
+                $message='Beoordeelde tekst opgeslagen in conceptversie '.$next.'. De prijs en termijnen zijn ongewijzigd.';
+            }
+        } catch (DomainException $e) {
+            $message=$e->getMessage();
+        } catch (Throwable $e) {
+            $message='AI-offertebewerking niet bevestigd. De handmatige offertebewerking blijft beschikbaar.';
+        }
+        $_SESSION['quotation_ai_notice']=['actor'=>$actor,'deal'=>$id,'message'=>$message];
+        $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+        header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=offertes',true,303);exit;
+    }
     if (in_array($action, ['set_quotation_sale_price', 'approve_quotation'], true)) {
         if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
             || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
@@ -1142,6 +1182,11 @@ if ($tab==='offertes') {
         echo '<p role="status">'.$h($_SESSION['quotation_number_notice']).'</p>';
         unset($_SESSION['quotation_number_notice']);
     }
+    $aiNotice=$_SESSION['quotation_ai_notice']??null;
+    if (is_array($aiNotice)&&($aiNotice['actor']??null)===(int)$operator->operatorId&&($aiNotice['deal']??null)===$id) {
+        echo '<p role="status">'.$h($aiNotice['message']).'</p>';
+        unset($_SESSION['quotation_ai_notice']);
+    }
     $numbersReady=\Brebo\Office\Intake\OfficeMount::isTest()
         && getenv('OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED')==='enabled'
         && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled';
@@ -1227,6 +1272,30 @@ if ($tab==='offertes') {
                         $termLines[] = number_format($term['basis_points'] / 100, 2, ',', '').'% '.$term['description'];
                     }
                     require_once dirname(__DIR__).'/src/Quotation/OfficeCalculationQuotationDraft.php';
+                    if ($snapshotValid && $validCents && (int)$priceCents>0 && \Brebo\Office\Quotation\OfficeCalculationQuotationDraft::customerAiAvailable()) {
+                        try {
+                            $source=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::customerAiContext($db,$id,(int)$offer['quotation_id'],$version,(int)$operator->operatorId);
+                            if (!hash_equals($source['snapshot_sha256'],(string)$offer['snapshot_sha256'])) throw new DomainException('De bronversie is gewijzigd.');
+                            $aiFields=$fields.'<input type="hidden" name="snapshot_sha256" value="'.$h($source['snapshot_sha256']).'">';
+                            $identity=['actor'=>(int)$operator->operatorId,'deal'=>$id,'quote'=>(int)$offer['quotation_id'],'version'=>$version,'hash'=>$source['snapshot_sha256']];
+                            $saved=$_SESSION['quotation_ai_proposal']??null;
+                            if (is_array($saved)&&($saved['identity']??null)===$identity&&($saved['expires']??0)>=time()&&is_array($saved['text']??null)) {
+                                echo '<h3>AI-tekstvoorstel beoordelen</h3><p>Dit voorstel is nog niet opgeslagen. Vergelijk met de huidige tekst en controleer de bron. AI kan fouten maken.</p><form class="office-dossier-form" method="post">'.$aiFields;
+                                foreach (['introduction','scope'] as $key) {
+                                    $label=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS[$key];
+                                    echo '<p><strong>'.$h($label).' — huidige tekst:</strong> '.$h($priceSnapshot['customer_text'][$key]??'Nog niet ingevuld').'</p><label>'.$h($label).' — voorstel<textarea name="reviewed_text['.$h($key).']" maxlength="4000" rows="4" required>'.$h($saved['text'][$key]??'').'</textarea></label>';
+                                }
+                                echo '<label><input type="checkbox" name="confirm_reviewed_text" value="yes" required> Ik heb de tekst op inhoud, scope en juistheid gecontroleerd.</label><button name="action" value="review_quotation_ai" type="submit">Beoordeelde tekst opslaan als nieuwe versie</button><button name="action" value="discard_quotation_ai" type="submit" formnovalidate>Voorstel verwerpen</button></form>';
+                            }
+                            echo '<details><summary>AI-offertespecialist — tekstvoorstel maken</summary><p>Alleen onderstaande omschrijvingen en hoeveelheden en de technische gebruiker- en calculatie-identificatie gaan via de bestaande AI-koppeling. Er worden geen aparte klant-, prijs-, marge- of voorwaardenvelden gedeeld. Controleer vrije omschrijvingen op vertrouwelijke of persoonlijke informatie.</p><form class="office-dossier-form" method="post">'.$aiFields.'<ul>';
+                            foreach ($source['lines'] as $entry) echo '<li>'.$h($entry['quantity']).' × '.$h($entry['description']).'</li>';
+                            echo '</ul><label><input type="checkbox" name="confirm_ai_context" value="yes" required> Ik heb deze gegevens gecontroleerd en geef toestemming voor deze AI-verwerking.</label><button name="action" value="propose_quotation_ai" type="submit">AI-tekstvoorstel maken</button></form></details>';
+                        } catch (Throwable $e) {
+                            echo '<p>AI-tekstvoorstel niet beschikbaar voor deze versie of bevoegdheid. Handmatig bewerken blijft mogelijk.</p>';
+                        }
+                    } else {
+                        echo '<p>AI-tekstvoorstellen zijn nog niet vrijgegeven voor deze offerte. Gebruik de basisoffertetekst of bewerk de tekst handmatig.</p>';
+                    }
                     $customerFields='<p>Schrijf de klantgerichte tekst op basis van de bevestigde projectgegevens. Controleer alle voorwaarden en werkzaamheden voor goedkeuring.</p>';
                     $missing=[];
                     foreach (\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS as $key=>$label) {
