@@ -1,0 +1,61 @@
+# CompanyControl document recognition provider
+
+## Separation of responsibilities
+
+CompanyControl owns BREBO's operational core, project dimensions, forecasts, work budgets and management controls. The accounting provider owns the formal bookkeeping, VAT treatment and ledger posting. Document recognition is a separate provider contract: it can ingest and read documents but cannot post accounting entries or payments.
+
+The first recognition adapter is Moneybird. The provider-neutral contract lives in integration-api/src/document-recognition.ts; the Moneybird implementation lives in integration-api/src/moneybird-document-recognition.ts.
+
+## Current Moneybird API boundary
+
+Moneybird's API supports creating a typeless document and attaching the original file. A typeless document has no final document type. Moneybird's current API documentation explicitly says the type cannot yet be set through the API; it must be assigned in the Moneybird website. Therefore the API upload response is deliberately reported as:
+
+- status: uploaded_untyped
+- recognition_status: manual_classification_required
+
+This is not evidence that Scan & Recognize has completed. After an operator classifies/processes the document in Moneybird, the existing read-only purchase-invoice endpoint can retrieve the typed invoice and its details. The actual email-inbox → Scan & Recognize → typed invoice chain must still be proven with a synthetic Moneybird sandbox document before automatic email forwarding is enabled.
+
+Official references:
+- [Typeless documents](https://developer.moneybird.com/api/documents-typeless-documents/)
+- [Purchase invoices and detail lines](https://developer.moneybird.com/api/documents-purchase-invoices/)
+- [Moneybird incoming invoices and receipts](https://www.moneybird.com/features/purchase-invoices/)
+
+## API contract
+
+### Submit a document
+
+POST /v1/document-recognition/documents
+
+Server-to-server HMAC authentication is required. JSON body:
+
+    {
+      "filename": "invoice.pdf",
+      "content_type": "application/pdf",
+      "content_base64": "JVBERi0xLjQ..."
+    }
+
+PDF, JPEG and PNG only; maximum binary size 10 MiB. The source hash is calculated from the exact uploaded bytes. It becomes the Moneybird typeless-document reference and the idempotency key. A durable guard prevents repeated external writes for the same source hash. An uncertain provider response moves the command to reconciliation-required; it is not retried blindly.
+
+The route requires both MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED=enabled and MONEYBIRD_DOCUMENT_INTAKE_ENABLED=enabled. Both are absent/disabled by default. The Moneybird token needs the documents scope.
+
+### Read pending documents
+
+GET /v1/document-recognition/pending
+
+Returns safe metadata for new typeless documents only. No attachment contents or event payloads are exposed.
+
+### Read recognised purchase invoices
+
+GET /v1/accounting/purchase-invoices
+
+The existing read-only route now includes invoice detail rows, ledger-account IDs, tax-rate IDs, project IDs, quantities, line descriptions, net line totals, tax references and attachment metadata. It still does not create, update or pay invoices.
+
+## Safety and rollout
+
+- No journal entry, purchase invoice, VAT return or payment is created by document recognition.
+- No automatic email forwarding or production activation is included.
+- No Moneybird type assignment is attempted through the API.
+- Provider errors never return bearer tokens or provider response bodies.
+- A source with an uncertain upload result requires reconciliation before retry.
+- The API feature flags must remain disabled until a synthetic sandbox test proves the end-to-end recognition behaviour and the Moneybird administration has the required documents scope.
+- Human-reviewed corrections, model versions and final accounting classifications are a later training-data phase; this adapter does not treat raw OCR output as ground truth.

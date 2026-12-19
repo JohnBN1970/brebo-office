@@ -8,7 +8,30 @@ export interface MoneybirdSalesInvoiceReceivableResult extends MoneybirdSalesInv
 export interface MoneybirdConnectionResult { administration_id: string; administration_name: string | null; }
 export interface MoneybirdSupplierContactResult { id:string|null; company_name:string|null; firstname:string|null; lastname:string|null; address1:string|null; address2:string|null; zipcode:string|null; city:string|null; country:string|null; phone:string|null; email:string|null; customer_id:string|null; tax_number:string|null; chamber_of_commerce:string|null; bank_account:string|null; delivery_method:string|null; direct_debit:boolean; sepa_active:boolean; sepa_iban:string|null; sepa_iban_account_name:string|null; sepa_bic:string|null; sepa_mandate_id:string|null; sepa_mandate_date:string|null; sepa_sequence_type:string|null; }
 export interface MoneybirdPurchasePaymentResult { id:string; price:string; payment_date:string|null; financial_account_id:string|null; financial_mutation_id:string|null; payment_transaction_id:string|null; transaction_identifier:string|null; linked_payment_id:string|null; }
-export interface MoneybirdPurchaseInvoiceResult { id:string; contact_id:string|null; supplier_name:string|null; supplier_contact:MoneybirdSupplierContactResult|null; reference:string|null; date:string|null; due_date:string|null; state:string; paid_at:string|null; currency:string; total_price_excl_tax:string|null; total_price_incl_tax:string|null; paid_amount:string; payments:MoneybirdPurchasePaymentResult[]; version:string|number|null; origin:string|null; }
+export interface MoneybirdPurchaseInvoiceDetailResult {
+  id: string;
+  tax_rate_id: string | null;
+  ledger_account_id: string | null;
+  project_id: string | null;
+  product_id: string | null;
+  amount: string | null;
+  amount_decimal: string | null;
+  description: string | null;
+  price: string | null;
+  row_order: number | null;
+  total_price_excl_tax_with_discount: string | null;
+  tax_report_reference: string[];
+  mandatory_tax_text: string | null;
+}
+export interface MoneybirdPurchaseInvoiceAttachmentResult { id: string; filename: string; content_type: string; size: number; }
+export interface MoneybirdPurchaseInvoiceResult {
+  id: string; contact_id: string | null; supplier_name: string | null; supplier_contact: MoneybirdSupplierContactResult | null;
+  reference: string | null; date: string | null; due_date: string | null; entry_number: number | null; state: string;
+  currency: string; exchange_rate: string | null; prices_are_incl_tax: boolean | null; tax_number: string | null;
+  total_price_excl_tax: string | null; total_price_incl_tax: string | null; paid_amount: string; paid_at: string | null;
+  payments: MoneybirdPurchasePaymentResult[]; details: MoneybirdPurchaseInvoiceDetailResult[];
+  attachments: MoneybirdPurchaseInvoiceAttachmentResult[]; version: string | number | null; origin: string | null;
+}
 export interface MoneybirdLedgerAmount { ledger_account_id:string; ledger_account_name:string|null; account_type:string|null; value:string; }
 export interface MoneybirdBusinessHealthResult { period:string; profit_loss:{total_revenue:string;gross_profit:string;operating_profit:string;net_profit:string;total_expenses:string;revenue_by_ledger_account:MoneybirdLedgerAmount[];direct_costs_by_ledger_account:MoneybirdLedgerAmount[];expenses_by_ledger_account:MoneybirdLedgerAmount[];other_income_expenses_by_ledger_account:MoneybirdLedgerAmount[];}; bank:{opening_balance:string;closing_balance:string;accounts:Array<{id:string;name:string;identifier:string;type:string;currency:string;opening_balance:string;closing_balance:string}>;}; }
 export async function checkMoneybirdConnection(env: Env): Promise<MoneybirdConnectionResult> { const administrationId=env.MONEYBIRD_ADMINISTRATION_ID; const response=await moneybirdFetch("https://moneybird.com/api/v2/administrations.json",env,{method:"GET"}); const value:unknown=await response.json(); if(!Array.isArray(value)) throw new MoneybirdResponseError(502,"Invalid Moneybird response."); const administration=value.find(candidate=>!!candidate&&typeof candidate==="object"&&String((candidate as Record<string,unknown>).id??"")===administrationId); if(!administration||typeof administration!=="object") throw new MoneybirdResponseError(404,"Configured Moneybird administration is not accessible."); return {administration_id:administrationId,administration_name:typeof (administration as Record<string,unknown>).name==="string"?(administration as Record<string,unknown>).name as string:null}; }
@@ -73,11 +96,110 @@ function verifyOfficeInvoice(command: SalesInvoiceDispatch, raw: unknown): void 
     || row.prices_are_incl_tax !== command.sales_invoice.prices_are_incl_tax)
     throw new MoneybirdResponseError(502, "Moneybird invoice differs from reviewed Office invoice.");
 }
-async function moneybirdFetch(url:string,env:Env,init:RequestInit):Promise<Response>{const response=await fetch(url,{...init,redirect:"manual",headers:{...init.headers,Authorization:`Bearer ${env.MONEYBIRD_ACCESS_TOKEN}`,Accept:"application/json"}});if(!response.ok)throw new MoneybirdResponseError(response.status);return response;}
+export async function moneybirdFetch(url:string,env:Pick<Env, "MONEYBIRD_ACCESS_TOKEN">,init:RequestInit):Promise<Response>{const response=await fetch(url,{...init,redirect:"manual",headers:{...init.headers,Authorization:`Bearer ${env.MONEYBIRD_ACCESS_TOKEN}`,Accept:"application/json"}});if(!response.ok)throw new MoneybirdResponseError(response.status);return response;}
 async function moneybirdJson(url:string,env:Env):Promise<unknown>{const response=await moneybirdFetch(url,env,{method:"GET"});return response.json();}
 function ledgerAmounts(value:unknown,names:Map<string,{name:string|null;account_type:string|null}>):MoneybirdLedgerAmount[]{if(!value||typeof value!=="object"||Array.isArray(value))return[];const rows=(value as Record<string,unknown>).ledger_accounts;if(!Array.isArray(rows))return[];const result:MoneybirdLedgerAmount[]=[];for(const candidate of rows){if(!candidate||typeof candidate!=="object")continue;const row=candidate as Record<string,unknown>;const id=String(row.ledger_account_id??"");if(!id)continue;const meta=names.get(id);result.push({ledger_account_id:id,ledger_account_name:meta?.name??null,account_type:meta?.account_type??null,value:numberString(row.value)});}return result;}
 function numberString(value:unknown):string{const number=Number(value??0);return Number.isFinite(number)?number.toFixed(4):"0.0000";}
-function purchaseInvoiceResult(value:unknown):MoneybirdPurchaseInvoiceResult{if(!value||typeof value!=="object")throw new MoneybirdResponseError(502,"Invalid Moneybird purchase invoice response.");const invoice=value as Record<string,unknown>;if(invoice.id===undefined||invoice.id===null)throw new MoneybirdResponseError(502,"Invalid Moneybird purchase invoice response.");const contact=invoice.contact&&typeof invoice.contact==="object"?invoice.contact as Record<string,unknown>:null;const company=stringValue(contact?.company_name)?.trim()??"",firstname=stringValue(contact?.firstname)?.trim()??"",lastname=stringValue(contact?.lastname)?.trim()??"",person=[firstname,lastname].filter(Boolean).join(" ").trim();const paymentsRaw=Array.isArray(invoice.payments)?invoice.payments:[];const payments:MoneybirdPurchasePaymentResult[]=[];let paid=0;for(const candidate of paymentsRaw){if(!candidate||typeof candidate!=="object")continue;const p=candidate as Record<string,unknown>;const price=numberString(p.price??0);const n=Number(price);if(Number.isFinite(n))paid+=Math.abs(n);payments.push({id:String(p.id??""),price,payment_date:stringValue(p.payment_date),financial_account_id:stringValue(p.financial_account_id),financial_mutation_id:stringValue(p.financial_mutation_id),payment_transaction_id:stringValue(p.payment_transaction_id),transaction_identifier:stringValue(p.transaction_identifier),linked_payment_id:stringValue(p.linked_payment_id)});}return{id:String(invoice.id),contact_id:invoice.contact_id===undefined||invoice.contact_id===null?null:String(invoice.contact_id),supplier_name:company||person||null,supplier_contact:contact?supplierContactResult(contact):null,reference:stringValue(invoice.reference),date:stringValue(invoice.date),due_date:stringValue(invoice.due_date),state:stringValue(invoice.state)??"unknown",paid_at:stringValue(invoice.paid_at),currency:stringValue(invoice.currency)??"EUR",total_price_excl_tax:stringValue(invoice.total_price_excl_tax),total_price_incl_tax:stringValue(invoice.total_price_incl_tax),paid_amount:paid.toFixed(4),payments,version:typeof invoice.version==="string"||typeof invoice.version==="number"?invoice.version:null,origin:stringValue(invoice.origin)};}
+function purchaseInvoiceResult(value:unknown):MoneybirdPurchaseInvoiceResult {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new MoneybirdResponseError(502, "Invalid Moneybird purchase invoice response.");
+  const invoice = value as Record<string, unknown>;
+  if (invoice.id === undefined || invoice.id === null) throw new MoneybirdResponseError(502, "Invalid Moneybird purchase invoice response.");
+  const contact = invoice.contact && typeof invoice.contact === "object" && !Array.isArray(invoice.contact)
+    ? invoice.contact as Record<string, unknown> : null;
+  const company = stringValue(contact?.company_name)?.trim() ?? "";
+  const firstname = stringValue(contact?.firstname)?.trim() ?? "";
+  const lastname = stringValue(contact?.lastname)?.trim() ?? "";
+  const person = [firstname, lastname].filter(Boolean).join(" ").trim();
+  const paymentsRaw = Array.isArray(invoice.payments) ? invoice.payments : [];
+  const payments: MoneybirdPurchasePaymentResult[] = [];
+  let paid = 0;
+  for (const candidate of paymentsRaw) {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
+    const payment = candidate as Record<string, unknown>;
+    const price = numberString(payment.price ?? 0);
+    const amount = Number(price);
+    if (Number.isFinite(amount)) paid += Math.abs(amount);
+    payments.push({
+      id: String(payment.id ?? ""),
+      price,
+      payment_date: stringValue(payment.payment_date),
+      financial_account_id: stringValue(payment.financial_account_id),
+      financial_mutation_id: stringValue(payment.financial_mutation_id),
+      payment_transaction_id: stringValue(payment.payment_transaction_id),
+      transaction_identifier: stringValue(payment.transaction_identifier),
+      linked_payment_id: stringValue(payment.linked_payment_id),
+    });
+  }
+  const detailsRaw = Array.isArray(invoice.details) ? invoice.details : [];
+  const details: MoneybirdPurchaseInvoiceDetailResult[] = detailsRaw.map(candidate => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      throw new MoneybirdResponseError(502, "Invalid Moneybird purchase invoice detail response.");
+    }
+    const detail = candidate as Record<string, unknown>;
+    const id = String(detail.id ?? "");
+    const rowOrder = detail.row_order === undefined || detail.row_order === null ? null : Number(detail.row_order);
+    if (!/^\d+$/.test(id) || (rowOrder !== null && (!Number.isInteger(rowOrder) || rowOrder < 0))) {
+      throw new MoneybirdResponseError(502, "Invalid Moneybird purchase invoice detail response.");
+    }
+    return {
+      id,
+      tax_rate_id: stringValue(detail.tax_rate_id),
+      ledger_account_id: stringValue(detail.ledger_account_id),
+      project_id: stringValue(detail.project_id),
+      product_id: stringValue(detail.product_id),
+      amount: stringValue(detail.amount),
+      amount_decimal: stringValue(detail.amount_decimal),
+      description: stringValue(detail.description),
+      price: stringValue(detail.price),
+      row_order: rowOrder,
+      total_price_excl_tax_with_discount: stringValue(detail.total_price_excl_tax_with_discount),
+      tax_report_reference: Array.isArray(detail.tax_report_reference)
+        ? detail.tax_report_reference.filter((entry): entry is string => typeof entry === "string") : [],
+      mandatory_tax_text: stringValue(detail.mandatory_tax_text),
+    };
+  });
+  const attachmentsRaw = Array.isArray(invoice.attachments) ? invoice.attachments : [];
+  const attachments: MoneybirdPurchaseInvoiceAttachmentResult[] = attachmentsRaw.map(candidate => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      throw new MoneybirdResponseError(502, "Invalid Moneybird purchase invoice attachment response.");
+    }
+    const attachment = candidate as Record<string, unknown>;
+    const id = String(attachment.id ?? "");
+    const filename = stringValue(attachment.filename) ?? "";
+    const contentType = stringValue(attachment.content_type) ?? "";
+    const size = Number(attachment.size);
+    if (!/^\d+$/.test(id) || !filename || !contentType || !Number.isSafeInteger(size) || size < 0) {
+      throw new MoneybirdResponseError(502, "Invalid Moneybird purchase invoice attachment response.");
+    }
+    return { id, filename, content_type: contentType, size };
+  });
+  const entryNumber = invoice.entry_number === undefined || invoice.entry_number === null
+    ? null : Number.isInteger(Number(invoice.entry_number)) ? Number(invoice.entry_number) : null;
+  return {
+    id: String(invoice.id),
+    contact_id: invoice.contact_id === undefined || invoice.contact_id === null ? null : String(invoice.contact_id),
+    supplier_name: company || person || null,
+    supplier_contact: contact ? supplierContactResult(contact) : null,
+    reference: stringValue(invoice.reference),
+    date: stringValue(invoice.date),
+    due_date: stringValue(invoice.due_date),
+    entry_number: entryNumber,
+    state: stringValue(invoice.state) ?? "unknown",
+    currency: stringValue(invoice.currency) ?? "EUR",
+    exchange_rate: stringValue(invoice.exchange_rate),
+    prices_are_incl_tax: typeof invoice.prices_are_incl_tax === "boolean" ? invoice.prices_are_incl_tax : null,
+    tax_number: stringValue(invoice.tax_number),
+    total_price_excl_tax: stringValue(invoice.total_price_excl_tax),
+    total_price_incl_tax: stringValue(invoice.total_price_incl_tax),
+    paid_amount: paid.toFixed(4),
+    paid_at: stringValue(invoice.paid_at),
+    payments,
+    details,
+    attachments,
+    version: typeof invoice.version === "string" || typeof invoice.version === "number" ? invoice.version : null,
+    origin: stringValue(invoice.origin),
+  };
+}
 function salesInvoiceReceivableResult(value:unknown):MoneybirdSalesInvoiceReceivableResult{if(!value||typeof value!=="object")throw new MoneybirdResponseError(502,"Invalid Moneybird sales invoice response.");const invoice=value as Record<string,unknown>;if(invoice.id===undefined||invoice.id===null)throw new MoneybirdResponseError(502,"Invalid Moneybird sales invoice response.");const payments=Array.isArray(invoice.payments)?invoice.payments:[];let paid=0;for(const candidate of payments){if(!candidate||typeof candidate!=="object")continue;const payment=candidate as Record<string,unknown>,amount=Number(payment.price??payment.amount??0);if(Number.isFinite(amount)&&amount>0)paid+=amount;}return{id:String(invoice.id),invoice_id:stringValue(invoice.invoice_id),state:stringValue(invoice.state)??"unknown",invoice_date:stringValue(invoice.invoice_date),due_date:stringValue(invoice.due_date),sent_at:stringValue(invoice.sent_at),contact_id:invoice.contact_id===undefined||invoice.contact_id===null?null:String(invoice.contact_id),currency:stringValue(invoice.currency)??"EUR",total_price_excl_tax:stringValue(invoice.total_price_excl_tax),total_price_incl_tax:stringValue(invoice.total_price_incl_tax),paid_amount:paid.toFixed(4),version:typeof invoice.version==="string"||typeof invoice.version==="number"?invoice.version:null};}
 function supplierContactResult(contact:Record<string,unknown>):MoneybirdSupplierContactResult{return{id:contact.id===undefined||contact.id===null?null:String(contact.id),company_name:stringValue(contact.company_name),firstname:stringValue(contact.firstname),lastname:stringValue(contact.lastname),address1:stringValue(contact.address1),address2:stringValue(contact.address2),zipcode:stringValue(contact.zipcode),city:stringValue(contact.city),country:stringValue(contact.country),phone:stringValue(contact.phone),email:stringValue(contact.email),customer_id:stringValue(contact.customer_id),tax_number:stringValue(contact.tax_number),chamber_of_commerce:stringValue(contact.chamber_of_commerce),bank_account:stringValue(contact.bank_account),delivery_method:stringValue(contact.delivery_method),direct_debit:contact.direct_debit===true,sepa_active:contact.sepa_active===true,sepa_iban:stringValue(contact.sepa_iban),sepa_iban_account_name:stringValue(contact.sepa_iban_account_name),sepa_bic:stringValue(contact.sepa_bic),sepa_mandate_id:stringValue(contact.sepa_mandate_id),sepa_mandate_date:stringValue(contact.sepa_mandate_date),sepa_sequence_type:stringValue(contact.sepa_sequence_type)};}
 function stringValue(value:unknown):string|null{return typeof value==="string"&&value.trim()!==""?value.trim():value!==undefined&&value!==null?String(value).trim()||null:null;}
