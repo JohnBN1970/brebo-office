@@ -194,6 +194,16 @@ class ModelRegistry:
                         reasons.append("model_transcript_disagreement")
                     if secondary["language_probability"] < self.confidence_threshold:
                         reasons.append("second_model_low_language_confidence")
+                    if not any(reason in reasons for reason in (
+                        "numeric_content", "empty_transcript", "unsupported_language",
+                        "model_language_disagreement", "model_transcript_disagreement",
+                        "second_model_low_language_confidence"
+                    )):
+                        # A construction term without a number can proceed only
+                        # when the independent model agrees; it remains a proposal
+                        # subject to the existing human-review workflow.
+                        reasons = [reason for reason in reasons
+                                   if reason != "construction_or_measurement_term"]
             # A second model may expose a disagreement, but it may never
             # silently correct or approve a spoken measurement.
             if transcript_reasons(primary["text"]):
