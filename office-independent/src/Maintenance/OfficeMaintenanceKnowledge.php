@@ -266,7 +266,7 @@ final class OfficeMaintenanceKnowledge
 
     public function workspace(int $actor,int $building,array $query,?array $target=null): array
     {
-        $result=['enabled'=>self::enabled(),'projects'=>[],'project'=>null,'domain'=>'inspection','catalogue'=>[],'selected'=>null,'error'=>'','material_sources'=>[],'material_selected'=>null,'material_error'=>'','can_read_materials'=>false,'price_created'=>false,'calc_sources'=>[],'calc_selected'=>null,'calc_error'=>'','calc_created'=>false,'can_read_calc'=>false];
+        $result=['enabled'=>self::enabled(),'projects'=>[],'project'=>null,'domain'=>'inspection','catalogue'=>[],'selected'=>null,'error'=>'','material_sources'=>[],'material_selected'=>null,'material_error'=>'','can_read_materials'=>false,'price_created'=>false,'calc_sources'=>[],'calc_reference_data'=>null,'calc_selected'=>null,'calc_error'=>'','calc_created'=>false,'can_read_calc'=>false];
         if (!$result['enabled']) return $result;
         $result['projects']=$this->projects($actor,$building);
         $project=$query['knowledge_project']??'';
@@ -311,9 +311,14 @@ final class OfficeMaintenanceKnowledge
         }
         if($calcSelector!==''||$calcInstance!==''){
             try{
-                if($calcSelector===''||$calcInstance==='')throw new DomainException('Kies eerst een exacte offerteversie en een recept.');
-                $result['calc_selected']=$this->resolveCalcRecipe($actor,$building,$projectId,$domain,$calcSelector,$calcInstance);
-            }catch(\Throwable){$result['calc_error']='Dit goedgekeurde Calc-recept is niet meer toegankelijk of gewijzigd. Zoek de bron opnieuw.';}
+                if($calcSelector==='')throw new DomainException('Kies eerst een exacte offerteversie.');
+                $point=$this->calcReferenceReader()->readForProject($projectId,$actor,$calcSelector);
+                $library=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::fromVerifiedReference($point);
+                $result['calc_reference_data']=['selector'=>$point['selector'],'label'=>$point['label'],
+                    'approval'=>$point['reference']['approval'],'currency'=>$point['reference']['currency'],
+                    'unavailable_count'=>$library['unavailable_count'],'recipes'=>$library['recipes']];
+                if($calcInstance!=='')$result['calc_selected']=$this->resolveCalcRecipe($actor,$building,$projectId,$domain,$calcSelector,$calcInstance);
+            }catch(\Throwable){$result['calc_error']='Deze goedgekeurde Calc-bron is niet meer toegankelijk of exact controleerbaar. Zoek de bron opnieuw.';}
         }
         if ($token!=='') {
             if (!preg_match('/^([a-f0-9]{32}):([1-9][0-9]{0,9}):([a-f0-9]{64})$/D',$token,$m)) throw new DomainException('Ongeldige kennisbron.');
