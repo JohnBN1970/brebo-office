@@ -128,16 +128,18 @@ class RequestServer:
     def _auth(self, request):
         timestamp = request.get("timestamp")
         nonce = request.get("nonce")
+        source = request.get("source_language")
         target = request.get("target_language")
         text = request.get("source_text")
         signature = request.get("signature")
         if (not isinstance(timestamp, int) or abs(int(time.time()) - timestamp) > MAX_CLOCK_SKEW
                 or not isinstance(nonce, str) or not re.fullmatch(r"[a-f0-9]{32}", nonce)
+                or (source is not None and source not in LANGUAGES)
                 or target not in LANGUAGES or not isinstance(text, str)
                 or not text.strip() or len(text) > MAX_TEXT
                 or not isinstance(signature, str) or not re.fullmatch(r"[a-f0-9]{64}", signature)):
             raise ValueError("invalid_request")
-        payload = f"{timestamp}\n{nonce}\n{target}\n{text}".encode()
+        payload = f"{timestamp}\n{nonce}\n{source or chr(0)}\n{target}\n{text}".encode()
         expected = hmac.new(self.secret, payload, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(signature, expected):
             raise PermissionError("authentication_failed")
