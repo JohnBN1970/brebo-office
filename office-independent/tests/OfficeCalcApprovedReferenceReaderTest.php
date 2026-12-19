@@ -208,8 +208,10 @@ $expect($sharedStore->history('12','project','901',$calcEvidenceId)===[],
     'Shared knowledge history hides revoked Calc evidence before rendering its full content.');
 $expect($sharedStore->catalogue('12','project','901','construction')===[],
     'Shared knowledge catalogue hides revoked Calc evidence.');
-$reject(fn()=>$sharedStore->approvedSelected('12','project','901','construction',[$calcEvidenceId]),
-    'AI knowledge context cannot select revoked Calc evidence.');
+$selectionRejected=false;
+try{$sharedStore->approvedSelected('12','project','901','construction',[$calcEvidenceId]);}
+catch(RuntimeException $error){$selectionRejected=$error->getMessage()==='knowledge_selection_unavailable';}
+$expect($selectionRejected,'AI knowledge context cannot select revoked Calc evidence.');
 $db->prepare('INSERT INTO office_calc_crm_acceptance_transfers VALUES(?,?,?,?)')->execute(array_values($transfer));
 
 
