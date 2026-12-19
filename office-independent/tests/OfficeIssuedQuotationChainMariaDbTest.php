@@ -233,6 +233,10 @@ $http(8, ['action'=>'approve_quotation','quotation_id'=>$quotation,'quotation_ve
 $http(7, array_replace($priceForm, ['term_schedule'=>'80% Onvolledig']), 409, '100%');
 $http(7, $priceForm, 303, 'tab=offertes');
 $http(7, $priceForm, 409, 'Actuele conceptofferte');
+$studioPage=$http(7,null,200);
+check(str_contains($studioPage,'quotation-studio-grid') && str_contains($studioPage,'quotation-studio-paper')
+    && str_contains($studioPage,'quotation-studio-history') && str_contains($studioPage,'125,67')
+    && str_contains($studioPage,'PDF-preview bekijken'),'Offertestudio shows the current saved draft, preview, investment and collapsed history');
 $preview=$http(7, ['action'=>'preview_quotation_pdf','quotation_id'=>$quotation,'quotation_version'=>2], 200, 'Content-Type: application/pdf');
 check(str_starts_with($preview,'%PDF-'), 'Priced quotation concept has a real PDF preview');
 $http(7, $approvalForm, 409, 'andere bevoegde medewerker');

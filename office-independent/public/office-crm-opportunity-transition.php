@@ -256,7 +256,8 @@ if ($method==='POST') {
                 $_SESSION['quotation_ai_proposal']=['identity'=>$identity,'expires'=>time()+1800,'text'=>$proposal['text']];
                 $message='AI-tekstvoorstel ontvangen. Controleer en bewerk het voorstel; er is nog geen offerteversie opgeslagen.';
             } else {
-                if (!$matches || !is_array($_POST['reviewed_text']??null)) throw new DomainException('Vraag eerst een actueel AI-tekstvoorstel aan.');
+                if (!$matches || !is_array($_POST['reviewed_text']??null) || !is_array($saved['text']??null)
+                    || array_diff_key($_POST['reviewed_text'],$saved['text']) || array_diff_key($saved['text'],$_POST['reviewed_text'])) throw new DomainException('Vraag eerst een actueel AI-tekstvoorstel aan en beoordeel alle getoonde onderdelen.');
                 $next=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::reviewAiCustomerText($db,$id,$quote,$version,$actor,$hash,$_POST['reviewed_text'],($_POST['confirm_reviewed_text']??null)==='yes');
                 unset($_SESSION['quotation_ai_proposal']);
                 $message='Beoordeelde tekst opgeslagen in conceptversie '.$next.'. De prijs en termijnen zijn ongewijzigd.';
@@ -1171,18 +1172,18 @@ else {
 }
 if ($tab==='overzicht') echo '</div>';
 if ($tab==='offertes') {
-    echo '<div class="panel"><h2>Offerte maken en bewerken</h2>';
+    echo '<div class="panel"><h2>Offertestudio</h2>';
     if (getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')!=='enabled') {
         echo '<p>De koppeling met calculaties is op deze Office-testomgeving nog niet beschikbaar. De Deal blijft ongewijzigd.</p><p><a href="'.$h($dealUrl.'&tab=calculaties').'">Naar calculaties</a></p>';
     } elseif (getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled' || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled') {
         echo '<p>De calculatie kan worden gecontroleerd, maar het opslaan van een offerteconcept is op deze Office-testomgeving nog niet vrijgegeven. Er wordt niets gewijzigd.</p>';
     } else {
-        echo '<p>Selecteer hieronder de juiste calculatierevisie om een offerteconcept te maken. De offerte blijft gekoppeld aan deze Deal.</p>';
+        echo '<p>Maak of kies een offerte, werk de klanttekst af en controleer de PDF. Goedkeuring en verzending volgen daarna.</p>';
     }
     echo '</div>';
     // Read-only, revision-specific source selection. A draft is not an issued quotation.
     if ($operator->canEditCrm && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled') {
-        echo '<div class="panel"><h2>Calculaties als offertebron</h2>';
+        echo '<div class="panel"><details'.(isset($_GET['source_draft'])||empty($item['workflow_quotation_id'])?' open':'').'><summary>Calculatie kiezen of wijzigen</summary><h2>Calculaties als offertebron</h2>';
         try {
             $sourceQuery=$db->prepare('SELECT d.id AS draft_id,c.id AS native_calculation_id,v.id AS native_version_id,v.version_no,v.direct_cost,v.status AS version_status FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id WHERE d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL AND v.status<>\'external_history\'
                 AND (d.created_by=? OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=?)) ORDER BY d.id DESC,v.version_no DESC LIMIT 100');
@@ -1238,9 +1239,9 @@ if ($tab==='offertes') {
         } catch (Throwable $e) {
             echo '<p>Calculatiebronnen tijdelijk niet beschikbaar.</p>';
         }
-        echo '</div>';
+        echo '</details></div>';
     }
-    echo '<div class="panel"><h2>Offerteversies en uitgiftenummers</h2>';
+    echo '<div class="panel"><h2>Offerte</h2>';
     if (isset($_SESSION['quotation_number_notice'])) {
         echo '<p role="status">'.$h($_SESSION['quotation_number_notice']).'</p>';
         unset($_SESSION['quotation_number_notice']);
@@ -1260,7 +1261,7 @@ if ($tab==='offertes') {
             if (getenv('OFFICE_DEAL_ACCEPTED_QUOTATION_BASIS_SCHEMA_VERIFIED')==='enabled') {
                 require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
                 $searchNumber=is_string($_GET['offer_number']??null)?trim($_GET['offer_number']):'';
-                echo '<form method="get"><input type="hidden" name="id" value="'.(int)$id.'"><input type="hidden" name="tab" value="offertes">';
+                echo '<details'.($searchNumber!==''?' open':'').'><summary>Historisch offertenummer opzoeken</summary><form method="get"><input type="hidden" name="id" value="'.(int)$id.'"><input type="hidden" name="tab" value="offertes">';
                 echo '<label>Historisch offertenummer <input name="offer_number" maxlength="30" placeholder="O-000123-02" value="'.$h($searchNumber).'"></label><button type="submit">Zoeken</button></form>';
                 if ($searchNumber!=='') {
                     $match=\Brebo\Office\Crm\OfficeOrderNumbers::findQuotation($db,$searchNumber,(int)$id);
@@ -1270,6 +1271,7 @@ if ($tab==='offertes') {
                         echo '<p>'.($match['office_project_id']===null?'Geen projectoverdracht geregistreerd.':'Overgedragen naar project #'.(int)$match['office_project_id']).'</p>';
                     }
                 }
+                echo '</details>';
             }
             // Contract price comes from actual accepted evidence, not from the Deal forecast or latest draft.
             $acceptedPrice=$db->prepare("SELECT a.quotation_id,a.contract_amount_ex_vat_cents,a.accepted_at,a.evidence_reference
@@ -1306,8 +1308,11 @@ if ($tab==='offertes') {
                 $isApproved=$offer['status']==='approved'
                     && $version===(int)$offer['current_version']
                     && $offer['approved_by']!==null && $offer['approved_at']!==null;
+                $historical=$version!==(int)$offer['current_version'];
+                if ($historical) echo '<details class="quotation-studio-history"><summary>'.$h($offer['title']).' · eerdere versie '.$version.'</summary>';
+                $statusLabel=match($offer['status']){'draft'=>'Concept','approved'=>'Goedgekeurd','sent'=>'Verzonden','accepted'=>'Geaccepteerd','rejected'=>'Afgewezen','withdrawn'=>'Ingetrokken',default=>$offer['status']};
                 echo '<div class="contact-row"><strong>'.$h($offer['title']).' · versie '.$version.'</strong>';
-                echo '<p>Status: '.$h($offer['status']).'</p>';
+                echo '<p>Status: '.$h($historical?'Eerdere versie':$statusLabel).'</p>';
 
                 // Read-only commercial price register: never infer a contract from a draft or an unverified snapshot.
                 $snapshotRaw=(string)$offer['snapshot_json'];
@@ -1323,7 +1328,7 @@ if ($tab==='offertes') {
                 } else {
                     echo '<p>Verkoopprijs: '.($snapshotValid?'nog niet vastgesteld':'broncontrole mislukt').'</p>';
                 }
-                echo '<p>Prijsregister: '.($issued?'O-nummer geregistreerd':'niet uitgegeven').' · '.($isApproved?'goedgekeurde versie':'geen actuele goedkeuring').'</p>';
+                if ($issued||$isApproved) echo '<p>'.($issued?'Definitief offertenummer geregistreerd':'Klaar voor uitgifte').'</p>';
 
                 if ($offer['status']==='draft' && $version===(int)$offer['current_version']
                     && $item['status']==='open' && $operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled'
@@ -1336,6 +1341,14 @@ if ($tab==='offertes') {
                         $termLines[] = number_format($term['basis_points'] / 100, 2, ',', '').'% '.$term['description'];
                     }
                     require_once dirname(__DIR__).'/src/Quotation/OfficeCalculationQuotationDraft.php';
+                    echo '<div class="quotation-studio-grid"><div class="quotation-studio-editor">';
+                    echo '<h3>1. Offerte opstellen</h3>';
+                    try {
+                        $customerQuery=$db->prepare('SELECT display_name,street,postal_code,city FROM office_crm_relations WHERE id=?');
+                        $customerQuery->execute([(int)$item['relation_id']]);
+                        $customer=$customerQuery->fetch(PDO::FETCH_ASSOC);
+                        if ($customer) echo '<p><strong>Opdrachtgever:</strong> '.$h($customer['display_name']).' · '.$h(trim(($customer['street']??'').' '.($customer['postal_code']??'').' '.($customer['city']??''))).'</p>';
+                    } catch (Throwable $e) { echo '<p>Opdrachtgever tijdelijk niet beschikbaar.</p>'; }
                     if ($snapshotValid && $validCents && (int)$priceCents>0 && \Brebo\Office\Quotation\OfficeCalculationQuotationDraft::customerAiAvailable()) {
                         try {
                             $source=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::customerAiContext($db,$id,(int)$offer['quotation_id'],$version,(int)$operator->operatorId);
@@ -1345,36 +1358,63 @@ if ($tab==='offertes') {
                             $saved=$_SESSION['quotation_ai_proposal']??null;
                             if (is_array($saved)&&($saved['identity']??null)===$identity&&($saved['expires']??0)>=time()&&is_array($saved['text']??null)) {
                                 echo '<h3>AI-tekstvoorstel beoordelen</h3><p>Dit voorstel is nog niet opgeslagen. Vergelijk met de huidige tekst en controleer de bron. AI kan fouten maken.</p><form class="office-dossier-form" method="post">'.$aiFields;
-                                foreach (['introduction','scope'] as $key) {
+                                foreach (array_keys($saved['text']) as $key) {
                                     $label=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS[$key];
                                     echo '<p><strong>'.$h($label).' — huidige tekst:</strong> '.$h($priceSnapshot['customer_text'][$key]??'Nog niet ingevuld').'</p><label>'.$h($label).' — voorstel<textarea name="reviewed_text['.$h($key).']" maxlength="4000" rows="4" required>'.$h($saved['text'][$key]??'').'</textarea></label>';
                                 }
                                 echo '<label><input type="checkbox" name="confirm_reviewed_text" value="yes" required> Ik heb de tekst op inhoud, scope en juistheid gecontroleerd.</label><button name="action" value="review_quotation_ai" type="submit">Beoordeelde tekst opslaan als nieuwe versie</button><button name="action" value="discard_quotation_ai" type="submit" formnovalidate>Voorstel verwerpen</button></form>';
                             }
-                            echo '<details><summary>AI-offertespecialist — tekstvoorstel maken</summary><p>Alleen onderstaande omschrijvingen en hoeveelheden en de technische gebruiker- en calculatie-identificatie gaan via de bestaande AI-koppeling. Er worden geen aparte klant-, prijs-, marge- of voorwaardenvelden gedeeld. Controleer vrije omschrijvingen op vertrouwelijke of persoonlijke informatie.</p><form class="office-dossier-form" method="post">'.$aiFields.'<ul>';
+                            echo '<details class="quotation-studio-ai"><summary>AI-offertespecialist · voorstel schrijven</summary><p>Maakt een projectspecifieke inleiding en werkbeschrijving; technische uitgangspunten alleen als de bron die bevat. Planning, uitsluitingen en voorwaarden worden niet ingevuld zonder bevestigde gegevens.</p><p>Controleer de bronregels op vertrouwelijke informatie. Alleen deze regels en de technische identificatie worden via de bestaande AI-koppeling verwerkt, geen aparte klant-, prijs-, marge- of voorwaardenvelden.</p><form class="office-dossier-form" method="post">'.$aiFields.'<ul>';
                             foreach ($source['lines'] as $entry) echo '<li>'.$h($entry['quantity']).' × '.$h($entry['description']).'</li>';
                             echo '</ul><label><input type="checkbox" name="confirm_ai_context" value="yes" required> Ik heb deze gegevens gecontroleerd en geef toestemming voor deze AI-verwerking.</label><button name="action" value="propose_quotation_ai" type="submit">AI-tekstvoorstel maken</button></form></details>';
                         } catch (Throwable $e) {
                             echo '<p>AI-tekstvoorstel niet beschikbaar voor deze versie of bevoegdheid. Handmatig bewerken blijft mogelijk.</p>';
                         }
                     } else {
-                        echo '<p>AI-tekstvoorstellen zijn nog niet vrijgegeven voor deze offerte. Gebruik de basisoffertetekst of bewerk de tekst handmatig.</p>';
+                        echo '<p>AI-offertespecialist nog niet beschikbaar voor deze versie. Je kunt de offerte handmatig opstellen.</p>';
                     }
-                    $customerFields='<p>Schrijf de klantgerichte tekst op basis van de bevestigde projectgegevens. Controleer alle voorwaarden en werkzaamheden voor goedkeuring.</p>';
-                    $missing=[];
-                    foreach (\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS as $key=>$label) {
-                        if (trim((string)($priceSnapshot['customer_text'][$key]??''))==='') $missing[]=$label;
+                    $labels=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS;
+                    $customerFields='';
+                    foreach (['Project en werkzaamheden'=>['introduction','scope','technical'],'Afspraken en voorwaarden'=>['exclusions','planning','validity','warranty','acceptance']] as $group=>$keys) {
+                        $customerFields.='<fieldset><legend>'.$h($group).'</legend>';
+                        foreach ($keys as $key) {
+                            $customerFields.='<label>'.$h($labels[$key]).'<textarea name="customer_text['.$h($key).']" maxlength="4000" rows="3">'.$h($priceSnapshot['customer_text'][$key]??'').'</textarea></label>';
+                        }
+                        $customerFields.='</fieldset>';
                     }
-                    if ($missing) $customerFields.='<p>Te beoordelen: '.$h(implode(', ',$missing)).'. Vul alleen bevestigde informatie in.</p>';
-                    foreach (\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS as $key=>$label) {
-                        $customerFields.='<label>'.$h($label).'<textarea name="customer_text['.$h($key).']" maxlength="4000" rows="3">'.$h($priceSnapshot['customer_text'][$key]??'').'</textarea></label>';
+                    echo '<form class="office-dossier-form quotation-studio-form" method="post">'.$fields.'<input type="hidden" name="action" value="set_quotation_sale_price">'.$customerFields.'<fieldset><legend>Investering en termijnen</legend><label>Verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required value="'.$h($priceSnapshot['commercial_sale_price_ex_vat']??'').'" placeholder="25000.00"></label><label>Betalingstermijnen (optioneel, samen 100%)<textarea name="term_schedule" placeholder="20% Bij opdracht" maxlength="16000">'.$h(implode("\n",$termLines)).'</textarea></label></fieldset><div class="quotation-studio-actions"><button type="submit">Offerteconcept opslaan als nieuwe versie</button><button type="submit" name="generate_customer_text" value="1">Basisoffertetekst opstellen</button></div></form>';
+                    echo '</div><aside class="quotation-studio-preview"><h3>2. Voorbeeld en controle</h3><p>Voorbeeld van de laatst opgeslagen versie. Sla wijzigingen eerst op voor de definitieve PDF-preview.</p>';
+                    if ($snapshotValid && is_array($priceSnapshot)) {
+                        echo '<article class="quotation-studio-paper"><strong class="quotation-studio-brand">BREBO</strong><h3>Offerteconcept</h3><p>'.$h($offer['title']).' · versie '.$version.'</p>';
+                        foreach (['introduction','scope'] as $key) {
+                            $value=$priceSnapshot['customer_text'][$key]??'';
+                            if (is_string($value)&&trim($value)!=='') echo '<h4>'.$h($labels[$key]).'</h4><p>'.nl2br($h($value)).'</p>';
+                        }
+                        if (is_array($priceSnapshot['lines']??null)&&$priceSnapshot['lines']) {
+                            echo '<h4>Werkzaamheden</h4><ul>';
+                            foreach ($priceSnapshot['lines'] as $line) {
+                                if (!is_array($line)) continue;
+                                $type=(string)($line['rule_type']??'normal');
+                                $prefix=match($type){'option'=>'Optie (niet inbegrepen): ','note'=>'Toelichting: ','allowance'=>'Stelpost: ','distributed'=>'Verdisconteerd: ','adjustable'=>'Verrekenbaar: ',default=>''};
+                                echo '<li>'.$h($prefix.($type==='note'?'':(string)($line['quantity']??'').' × ').(string)($line['description']??'')).'</li>';
+                            }
+                            echo '</ul>';
+                        }
+                        foreach (['technical','exclusions','planning','validity','warranty','acceptance'] as $key) {
+                            $value=$priceSnapshot['customer_text'][$key]??'';
+                            if (is_string($value)&&trim($value)!=='') echo '<h4>'.$h($labels[$key]).'</h4><p>'.nl2br($h($value)).'</p>';
+                        }
+                        if ($validCents) echo '<h4>Investering</h4><p><strong>€ '.$h($formatted).' excl. btw</strong></p>';
+                        if ($termLines) echo '<h4>Betalingstermijnen</h4><p>'.nl2br($h(implode("\n",$termLines))).'</p>';
+                        echo '</article>';
                     }
-                    echo '<form class="office-dossier-form" method="post">'.$fields.'<input type="hidden" name="action" value="set_quotation_sale_price"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required value="'.$h($priceSnapshot['commercial_sale_price_ex_vat']??'').'" placeholder="25000.00"></label><label>Termijnschema (optioneel, samen 100%)<textarea name="term_schedule" placeholder="20% Bij opdracht" maxlength="16000">'.$h(implode("\n",$termLines)).'</textarea></label>'.$customerFields.'<button type="submit" name="generate_customer_text" value="1">Basisoffertetekst opstellen</button><button type="submit">Offerteconcept opslaan als nieuwe versie</button></form>';
                     echo '<form class="office-dossier-form" method="post">'.$fields.'<input type="hidden" name="action" value="preview_quotation_pdf"><button type="submit">PDF-preview bekijken</button></form>';
+                    echo '<h3>3. Goedkeuren</h3>';
                     if ($validCents && (int)$priceCents>0 && in_array($item['stage'],['proposal','negotiation'],true)
                         && !in_array((int)$operator->operatorId,[(int)$offer['quotation_creator'],(int)$offer['version_creator']],true)) {
                         echo '<form class="office-dossier-form" method="post">'.$fields.'<button name="action" value="approve_quotation">Offerteversie goedkeuren</button></form>';
-                    }
+                    } else echo '<p>Een andere bevoegde medewerker keurt de opgeslagen versie goed zodra de prijs en fase dit toelaten.</p>';
+                    echo '</aside></div>';
                 }
 
                 if ($issued) {
@@ -1456,8 +1496,9 @@ if ($tab==='offertes') {
                     echo '<p>Geen O-nummer uitgegeven. Uitgifte vereist een actuele, goedgekeurde versie.</p>';
                 }
                 echo '</div>';
+                if ($historical) echo '</details>';
             }
-            echo '<p>Het vastleggen van een nummer is geen bewijs van verzending of acceptatie.</p>';
+            echo '<p>De definitieve stappen volgen na goedkeuring: nummer vastleggen, verzenden en klantakkoord verwerken.</p>';
         } catch (\Throwable $e) {
             error_log('Deal quotation list unavailable ('.get_class($e).')');
             echo '<p>Offerteversies tijdelijk niet beschikbaar. Controleer de schemas en featureflags.</p>';
