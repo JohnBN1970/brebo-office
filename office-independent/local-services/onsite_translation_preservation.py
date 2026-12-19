@@ -38,8 +38,23 @@ def _decade_tokens(text, language):
     return value
 
 
+COMPOUND_NUMBER_PATTERNS = {
+    "en": re.compile(
+        r"\\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[ -]+"
+        r"(?:one|two|three|four|five|six|seven|eight|nine)\\b", re.I
+    ),
+}
+
+
 def number_signature(text, language=None):
     normalized = AREA_ASCII_EXPONENT_RE.sub(lambda match: match.group()[:-1], text)
+    compound_numbers = []
+    if language in COMPOUND_NUMBER_PATTERNS:
+        def preserve_compound(match):
+            token = f" compound:{match.group(0).casefold().replace(' ', '-')} "
+            compound_numbers.append(token.strip())
+            return token
+        normalized = COMPOUND_NUMBER_PATTERNS[language].sub(preserve_compound, normalized)
     if language in NUMBER_WORDS:
         normalized = _decade_tokens(normalized, language)
         for word, number in sorted(NUMBER_WORDS[language].items(),
@@ -52,7 +67,7 @@ def number_signature(text, language=None):
         re.sub(r"[ \u00a0\u202f]", "", match.group())
         for match in NUMBER_RE.finditer(numeric_text)
     ]
-    return numbers + decades
+    return numbers + decades + compound_numbers
 
 UNIT_RULES = [
     ("mm2", r"mm(?:²|2)|мм(?:²|2)|square\s+millimeters?|square\s+millimetres?|millimeters?\s*(?:square|squared)|millimetres?\s*(?:square|squared)"),
