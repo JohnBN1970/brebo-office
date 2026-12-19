@@ -139,6 +139,12 @@ final class OfficeCalcExternalRevisionPromoter
             'source_tabs'=>(string)($record['tabs']??''),
             'source_code'=>(string)($record['stuurcode']??''),
             'memo'=>(string)($record['memotekst']??''),
+            'source_unit'=>(string)($record['eenheid']??''),
+            'source_quantity'=>(string)($record['aantal']??''),
+            'source_price'=>(string)($record['prijs']??''),
+            'source_cost_per_unit'=>(string)($record['kosteneh']??''),
+            'source_norm'=>(string)($record['norm']??''),
+            'source_minutes'=>(string)($record['minuten']??''),
         ];
         $json=json_encode($details,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
         if(strlen($json)>65000)throw new DomainException('De bronnotitie is te groot voor de bewerkbare calculatieregel.');
@@ -158,6 +164,12 @@ final class OfficeCalcExternalRevisionPromoter
                 'source_tabs'=>(string)($record['tabs']??''),
                 'source_code'=>(string)($record['stuurcode']??''),
                 'memo'=>(string)($record['memotekst']??''),
+                'source_unit'=>(string)($record['eenheid']??''),
+                'source_quantity'=>(string)($record['aantal']??''),
+                'source_price'=>(string)($record['prijs']??''),
+                'source_cost_per_unit'=>(string)($record['kosteneh']??''),
+                'source_norm'=>(string)($record['norm']??''),
+                'source_minutes'=>(string)($record['minuten']??''),
             ],
         ];
         $json=json_encode($details,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
@@ -376,7 +388,7 @@ final class OfficeCalcExternalRevisionPromoter
                         if(trim($description)==='')$description='Bronnotitie '.$ordinal;
                         if(mb_strlen($description)>500)throw new DomainException('Een brontekstregel is langer dan de native omschrijvingslimiet van 500 tekens.');
                         $row=['parent_id'=>null,'sort_order'=>$ordinal*10,'line_type'=>'item','code'=>'M:ext-'.$ordinal,
-                            'description'=>$description,'unit'=>trim((string)($record['eenheid']??''))?:'st','quantity'=>'1.0000',
+                            'description'=>$description,'unit'=>trim((string)($record['eenheid']??''))?:'tekst','quantity'=>'1.0000',
                             'labour_unit_cost'=>'0.0000','material_unit_cost'=>'0.0000','equipment_unit_cost'=>'0.0000',
                             'subcontracting_unit_cost'=>'0.0000','other_unit_cost'=>'0.0000','calc_labor_norm'=>null,
                             'calc_labor_hours'=>null,'calc_labor_hourly_rate'=>null,'calc_labor_driver'=>null,
