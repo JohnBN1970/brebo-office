@@ -126,6 +126,9 @@ final class OfficeAiKnowledgeView
             foreach($options as $option=>$label)$html.='<option value="'.self::e((string)$option).'"'.($raw($key)===(string)$option?' selected':'').'>'.self::e($label).'</option>';
             $html.='</select></label>';
         }
+        $html.='<label>Herkomstsoort bronprijs <select name="knowledge_rule[price_kind]"><option value="">Kies bij een prijs</option>';
+        foreach(\Brebo\Office\Maintenance\OfficeMaintenanceAdvice::PRICE_KINDS as $option=>$label)$html.='<option value="'.self::e($option).'"'.($raw('price_kind')===$option?' selected':'').'>'.self::e($label).'</option>';
+        $html.='</select></label><p>Alleen een goedgekeurde onderhoudsraming wordt als voorstel overgenomen. Andere prijssoorten blijven bronbewijs.</p>';
         $html.='<label>Cyclus (jaren) <input name="knowledge_rule[cycle_years]" type="number" min="0" max="100" step="1" required value="'.$value('cycle_years').'"></label>'
             .'<label>Bronraming excl. btw (optioneel) <input name="knowledge_rule[unit_cost_euros]" inputmode="decimal" maxlength="14" value="'.$value('unit_cost_euros').'"></label>'
             .'<label>Prijspeil bron <input name="knowledge_rule[price_year]" type="number" min="1900" max="2260" value="'.$value('price_year').'"></label>'
