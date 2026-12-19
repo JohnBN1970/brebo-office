@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace Brebo\Office\Maintenance;
+require_once __DIR__.'/OfficeMaintenanceAdvice.php';
 require_once __DIR__.'/OfficeMaintenanceReport.php';
 require_once __DIR__.'/OfficeMaintenanceYearMatrix.php';
 require_once __DIR__.'/OfficeMaintenanceTwinqExport.php';
