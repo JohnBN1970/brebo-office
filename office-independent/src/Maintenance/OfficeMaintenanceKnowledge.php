@@ -90,16 +90,16 @@ final class OfficeMaintenanceKnowledge
     {
         if($domain!=='construction')throw new DomainException('Materiaalprijsbewijs hoort bij het kennisgebied Materialen en bouwtechniek.');
         $this->authorize($actor,$building,$project,$domain);
-        if(!(new \\Brebo\\Office\\Materials\\OfficeMaterialAccess($this->db))->allows((string)$actor,'read'))
+        if(!(new \Brebo\Office\Materials\OfficeMaterialAccess($this->db))->allows((string)$actor,'read'))
             throw new DomainException('Geen leesrecht op de beoordeelde materialenprijslijst.');
         if(!preg_match('/^([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):([a-f0-9]{64})$/D',$token,$m))
             throw new DomainException('Ongeldige materiaalprijsbron.');
-        $row=(new \\Brebo\\Office\\Materials\\MaterialCatalogReadModel($this->db))->currentArticle((int)$m[1],gmdate('Y-m-d'));
+        $row=(new \Brebo\Office\Materials\MaterialCatalogReadModel($this->db))->currentArticle((int)$m[1],gmdate('Y-m-d'));
         if(!is_array($row)||(int)$row['price_id']!==(int)$m[2]||(int)$row['import_id']!==(int)$m[3]
             ||!is_string($row['source_sha256']??null)||!hash_equals($m[4],$row['source_sha256'])
             ||($row['currency']??null)!=='EUR'||!is_string($row['unit']??null)||trim($row['unit'])===''
-            ||!is_string($row['valid_from']??null)||!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D',$row['valid_from'])
-            ||!is_string($row['net_price']??null)||!preg_match('/^[0-9]{1,15}(?:\\.[0-9]{1,4})?$/D',$row['net_price'])
+            ||!is_string($row['valid_from']??null)||!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$row['valid_from'])
+            ||!is_string($row['net_price']??null)||!preg_match('/^[0-9]{1,15}(?:\.[0-9]{1,4})?$/D',$row['net_price'])
             ||bccomp($row['net_price'],'0',4)<=0||!is_string($row['reviewed_at']??null)||trim($row['reviewed_at'])==='')
             throw new DomainException('Materiaalprijs is gewijzigd, verlopen of niet volledig beoordeeld. Zoek de bron opnieuw.');
         return ['token'=>$token,'supplier_article_id'=>(int)$row['supplier_article_id'],'price_id'=>(int)$row['price_id'],
@@ -115,15 +115,15 @@ final class OfficeMaintenanceKnowledge
     {
         if($domain!=='construction')throw new DomainException('Materiaalprijsbewijs hoort bij het kennisgebied Materialen en bouwtechniek.');
         $this->authorize($actor,$building,$project,$domain);
-        if(!(new \\Brebo\\Office\\Materials\\OfficeMaterialAccess($this->db))->allows((string)$actor,'read'))return [];
-        $rows=(new \\Brebo\\Office\\Materials\\MaterialCatalogReadModel($this->db))->search($search,null,gmdate('Y-m-d'),0,true);
+        if(!(new \Brebo\Office\Materials\OfficeMaterialAccess($this->db))->allows((string)$actor,'read'))return [];
+        $rows=(new \Brebo\Office\Materials\MaterialCatalogReadModel($this->db))->search($search,null,gmdate('Y-m-d'),0,true);
         $result=[];
         foreach($rows as $row){
             if(($row['currency']??null)!=='EUR'||!is_string($row['unit']??null)||trim($row['unit'])===''
                 ||!is_string($row['source_sha256']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['source_sha256'])
                 ||(int)($row['import_id']??0)<1
-                ||!is_string($row['valid_from']??null)||!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D',$row['valid_from'])
-                ||!is_string($row['net_price']??null)||!preg_match('/^[0-9]{1,15}(?:\\.[0-9]{1,4})?$/D',$row['net_price'])
+                ||!is_string($row['valid_from']??null)||!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$row['valid_from'])
+                ||!is_string($row['net_price']??null)||!preg_match('/^[0-9]{1,15}(?:\.[0-9]{1,4})?$/D',$row['net_price'])
                 ||bccomp($row['net_price'],'0',4)<=0||trim((string)($row['reviewed_at']??''))==='')continue;
             $token=(int)$row['supplier_article_id'].':'.(int)$row['price_id'].':'.(int)$row['import_id'].':'.$row['source_sha256'];
             $result[]=['token'=>$token,'supplier'=>(string)$row['supplier'],'article_code'=>(string)$row['article_code'],
@@ -179,7 +179,7 @@ final class OfficeMaintenanceKnowledge
         $result['catalogue']=$this->catalogue($actor,$building,$projectId,$domain,$target);
         $result['price_created']=$priceCreated==='1';
         $result['material_search']=$materialSearch;$result['material_browse']=$materialBrowse==='1';
-        $result['can_read_materials']=(new \\Brebo\\Office\\Materials\\OfficeMaterialAccess($this->db))->allows((string)$actor,'read');
+        $result['can_read_materials']=(new \Brebo\Office\Materials\OfficeMaterialAccess($this->db))->allows((string)$actor,'read');
         if($domain==='construction'&&$result['can_create']&&$result['can_read_materials']&&$materialBrowse==='1')
             $result['material_sources']=$this->materialSources($actor,$building,$projectId,$domain,$materialSearch);
         if($materialToken!==''){
