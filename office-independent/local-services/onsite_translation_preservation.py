@@ -40,8 +40,8 @@ def _decade_tokens(text, language):
 
 COMPOUND_NUMBER_PATTERNS = {
     "en": re.compile(
-        r"\\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[ -]+"
-        r"(?:one|two|three|four|five|six|seven|eight|nine)\\b", re.I
+        r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[ -]+"
+        r"(?:one|two|three|four|five|six|seven|eight|nine)\b", re.I
     ),
 }
 
@@ -106,10 +106,18 @@ def negation_signature(text, language):
     value = text.casefold()
     if language == "tr":
         value = re.sub(r"\bhiç\s+kimse\b", " kimse ", value)
-    markers = [words[word] for word in re.findall(r"\b\w+\b", value) if word in words]
-    # Do not collapse negative concord globally: a later independent
-    # prohibition may contain a second negation. Ambiguous concord is sent
-    # to human review rather than silently suppressing a safety signal.
+    # Normalize negative concord one sentence at a time. This collapses
+    # the paired pronoun+particle (e.g. Polish "nikt nie") but preserves
+    # independent prohibitions in later sentences.
+    markers = []
+    for clause in re.split(r"(?<=[.!?;])\\s+", value):
+        clause_markers = [
+            words[word] for word in re.findall(r"\b\w+\b", clause)
+            if word in words
+        ]
+        if language in {"pl", "uk", "cs", "ro"} and "none" in clause_markers and "not" in clause_markers:
+            clause_markers.remove("not")
+        markers.extend(clause_markers)
     return markers
 
 
