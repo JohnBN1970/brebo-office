@@ -318,7 +318,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             rule = {"title":"CI nieuw concept","source":"CI bron","classification":"31","material":"CI hout",
                     "description":"CI schilderwerk","unit":"m2","kind":"preventief","defect_code":"",
                     "cycle_years":"6","cycle_basis":"maintenance","building_year_fallback":"0",
-                    "unit_cost_euros":"123,45","price_year":"2026"}
+                    "unit_cost_euros":"123,45","price_year":"2026","price_kind":"estimate"}
             post = {**controls(), "action":"save_knowledge_rule","knowledge_project":"1",
                     "knowledge_domain":"inspection","knowledge_rule":rule}
             demand(request(query={"tab":"inspection"},data=post)[0]==403,"Creation without knowledge grant")
@@ -334,6 +334,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             status, _, body = request(query=knowledge_query, accept="text/html")
             demand(status==200 and b"CI nieuw concept" not in body,"Unapproved draft exposed as advice source")
             demand(request(query={"tab":"inspection"},data={**post,"knowledge_rule":{**rule,"price_year":""}})[0]==422,"Incomplete price accepted")
+            demand(request(query={"tab":"inspection"},data={**post,"knowledge_rule":{k:v for k,v in rule.items() if k!="price_kind"}})[0]==422,"Price without source kind accepted")
             retry_rule = {**rule, "title": 'CI retry "<script>"', "description": "CI <maatregel>", "price_year": ""}
             before_retry = db.execute("SELECT COUNT(*) FROM office_ai_knowledge_revisions").fetchone()[0]
             status, _, body = request(query={"tab":"inspection"},data={**post,"knowledge_rule":retry_rule},accept="text/html")
