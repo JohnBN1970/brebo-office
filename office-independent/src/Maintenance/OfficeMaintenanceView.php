@@ -365,12 +365,12 @@ final class OfficeMaintenanceView
                     if(!empty($k['material_error']))$h.='<p class="mjop-note" role="status">'.self::h($k['material_error']).'</p>';
                     $sources=$k['material_sources']??[];
                     if($sources){
-                        $h.='<div class="mjop-table-wrap"><table class="mjop-table"><thead><tr><th>Leverancier / artikel</th><th>Omschrijving</th><th>Eenheid</th><th>EUR / EH</th><th>Ingangsdatum</th><th>Actie</th></tr></thead><tbody>';
+                        $h.='<div class="mjop-table-wrap"><table class="mjop-table"><thead><tr><th>Leverancier / artikel</th><th>Omschrijving</th><th>Eenheid</th><th>EUR / EH</th><th>Ingangsdatum</th><th>Importrevisie</th><th>Actie</th></tr></thead><tbody>';
                         foreach($sources as $source){
                             $url=self::url($c,['tab'=>'inspection','knowledge_project'=>$k['project'],'knowledge_domain'=>'construction',
                                 'material_browse'=>'1','material_search'=>$k['material_search']??'','material_source'=>$source['token']]);
                             $h.='<tr><td>'.self::h($source['supplier'].' · '.$source['article_code']).'</td><td>'.self::h($source['description']).'</td>'
-                                .'<td>'.self::h($source['unit']).'</td><td>€ '.self::h($source['net_price']).'</td><td>'.self::h($source['valid_from']).'</td>'
+                                .'<td>'.self::h($source['unit']).'</td><td>€ '.self::h($source['net_price']).'</td><td>'.self::h($source['valid_from']).'</td><td>'.(int)$source['import_id'].'</td>'
                                 .'<td><a class="mjop-button mjop-button-secondary" href="'.self::h($url).'#mjop-material-price-evidence">Selecteer prijsbewijs</a></td></tr>';
                         }
                         $h.='</tbody></table></div><p class="mjop-note">Maximaal 50 actuele beoordeelde EUR-prijzen per zoekopdracht.</p>';
