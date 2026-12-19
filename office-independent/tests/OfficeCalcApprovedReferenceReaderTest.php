@@ -31,6 +31,7 @@ foreach ([
     'office_project_buildings(project_id INTEGER,building_id INTEGER)',
     'office_module_permissions(operator_id INTEGER,module TEXT,permission TEXT)',
     'office_ai_knowledge_revisions(knowledge_id TEXT,revision INTEGER,scope_type TEXT,scope_id TEXT,domain_code TEXT,title TEXT,content TEXT,source_reference TEXT,content_sha256 TEXT,authored_by TEXT,status TEXT DEFAULT \'draft\',approved_by TEXT,approved_at TEXT,PRIMARY KEY(knowledge_id,revision))',
+    'office_ai_knowledge_withdrawals(knowledge_id TEXT,revision INTEGER,actor_id TEXT,reason TEXT,withdrawn_at TEXT,withdrawn_by TEXT,withdrawal_reason TEXT,PRIMARY KEY(knowledge_id,revision))',
     'office_calc_crm_acceptance_transfers(id INTEGER PRIMARY KEY,office_project_id INTEGER,crm_opportunity_id INTEGER,calculation_id INTEGER)',
 ] as $table) $db->exec('CREATE TABLE '.$table);
 foreach (['OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED','OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED',
