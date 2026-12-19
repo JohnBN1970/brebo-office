@@ -212,7 +212,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
     db.execute("INSERT INTO brebo_supplier_article VALUES (1,1,1,'EPDM-1','m2',1)")
     db.execute("INSERT INTO brebo_catalog_import VALUES (1,'actief')")
     db.execute("INSERT INTO brebo_material_import_reviews VALUES (1,?,?,?,?)",
-               (material_hash, "2026-12-19 00:00:00", "9", "[]"))
+               (material_hash, "2026-12-19 00:00:00", "9", json.dumps([{"supplier":"CI Leverancier","article_code":"EPDM-1","price_date":"2026-01-01","currency":"EUR","unit":"m2","net_price":"12.34"}])))
     db.execute("INSERT INTO brebo_article_price VALUES (1,1,1,'12.34','EUR',1,'2026-01-01',NULL)")
     material_hash = "b" * 64
     db.execute("INSERT INTO brebo_supplier VALUES (1,'CI Leverancier',1)")
