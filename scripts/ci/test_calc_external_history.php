@@ -130,7 +130,8 @@ function exerciseExternalCalcHistory(PDO $db,int $draft,int $actor):void
         $expect($later['status']==='historical_revision_stored'&&!$later['active_version_changed']
             &&$later['version_id']!==$active,'new_upload_after_confirmation_becomes_history_revision');
         $afterLater=$counts();
-        $changedEnvelope=$laterReview;$changedEnvelope['source_manifest_sha256']=str_repeat('e',64);
+        $changedEnvelope=$laterReview;$changedEnvelope['upload_job_id']=str_repeat('1',32);
+        $changedEnvelope['preview_review_sha256']=str_repeat('2',64);
         $duplicateAfterConfirm=$append($changedEnvelope);
         $expect($duplicateAfterConfirm['status']==='already_registered'
             &&$duplicateAfterConfirm['version_id']===$later['version_id']
