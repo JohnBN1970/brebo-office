@@ -249,6 +249,10 @@ SQL;
             $tail=$commercial['tail_rows']??null;
             self::require(is_array($tail)&&array_is_list($tail)&&count($tail)>=6&&count($tail)<=1000,
                 'Bevestigde commerciële bronstaart ontbreekt.');
+            $q=$db->prepare('SELECT v.id AS version_id,v.version_no,v.status,s.modified_at_utc,s.modified_origin,s.source_sha256
+                FROM office_calc_external_version_sources s JOIN calculation_versions v ON v.id=s.version_id
+                WHERE s.calculation_id=? ORDER BY s.modified_at_utc,v.version_no');
+            $q->execute([(int)$identity['id']]);$sourceHistory=$q->fetchAll(PDO::FETCH_ASSOC);
             unset($revision['commercial_json']);
             $hours='0.0000';
             foreach($rows as $row){$hours=bcadd($hours,(string)($row['calc_labor_hours']??'0'),4);}
@@ -267,7 +271,8 @@ SQL;
                 } catch(\DomainException|\RuntimeException|\JsonException $e){$structure=null;}
             }
             unset($revision['reviewed_by'],$revision['confirmed_by']);
-            return ['summary'=>$summary,'revision'=>$revision,'lines'=>$rows,'hours'=>$hours,'deal_id'=>(int)$identity['opportunity_id'],'structure'=>$structure,'tail'=>$tail];
+            return ['summary'=>$summary,'revision'=>$revision,'lines'=>$rows,'hours'=>$hours,'deal_id'=>(int)$identity['opportunity_id'],
+                'structure'=>$structure,'tail'=>$tail,'source_history'=>$sourceHistory];
         } catch(\Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
     }
 
