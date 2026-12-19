@@ -45,4 +45,11 @@ $late=OfficeMaintenanceAdvice::draftFields($preview($overdue,$s,$q),2027,2026);
 $check($late['first_year']===''&&$late['latest_year']===2024&&str_contains($late['notes'],'2024'),'Overdue advice remains visible but not silently scheduled.');
 $reject(fn()=>OfficeMaintenanceAdvice::draftFields($preview($d,$s,[]),2027,2026),'Uncalculated proposal cannot populate a draft.');
 $check($d===$before,'Draft transfer leaves original dossier untouched.');
+foreach(['cost','offer','actual'] as $kind){
+    $historical=$preview($d,$source(array_replace($r,['price_kind'=>$kind])),$q);
+    $check($historical['unit_cost_cents']===null && OfficeMaintenanceAdvice::draftFields($historical,2027,2026)['unit_cost_euros']==='', 'Historical price is not a maintenance estimate: '.$kind);
+}
+$check($preview($d,$source(array_replace($r,['price_kind'=>'estimate'])),$q)['unit_cost_cents']===12345,'Explicit approved maintenance estimate remains usable.');
+$reject(fn()=>OfficeMaintenanceAdvice::rule($source(array_replace($r,['price_kind'=>'invalid']))),'Unknown price kind rejected.');
+$reject(fn()=>OfficeMaintenanceAdvice::rule($source(array_replace($r,['price_kind'=>'actual','unit_cost_cents'=>null,'price_year'=>null]))),'Price kind without amount rejected.');
 echo "MJOP_SOURCE_BACKED_ADVICE_PASS checks=$n\n";
