@@ -146,7 +146,7 @@ class RequestServer:
             self._auth(request)
             translated = self.translator.translate(request["source_text"], request["target_language"])
             source = request["source_text"]
-            numbers_ok = number_signature(source) == number_signature(translated)
+            numbers_ok = number_signature(source, request.get("source_language")) == number_signature(translated, request["target_language"])
             measures_ok = measurement_signature(source) == measurement_signature(translated)
             negations_ok = negations_preserved(source, translated, request.get("source_language"), request["target_language"])
             status = "translated" if numbers_ok and measures_ok and negations_ok else "uncertain"
