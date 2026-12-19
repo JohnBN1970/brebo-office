@@ -15,7 +15,9 @@ require_once __DIR__.'/../src/Inzet/OnSiteLocalSpeechClient.php';
 require_once __DIR__.'/../deployment/vps/OfficeOnSiteAutomaticLanguageSchema.php';
 try{
     if(!OnSiteAutomaticLanguage::enabled()||OnSiteEmployeeLanguageClient::readiness()!=='configured'
-        ||getenv('OFFICE_PUBLIC_HOST')!=='office-test.brebobv.nl')throw new RuntimeException('worker_not_enabled');
+        ||getenv('OFFICE_PUBLIC_HOST')!=='office-test.brebobv.nl'
+        ||(OnSiteLocalSpeechClient::enabled()&&OnSiteLocalSpeechClient::readiness()!=='configured'))
+        throw new RuntimeException('worker_not_enabled');
     $dsn=getenv('OFFICE_INTAKE_PDO_DSN');$user=getenv('OFFICE_INTAKE_DB_USER');$pass=getenv('OFFICE_INTAKE_DB_PASSWORD');
     if(!is_string($dsn)||!preg_match('/^mysql:host=(?:localhost|127\.0\.0\.1);(?:port=3306;)?dbname=brebo_office_test;charset=utf8mb4$/D',$dsn)
         ||$user!=='brebo_office_test'||!is_string($pass)||$pass==='')throw new RuntimeException('test_config_required');
