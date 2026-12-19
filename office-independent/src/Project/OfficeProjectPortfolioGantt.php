@@ -267,9 +267,9 @@ final class OfficeProjectPortfolioGantt {
       $html .= '<tr class="overall-project-row" data-project-url="'.$e($detail).'" title="Dubbelklik om de projectregel te openen">'
         .'<th scope="row" class="overall-project"><a class="overall-project-name" href="'.$e($detail).'">'.$e($project['title']).'</a>'
         .'<details class="overall-detail"><summary class="overall-key overall-'.$e($progressColor).'">'.$e($progressLabel).'</summary><div>'
-        .$e($progressText).'<br>'.$e(OfficeProjectPlanReader::laborLabel($project)).'<br><a href="'.$e($detail).'">Project openen →</a></div></details></th>'
+        .$e($progressText).'<br>Projectbewaking: '.$e($light['label'].' · '.$light['reason']).'<br>'.$e(OfficeProjectPlanReader::laborLabel($project)).'<br><a href="'.$e($detail).'">Project openen →</a></div></details></th>'
         .'<td class="overall-dates">'.$e($dateLabel).'</td><td colspan="'.$periodCount.'" class="overall-track">';
-      $html .= '<svg class="overall-geometry" viewBox="0 0 '.($periodCount*100).' 32" preserveAspectRatio="none" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$light['label']).'">';
+      $html .= '<svg class="overall-geometry" viewBox="0 0 '.($periodCount*100).' 32" preserveAspectRatio="none" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$progressText.'; '.$light['label'].' '.$light['reason']).'">';
       for ($i=1; $i<$periodCount; $i++) {
         $lineClass = !$weekly && $i % 12 === 0 ? 'overall-year-line' : ($weekly ? 'overall-week-line' : 'overall-month-line');
         $html .= '<line class="'.$lineClass.'" x1="'.($i*100).'" x2="'.($i*100).'" y1="0" y2="32"/>';
@@ -286,7 +286,7 @@ final class OfficeProjectPortfolioGantt {
           $actualWidth = (($progress['available'] ?? false) === true)
             ? $barWidth * max(0.0,min(100.0,(float)$progress['actual_percent'])) / 100.0 : 0.0;
           $barLabel = $progressText.'; '.$progressLabel;
-          $html .= '<a class="overall-bar overall-'.$e($progressColor).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$barLabel).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="7" width="'.round($barWidth*100,3).'" height="18"/>';
+          $html .= '<a class="overall-bar overall-'.$e($progressColor).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$barLabel).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round($barWidth*100,3).'" height="14"/>';
           if ($actualWidth > 0) $html .= '<rect class="overall-actual-progress" x="'.round($left*100,3).'" y="12" width="'.round($actualWidth*100,3).'" height="8"/>';
           $html .= '</a>';
         }
