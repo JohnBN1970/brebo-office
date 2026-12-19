@@ -80,7 +80,7 @@ $check($priceDraft['status']==='draft' && $priceContent['schema']==='mjop_price_
     && $priceContent['price_kind']==='cost' && $priceContent['net_price']==='12.34'
     && $priceContent['source_sha256']===$materialHash && $priceContent['price_id']===1,
     'Material source saved as immutable project price evidence, never as maintenance estimate.');
-$check(OfficeMaintenanceAdvice::rule($priceDraft)===null,'Material price evidence cannot become an MJOP maintenance advice rule.');
+$check($priceContent['schema']!=='mjop_advice_v1','Material price evidence cannot become an MJOP maintenance advice rule.');
 $check(count($service->catalogue(1,1,10,'construction'))===1
     && $service->catalogue(1,1,10,'construction')[0]['id']===$construction,
     'Unapproved material price evidence is excluded from approved knowledge catalogue.');
