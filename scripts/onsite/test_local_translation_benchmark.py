@@ -25,6 +25,13 @@ class LocalTranslationTests(unittest.TestCase):
         self.assertEqual(sum(c["source_language"] == "nl" for c in cases), 6)
         self.assertEqual(sum(c["target_language"] == "nl" for c in cases), 6)
 
+    def test_default_uses_ten_parallel_ids_in_both_directions(self):
+        rows = [row(str(sid), lang, f"{lang} tekst {sid} mm")
+                for sid in range(10) for lang in LANGS]
+        cases = build_cases(rows)
+        self.assertEqual(len(cases), 120)
+        self.assertEqual(len({case["source_id"] for case in cases}), 10)
+
     def test_incomplete_parallel_id_is_not_used(self):
         rows = [row("1", lang, lang) for lang in LANGS[:-1]]
         with self.assertRaises(ValueError):
