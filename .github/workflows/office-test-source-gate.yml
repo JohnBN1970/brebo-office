@@ -127,4 +127,8 @@ jobs:
           python3 -m py_compile office-independent/local-services/onsite_speech_engine.py office-independent/local-services/onsite_speech_socket_smoke.py
           bash -n office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           bash -n office-independent/deployment/vps/provision_onsite_local_speech_worker_secret.sh
+          grep -Fq 'LOCK_FILE="$(mktemp /run/onsite-local-speech-requirements.' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          grep -Fq 'chmod 0600 "$LOCK_FILE"' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          ! grep -Fq '/tmp/onsite-local-speech-requirements.lock' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          grep -Fq 'Benchmark venv must not be group/world writable' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           test -s office-independent/deployment/vps/brebo-office-test-onsite-local-speech.service
