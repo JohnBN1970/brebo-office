@@ -41,7 +41,7 @@ final class OfficeCrmOpportunityProgress
                 $item['workflow_resume_stage']=$map[$id]['resume_stage']??$map[$id]['stage'];
                 if ($actorId>0 && !empty($map[$id]['quotation_id']) && !empty($map[$id]['quotation_version'])) {
                     require_once __DIR__.'/../Quotation/OfficeCalculationQuotationDraft.php';
-                    $current=\\Brebo\\Office\\Quotation\\OfficeCalculationQuotationDraft::sourceIsCurrentForProgress(
+                    $current=\Brebo\\Office\\Quotation\\OfficeCalculationQuotationDraft::sourceIsCurrentForProgress(
                         $db,$id,(int)$map[$id]['quotation_id'],(int)$map[$id]['quotation_version'],$actorId);
                     if (!$current) {
                         $item['workflow_status']=$map[$id]['stage']==='negotiation'
