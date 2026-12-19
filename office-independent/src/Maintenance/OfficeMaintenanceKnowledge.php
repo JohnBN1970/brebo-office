@@ -88,6 +88,7 @@ final class OfficeMaintenanceKnowledge
     /** Read-only reviewed material prices. Browser tokens are selectors, never trusted prices. */
     private function resolveMaterialPrice(int $actor,int $building,int $project,string $domain,string $token):array
     {
+        if($domain!=='construction')throw new DomainException('Materiaalprijsbewijs hoort bij het kennisgebied Materialen en bouwtechniek.');
         $this->authorize($actor,$building,$project,$domain);
         if(!(new \\Brebo\\Office\\Materials\\OfficeMaterialAccess($this->db))->allows((string)$actor,'read'))
             throw new DomainException('Geen leesrecht op de beoordeelde materialenprijslijst.');
@@ -112,6 +113,7 @@ final class OfficeMaintenanceKnowledge
     /** @return list<array<string,mixed>> Only currently valid, reviewed EUR source rows with a complete receipt. */
     public function materialSources(int $actor,int $building,int $project,string $domain,string $search=''):array
     {
+        if($domain!=='construction')throw new DomainException('Materiaalprijsbewijs hoort bij het kennisgebied Materialen en bouwtechniek.');
         $this->authorize($actor,$building,$project,$domain);
         if(!(new \\Brebo\\Office\\Materials\\OfficeMaterialAccess($this->db))->allows((string)$actor,'read'))return [];
         $rows=(new \\Brebo\\Office\\Materials\\MaterialCatalogReadModel($this->db))->search($search,null,gmdate('Y-m-d'),0,true);
