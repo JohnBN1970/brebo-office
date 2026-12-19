@@ -11,6 +11,8 @@ use PDO;
 
 require_once __DIR__.'/OfficeMaintenanceAccess.php';
 require_once dirname(__DIR__). '/Project/OfficeNativeProjectAccess.php';
+require_once dirname(__DIR__).'/Materials/OfficeMaterialAccess.php';
+require_once dirname(__DIR__).'/Materials/MaterialCatalogReadModel.php';
 require_once dirname(__DIR__). '/Documents/OfficeAiKnowledgeAccess.php';
 require_once dirname(__DIR__). '/Documents/OfficeAiKnowledgeStore.php';
 require_once dirname(__DIR__). '/Documents/OfficeAiKnowledgeView.php';
@@ -83,15 +85,84 @@ final class OfficeMaintenanceKnowledge
         return $this->store->create((string)$actor,'project',(string)$project,$domain,$rule['title'],$rule['content'],$rule['source']);
     }
 
+    /** Read-only reviewed material prices. Browser tokens are selectors, never trusted prices. */
+    private function resolveMaterialPrice(int $actor,int $building,int $project,string $domain,string $token):array
+    {
+        $this->authorize($actor,$building,$project,$domain);
+        if(!(new \\Brebo\\Office\\Materials\\OfficeMaterialAccess($this->db))->allows((string)$actor,'read'))
+            throw new DomainException('Geen leesrecht op de beoordeelde materialenprijslijst.');
+        if(!preg_match('/^([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):([a-f0-9]{64})$/D',$token,$m))
+            throw new DomainException('Ongeldige materiaalprijsbron.');
+        $row=(new \\Brebo\\Office\\Materials\\MaterialCatalogReadModel($this->db))->currentArticle((int)$m[1],gmdate('Y-m-d'));
+        if(!is_array($row)||(int)$row['price_id']!==(int)$m[2]||(int)$row['import_id']!==(int)$m[3]
+            ||!is_string($row['source_sha256']??null)||!hash_equals($m[4],$row['source_sha256'])
+            ||($row['currency']??null)!=='EUR'||!is_string($row['unit']??null)||trim($row['unit'])===''
+            ||!is_string($row['valid_from']??null)||!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D',$row['valid_from'])
+            ||!is_string($row['net_price']??null)||!preg_match('/^[0-9]{1,15}(?:\\.[0-9]{1,4})?$/D',$row['net_price'])
+            ||bccomp($row['net_price'],'0',4)<=0||!is_string($row['reviewed_at']??null)||trim($row['reviewed_at'])==='')
+            throw new DomainException('Materiaalprijs is gewijzigd, verlopen of niet volledig beoordeeld. Zoek de bron opnieuw.');
+        return ['token'=>$token,'supplier_article_id'=>(int)$row['supplier_article_id'],'price_id'=>(int)$row['price_id'],
+            'import_id'=>(int)$row['import_id'],'supplier'=>(string)$row['supplier'],'article_code'=>(string)$row['article_code'],
+            'description'=>(string)$row['description'],'unit'=>(string)$row['unit'],'currency'=>'EUR',
+            'net_price'=>(string)$row['net_price'],'valid_from'=>(string)$row['valid_from'],
+            'valid_until'=>is_string($row['valid_until']??null)&&$row['valid_until']!==''?$row['valid_until']:null,
+            'source_sha256'=>$row['source_sha256'],'reviewed_at'=>$row['reviewed_at']];
+    }
+
+    /** @return list<array<string,mixed>> Only currently valid, reviewed EUR source rows with a complete receipt. */
+    public function materialSources(int $actor,int $building,int $project,string $domain,string $search=''):array
+    {
+        $this->authorize($actor,$building,$project,$domain);
+        if(!(new \\Brebo\\Office\\Materials\\OfficeMaterialAccess($this->db))->allows((string)$actor,'read'))return [];
+        $rows=(new \\Brebo\\Office\\Materials\\MaterialCatalogReadModel($this->db))->search($search,null,gmdate('Y-m-d'),0,true);
+        $result=[];
+        foreach($rows as $row){
+            if(($row['currency']??null)!=='EUR'||!is_string($row['unit']??null)||trim($row['unit'])===''
+                ||!is_string($row['source_sha256']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['source_sha256'])
+                ||!is_int((int)($row['import_id']??0))||(int)$row['import_id']<1
+                ||!is_string($row['valid_from']??null)||!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D',$row['valid_from'])
+                ||!is_string($row['net_price']??null)||!preg_match('/^[0-9]{1,15}(?:\\.[0-9]{1,4})?$/D',$row['net_price'])
+                ||bccomp($row['net_price'],'0',4)<=0||trim((string)($row['reviewed_at']??''))==='')continue;
+            $token=(int)$row['supplier_article_id'].':'.(int)$row['price_id'].':'.(int)$row['import_id'].':'.$row['source_sha256'];
+            $result[]=['token'=>$token,'supplier'=>(string)$row['supplier'],'article_code'=>(string)$row['article_code'],
+                'description'=>(string)$row['description'],'unit'=>(string)$row['unit'],'currency'=>'EUR',
+                'net_price'=>(string)$row['net_price'],'valid_from'=>(string)$row['valid_from'],
+                'price_id'=>(int)$row['price_id'],'import_id'=>(int)$row['import_id']];
+        }
+        return $result;
+    }
+
+    /** Store an immutable, project-scoped source-evidence draft; never an MJOP estimate. */
+    public function createMaterialPriceEvidence(int $actor,int $building,int $project,string $domain,string $token):string
+    {
+        if($domain!=='construction'||!$this->canCreate($actor,$building,$project,$domain))
+            throw new DomainException('Prijsbewijs aanmaken is niet toegestaan in dit kennisgebied.');
+        $source=$this->resolveMaterialPrice($actor,$building,$project,$domain,$token);
+        $evidence=['schema'=>'mjop_price_evidence_v1','price_kind'=>'cost','source_type'=>'reviewed_material_catalog',
+            'supplier_article_id'=>$source['supplier_article_id'],'price_id'=>$source['price_id'],'import_id'=>$source['import_id'],
+            'source_sha256'=>$source['source_sha256'],'supplier'=>$source['supplier'],'article_code'=>$source['article_code'],
+            'description'=>$source['description'],'unit'=>$source['unit'],'currency'=>$source['currency'],
+            'net_price'=>$source['net_price'],'valid_from'=>$source['valid_from'],'valid_until'=>$source['valid_until'],
+            'reviewed_at'=>$source['reviewed_at']];
+        $content=json_encode($evidence,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        $title=mb_substr('Materiaalprijs · '.$source['supplier'].' · '.$source['article_code'],0,180);
+        $reference='office:material-price:article:'.$source['supplier_article_id'].':price:'.$source['price_id']
+            .':import:'.$source['import_id'].':sha256:'.$source['source_sha256'];
+        return $this->store->create((string)$actor,'project',(string)$project,$domain,$title,$content,$reference);
+    }
+
     public function workspace(int $actor,int $building,array $query,?array $target=null): array
     {
-        $result=['enabled'=>self::enabled(),'projects'=>[],'project'=>null,'domain'=>'inspection','catalogue'=>[],'selected'=>null,'error'=>''];
+        $result=['enabled'=>self::enabled(),'projects'=>[],'project'=>null,'domain'=>'inspection','catalogue'=>[],'selected'=>null,'error'=>'','material_sources'=>[],'material_selected'=>null,'material_error'=>'','can_read_materials'=>false,'price_created'=>false];
         if (!$result['enabled']) return $result;
         $result['projects']=$this->projects($actor,$building);
         $project=$query['knowledge_project']??'';
         $domain=$query['knowledge_domain']??'inspection';
         $token=$query['knowledge_source']??'';
-        if (!is_string($project)||!is_string($domain)||!is_string($token)||!in_array($domain,self::DOMAINS,true)) {
+        $materialSearch=$query['material_search']??'';$materialBrowse=$query['material_browse']??'';$materialToken=$query['material_source']??'';
+        $priceCreated=$query['knowledge_price_created']??'';
+        if (!is_string($project)||!is_string($domain)||!is_string($token)||!is_string($materialSearch)||!is_string($materialBrowse)
+            ||!is_string($materialToken)||!is_string($priceCreated)||!in_array($domain,self::DOMAINS,true)) {
             throw new DomainException('Ongeldige kennisselectie.');
         }
         $result['domain']=$domain;
@@ -104,6 +175,14 @@ final class OfficeMaintenanceKnowledge
         $result['project']=$projectId;
         $result['can_create']=$this->canCreate($actor,$building,$projectId,$domain);
         $result['catalogue']=$this->catalogue($actor,$building,$projectId,$domain,$target);
+        $result['price_created']=$priceCreated==='1';
+        $result['can_read_materials']=(new \\Brebo\\Office\\Materials\\OfficeMaterialAccess($this->db))->allows((string)$actor,'read');
+        if($domain==='construction'&&$result['can_create']&&$result['can_read_materials']&&$materialBrowse==='1')
+            $result['material_sources']=$this->materialSources($actor,$building,$projectId,$domain,$materialSearch);
+        if($materialToken!==''){
+            try{$result['material_selected']=$this->resolveMaterialPrice($actor,$building,$projectId,$domain,$materialToken);}
+            catch(DomainException $e){$result['material_error']='Materiaalprijs niet meer beschikbaar of gewijzigd. Zoek de bron opnieuw.';}
+        }
         if ($token!=='') {
             if (!preg_match('/^([a-f0-9]{32}):([1-9][0-9]{0,9}):([a-f0-9]{64})$/D',$token,$m)) throw new DomainException('Ongeldige kennisbron.');
             try {
@@ -124,7 +203,9 @@ final class OfficeMaintenanceKnowledge
             'id'=>$row['knowledge_id'],'revision'=>(int)$row['revision'],
             'title'=>$row['title'],'source'=>$row['source_reference'],
             'domain'=>$row['domain_code'],'sha256'=>$row['content_sha256'],
-        ] + ($target===null ? [] : ['suggestion'=>OfficeMaintenanceAdvice::suggestion($target,$row)]),$rows);
+        ] + (($e=json_decode((string)$row['content'],true))&&($e['schema']??null)==='mjop_price_evidence_v1'
+            ? ['price_evidence'=>array_intersect_key($e,array_flip(['supplier','article_code','description','unit','currency','net_price','valid_from','price_id','import_id','price_kind']))] : [])
+          + ($target===null ? [] : ['suggestion'=>OfficeMaintenanceAdvice::suggestion($target,$row)]),$rows);
     }
 
     /** Exact selected current revisions; stale, withdrawn or cross-project knowledge fails closed. */
