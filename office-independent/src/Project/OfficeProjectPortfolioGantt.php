@@ -248,7 +248,9 @@ final class OfficeProjectPortfolioGantt {
       $valid = $startDate && $finishDate && $finishDate >= $startDate;
       $dateLabel = $valid ? $startDate->format('d-m-Y').' / '.$finishDate->format('d-m-Y') : 'Niet vastgesteld';
       $progress = is_array($project['progress_summary'] ?? null) ? $project['progress_summary'] : null;
-      $endExpired = $valid && !$closed($project) && $finishDate < $today;
+      $verifiedCompletedOnTime = ($progress['available'] ?? false) === true
+        && ($progress['all_done'] ?? false) === true && ($progress['overdue'] ?? true) === false;
+      $endExpired = $valid && !$closed($project) && $finishDate < $today && !$verifiedCompletedOnTime;
       $progressColor = $endExpired ? 'purple'
         : (in_array($progress['color'] ?? null,['purple','gray','green','darkgreen','red'],true) ? $progress['color'] : 'gray');
       $progressLabel = match($progressColor) {
