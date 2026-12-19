@@ -20,8 +20,6 @@ describe("Moneybird document-recognition adapter", () => {
       .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json([]))
-      .mockResolvedValueOnce(Response.json([]))
-      .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json({ id: "123", reference, state: "new", attachments: [] }, { status: 201 }))
       .mockResolvedValueOnce(Response.json({ id: "44" }))
       .mockResolvedValueOnce(Response.json({
@@ -44,9 +42,9 @@ describe("Moneybird document-recognition adapter", () => {
     expect(String(fetchMock.mock.calls[0]![0])).toContain("/documents/typeless_documents.json?filter=");
     expect(String(fetchMock.mock.calls[0]![0])).toContain("reference%3ACCDOC-");
     expect(String(fetchMock.mock.calls[0]![0])).not.toContain("period%3A");
-    expect(String(fetchMock.mock.calls[1]![0])).toBe("https://moneybird.com/api/v2/999/documents/typeless_documents.json");
-    expect(JSON.parse(String((fetchMock.mock.calls[1]![1] as RequestInit).body))).toEqual({ typeless_document: { reference } });
-    const attachCall = fetchMock.mock.calls[2]![1] as RequestInit;
+    expect(String(fetchMock.mock.calls[3]![0])).toBe("https://moneybird.com/api/v2/999/documents/typeless_documents.json");
+    expect(JSON.parse(String((fetchMock.mock.calls[3]![1] as RequestInit).body))).toEqual({ typeless_document: { reference } });
+    const attachCall = fetchMock.mock.calls[4]![1] as RequestInit;
     expect(attachCall.method).toBe("POST");
     expect(attachCall.body).toBeInstanceOf(FormData);
     const form = attachCall.body as FormData;
