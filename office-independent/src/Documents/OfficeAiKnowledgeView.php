@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Brebo\Office\Documents;
 
+require_once dirname(__DIR__).'/Maintenance/OfficeMaintenanceAdvice.php';
+
 final class OfficeAiKnowledgeView
 {
     public const DOMAINS = [
