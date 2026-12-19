@@ -66,6 +66,9 @@ class LocalTranslationTests(unittest.TestCase):
         result = score(manifest, {"1:pl>nl": prediction})
         self.assertEqual(result["pairs"]["pl->nl"]["number_preservation_rate"], 1)
         self.assertEqual(result["pairs"]["pl->nl"]["measurement_preservation_rate"], 0)
+        forged = dict(prediction, measurements_preserved=True)
+        with self.assertRaises(ValueError):
+            score(manifest, {"1:pl>nl": forged})
 
     def test_score_requires_complete_prediction_set(self):
         manifest = [{"case_id": "1:pl>nl", "source_language": "pl",
