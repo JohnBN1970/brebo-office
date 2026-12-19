@@ -389,7 +389,7 @@ final class OfficeCalculationQuotationDraft
         $db->beginTransaction();
         try {
             $row = self::lockDraftVersion($db,$dealId,$quotationId,$version,$actor);
-            if (!in_array($row['stage'], ['proposal','negotiation'], true)) {
+            if (!in_array($row['stage'], ['prospect','opportunity','proposal','negotiation'], true)) {
                 throw new DomainException('De Deal moet in de offerte- of onderhandelingsfase staan.');
             }
             if (in_array($actor, [(int)$row['quotation_creator'], (int)$row['version_creator']], true)) {
