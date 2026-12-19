@@ -143,7 +143,7 @@ if(count($projection)!==2||$projection[0]['planning_source']!=='wbs'||$projectio
   ||$projection[0]['project_assigned_minutes']!==240||$projection[0]['planning_missing_dates']!==1
   ||$projection[1]['planning_source']!=='legacy'||$projection[1]['project_assigned_minutes']!==0
   ||str_contains(json_encode($projection),'Verouderde planning')||str_contains(json_encode($projection),'Onbevoegd'))throw new RuntimeException('Canonical WBS/legacy/assigned scope incorrect');
-echo "$summary=$projection[0]['progress_summary']??[];
+$summary=$projection[0]['progress_summary']??[];
 if(($summary['available']??false)!==true||abs((float)$summary['actual_percent']-50.0)>0.01
   ||($summary['color']??null)!=='darkgreen'||($summary['comparison']??'')!=='lineaire kalenderreferentie; geen resource-loaded baseline')
   throw new RuntimeException('Weighted, revision-bound actual progress summary incorrect');
@@ -158,4 +158,4 @@ $db->prepare("UPDATE office_project_plan_events SET after_json=? WHERE activity_
 $lateProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
 if(($lateProjection[0]['progress_summary']['color']??null)!=='purple')
   throw new RuntimeException('Expired activity end date must retain BREBO purple');
-PROJECT_PORTFOLIO_WBS_AND_LABOR_SOURCE_PASS\n";
+echo "PROJECT_PORTFOLIO_WBS_AND_LABOR_SOURCE_PASS\\n";
