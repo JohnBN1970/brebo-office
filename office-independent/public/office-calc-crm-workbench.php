@@ -1262,6 +1262,11 @@ foreach($gridEntries as $gridEntry) {
             $sourceMarkup='<small class="calc-rule-label">Bronregel #'.$h((string)$externalSource['source_ordinal'])
                 .($externalSource['source_code']!==''?' · code '.$h((string)$externalSource['source_code']):'').'</small>';
             if(($externalSource['memo']??'')!=='')$sourceMarkup.='<small class="calc-rule-label">Memo: '.$h((string)$externalSource['memo']).'</small>';
+            $rawSource=[];
+            foreach(['source_unit'=>'eenheid','source_quantity'=>'aantal','source_price'=>'prijs','source_cost_per_unit'=>'kost/eh','source_norm'=>'norm','source_minutes'=>'minuten'] as $field=>$label){
+                if(($externalSource[$field]??'')!=='')$rawSource[]=$label.': '.$externalSource[$field];
+            }
+            if($rawSource!==[])$sourceMarkup.='<small class="calc-rule-label">Oorspronkelijke brondata: '.$h(implode(' · ',$rawSource)).'</small>';
         }
         $quantityDisplay=($line['rule_type']??'normal')==='note'?'—':$displayQuantity($line['effective_quantity']??$line['quantity_decimal']??$line['quantity']);
         $costTypeDisplay=($line['rule_type']??'normal')==='note'?'Tekst/notitie':($typeLabels[(string)$line['cost_type']]??(string)$line['cost_type']);
