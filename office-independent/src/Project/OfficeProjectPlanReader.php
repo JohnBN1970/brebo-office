@@ -27,7 +27,7 @@ final class OfficeProjectPlanReader {
       $progressEvidence = self::hasTable($db,'office_project_plan_events')
         ? "(SELECT e.after_json FROM office_project_plan_events e WHERE e.project_id=a.project_id AND e.activity_id=a.id AND e.revision_after=a.revision AND e.event_type='progress_recorded' ORDER BY e.revision_after DESC LIMIT 1)"
         : 'NULL';
-      $q=$db->prepare("SELECT a.project_id,a.id AS activity_id,a.wbs_node_id,a.code,a.title,a.starts_at,a.ends_at,a.planned_minutes,a.status,
+      $q=$db->prepare("SELECT a.project_id,a.id AS activity_id,a.wbs_node_id,a.code,a.title,a.starts_at,a.ends_at,a.planned_minutes,a.status,a.revision,
           $progressEvidence AS progress_evidence
         FROM office_project_plan_activities a
         JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id
