@@ -38,6 +38,8 @@ final class OfficeCalcExternalRevisionPromoter
             &&getenv('OFFICE_BASE_PATH')==='/office-test'
             &&getenv('OFFICE_TEST_CALC_EXTERNAL_HISTORY_ENABLED')==='enabled'
             &&getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')==='enabled'
+            &&getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
+            &&getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled'
             &&getenv('OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED')==='enabled'
             &&getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED')==='enabled'
             &&getenv('OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED')==='enabled'
@@ -372,10 +374,28 @@ final class OfficeCalcExternalRevisionPromoter
             $q=$this->db->prepare('SELECT * FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');
             $q->execute([$targetVersion]);$newRows=$q->fetchAll(PDO::FETCH_ASSOC);
             $totals=OfficeCalcLineRules::summarize($newRows);
-            $this->require($lineCount===count($newRows)
+            $hours='0.0000';$optionHours='0.0000';
+            foreach($newRows as $row){
+                $rule=OfficeCalcLineRules::project($row);
+                $lineHours=(string)($row['calc_labor_hours']??'0');
+                if($rule['included'])$hours=bcadd($hours,$lineHours,4);
+                elseif($rule['rule_type']==='option')$optionHours=bcadd($optionHours,$lineHours,4);
+            }
+            $expectedLines=count($candidate['pairs']);
+            $expectedHeadings=0;
+            if($structured){
+                $expectedLines=count(array_filter($review['structure_evidence']['records'],
+                    static fn(array $node):bool=>in_array($node['kind'],['priced_leaf','nonfinancial_leaf_candidate'],true)));
+                $expectedHeadings=count(array_filter($review['structure_evidence']['records'],
+                    static fn(array $node):bool=>in_array($node['kind'],['group_candidate','paragraph_candidate'],true)));
+            }
+            $this->require($lineCount===$expectedLines&&$headingCount===$expectedHeadings
+                &&count($newRows)===$expectedLines
                 &&bccomp($totals['direct_total'],$checked['direct_total'],8)===0
-                &&bccomp($totals['options_total'],$checked['options_total'],8)===0,
-                'De nieuwe bewerkbare regels sluiten niet aan op de oorspronkelijke kostensoorten.');
+                &&bccomp($totals['options_total'],$checked['options_total'],8)===0
+                &&bccomp($hours,(string)$candidate['source_totals']['labor_hours'],4)===0
+                &&bccomp($optionHours,(string)$candidate['source_totals']['option_labor_hours'],4)===0,
+                'De nieuwe bewerkbare regels sluiten niet aan op de oorspronkelijke kosten, uren of structuur.');
             $this->db->prepare('UPDATE calculation_versions SET direct_cost=?,sales_price=NULL WHERE id=? AND status=?')
                 ->execute([$totals['direct_total'],$targetVersion,'draft']);
             $after=$audit->state($draft);
