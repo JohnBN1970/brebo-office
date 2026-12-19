@@ -119,5 +119,4 @@ final class OfficeCrmOpportunityProgress
             return $finish(['stage'=>'opportunity','status'=>$label,'automatic'=>true,'calc_draft_id'=>$draft,'quotation_id'=>$quotation,'calc_revision'=>$revision]);
         }
         return $finish(['stage'=>'prospect','status'=>'Intake · calculatie nog niet gestart','automatic'=>true,'calc_draft_id'=>null,'quotation_id'=>null,'calc_revision'=>null]);
-    }
-}}
+    }}
