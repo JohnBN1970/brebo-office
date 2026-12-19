@@ -91,4 +91,20 @@ foreach (['Dank voor uw aanvraag.','Vervanging van de bestaande beglazing.','Pla
 $prose['snapshot']['customer_text']['amount_ex_vat_cents']='999';
 rejects(fn()=>$render->invoke(null,$prose));
 rejects(fn()=>\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::customerText(['scope'=>['invalid']]));
+// VAT from an exactly confirmed external commercial source is rendered without
+// a native percentage approximation; a mismatch must fail before issue.
+$external=$native;
+$external['snapshot']['commercial_breakdown']=[
+    'method'=>'external_confirmed_source','calculation_version'=>3,
+    'amount_ex_vat_cents'=>12500,'sales_price_ex_vat'=>'125.00',
+    'vat_amount'=>'26.25','sale_incl_vat'=>'151.25','source_hash'=>str_repeat('a',64),
+];
+$externalPdf=$render->invoke(null,$external);
+if (!str_contains($externalPdf,'Btw: EUR 26,25')
+    || !str_contains($externalPdf,'Totaal inclusief btw: EUR 151,25')
+    || str_contains($externalPdf,'external_confirmed_source')) {
+    throw new RuntimeException('Confirmed external VAT does not appear exactly in customer PDF.');
+}
+$external['snapshot']['commercial_breakdown']['sale_incl_vat']='151.26';
+rejects(fn()=>$render->invoke(null,$external));
 echo "ISSUED_QUOTATION_PDF_DISPATCH_GUARD=PASS\n";
