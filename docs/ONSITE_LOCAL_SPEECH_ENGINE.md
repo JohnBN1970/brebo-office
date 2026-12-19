@@ -19,7 +19,7 @@ The 3-thread/beam-1 Turbo run was about 64% faster than the earlier full-set Tur
 - The PHP Office-test language worker can call it only when the separate local-speech flag is explicitly enabled and the existing organizational privacy/automatic-processing gates are already satisfied.
 - Each request is HMAC-authenticated with a dedicated 32-byte key, UUID replay protection, strict PCM WAV validation, body limits and a bounded queue.
 - Turbo runs first with beam 1. Large V3 is loaded lazily for low language probability, unsupported language, or construction/measurement content.
-- Any number, measurement term, empty result or model disagreement remains uncertain and requires human review. The second model never silently edits a number.
+- Numeric content, empty results, unsupported language, unavailable second model or model disagreement remain uncertain for human review. Construction terms trigger a second read; only an agreeing, non-numeric result may proceed as a translation proposal under the existing human-review workflow. The second model never silently edits a number.
 - No audio or transcript is written to disk or logged. The service has no DB, document-root, provider-key or external-network access.
 - The local service is capped at 3 CPU cores, 6 GiB memory, low CPU weight and one inference at a time. Large V3 is lazy-loaded; both model weights are read-only.
 - The installer validates the exact tested model.bin SHA-256 values and reuses the benchmark venv's exact package lock.
