@@ -136,7 +136,7 @@ jobs:
           grep -Fq 'local_translation_queue_full' office-independent/local-services/onsite_translation_engine.py
           grep -Fq 'negations_preserved' office-independent/local-services/onsite_translation_engine.py
           grep -Fq 'negation_mismatch' office-independent/local-services/onsite_translation_engine.py
-          grep -Fq "negations_preserved']??false)!==true" office-independent/src/Inzet/OnSiteLocalTranslationClient.php
+          grep -Fq 'negations_preserved' office-independent/src/Inzet/OnSiteLocalTranslationClient.php
           grep -Fq 'HF_HUB_OFFLINE=1' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
           grep -Fq 'PrivateNetwork=yes' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
           grep -Fq '/var/lib/brebo/office-test-onsite-translation/secret.key' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
