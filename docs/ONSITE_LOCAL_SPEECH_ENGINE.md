@@ -6,9 +6,9 @@ The local CPU benchmark used the existing synthetic set (14 recordings) and 70 h
 
 | Model/configuration | Human FLEURS WER | Language detection | Wall time | Median | Peak RSS |
 |---|---:|---:|---:|---:|---:|
-| Turbo, beam 5, 1 CPU thread, earlier pilot | 8.63% | 70/70 | 1,447.71 s | 20.60 s | 1.68 GB |
+| Turbo, beam 5, 2 CPU threads, 100% CPU quota, earlier pilot | 8.63% | 70/70 | 1,447.71 s | 20.60 s | 1.68 GB |
 | Turbo, beam 1, 3 CPU threads | 8.85% | 70/70 | 517.64 s | 7.29 s | 1.68 GB |
-| Large V3, beam 5, 1 CPU thread | 7.68% | 70/70 | 1,685.99 s | 24.04 s | 3.11 GB |
+| Large V3, beam 5, 2 CPU threads, 100% CPU quota | 7.68% | 70/70 | 1,685.99 s | 24.04 s | 3.11 GB |
 
 The 3-thread/beam-1 Turbo run was about 64% faster than the earlier full-set Turbo baseline, with three additional word edits across 1,368 reference words (+0.22 percentage points WER). This is promising for a local first pass, not a production SLA. FLEURS does not validate construction terminology, spoken dimensions, site noise, mobile M4A conversion, or concurrent employee load.
 
