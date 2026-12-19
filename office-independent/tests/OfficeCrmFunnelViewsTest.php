@@ -19,17 +19,17 @@ foreach (['kanban','list','calendar'] as $view) {
 }
 $assert(OfficeCrmFunnel::normalizeView('invalid')==='kanban','invalid view fallback');
 
-$progress=\\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::resolve(['stage'=>'prospect']);
+$progress=\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::resolve(['stage'=>'prospect']);
 $assert($progress['stage']==='prospect' && $progress['status']==='Intake · calculatie nog niet gestart','Deal without calculation remains Intake');
-$progress=\\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::resolve(['stage'=>'prospect','calc_draft_id'=>8,'calc_revision'=>2,'calc_version_status'=>'draft']);
+$progress=\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::resolve(['stage'=>'prospect','calc_draft_id'=>8,'calc_revision'=>2,'calc_version_status'=>'draft']);
 $assert($progress['stage']==='opportunity' && str_contains($progress['status'],'Calculatieconcept'),'First calculation automatically moves Deal to Calculatie');
-$progress=\\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::resolve(['stage'=>'opportunity','calc_draft_id'=>8,'calc_revision'=>2,'calc_version_status'=>'draft','quotation_id'=>14,'quotation_status'=>'draft','quotation_calculation_version'=>2,'quotation_version'=>1]);
+$progress=\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::resolve(['stage'=>'opportunity','calc_draft_id'=>8,'calc_revision'=>2,'calc_version_status'=>'draft','quotation_id'=>14,'quotation_status'=>'draft','quotation_calculation_version'=>2,'quotation_version'=>1]);
 $assert($progress['stage']==='proposal' && str_contains($progress['status'],'Offerteconcept'),'Current quotation automatically moves Deal to Offerte');
-$progress=\\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::resolve(['stage'=>'proposal','calc_draft_id'=>8,'calc_revision'=>3,'quotation_id'=>14,'quotation_status'=>'draft','quotation_calculation_version'=>2]);
+$progress=\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::resolve(['stage'=>'proposal','calc_draft_id'=>8,'calc_revision'=>3,'quotation_id'=>14,'quotation_status'=>'draft','quotation_calculation_version'=>2]);
 $assert($progress['stage']==='opportunity' && str_contains($progress['status'],'offerte sluit niet meer aan'),'New calculation revision returns Deal to Calculatie when quote is stale');
-$progress=\\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::resolve(['stage'=>'proposal','calc_draft_id'=>8,'calc_revision'=>2,'quotation_id'=>14,'quotation_status'=>'sent','quotation_calculation_version'=>2]);
+$progress=\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::resolve(['stage'=>'proposal','calc_draft_id'=>8,'calc_revision'=>2,'quotation_id'=>14,'quotation_status'=>'sent','quotation_calculation_version'=>2]);
 $assert($progress['stage']==='negotiation' && str_contains($progress['status'],'verzonden'),'Sent quotation moves Deal to negotiation');
-$progress=\\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::resolve(['stage'=>'onhold','calc_draft_id'=>8]);
+$progress=\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::resolve(['stage'=>'onhold','calc_draft_id'=>8]);
 $assert($progress['stage']==='onhold' && !$progress['automatic'],'Manual On hold state is preserved');
 
 echo "CRM_FUNNEL_VIEWS_OK\n";
