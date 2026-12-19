@@ -1,7 +1,7 @@
 import unittest
 
 from prepare_translation_benchmark import build_cases
-from run_madlad_local import measurement_signature, number_signature, negation_signature
+from run_madlad_local import measurement_signature, number_signature, negation_signature, negations_preserved
 from score_translation_benchmark import chrf, score
 
 
@@ -102,9 +102,13 @@ class LocalTranslationTests(unittest.TestCase):
                             measurement_signature("3.5 mm"))
 
     def test_negation_signature_detects_instruction_reversal(self):
-        self.assertEqual(negation_signature("niet monteren"), ["niet"])
-        self.assertEqual(negation_signature("do not install"), ["not"])
-        self.assertNotEqual(negation_signature("geen kit gebruiken"), negation_signature("kit gebruiken"))
+        self.assertEqual(negation_signature("niet monteren", "nl"), ["not"])
+        self.assertTrue(negations_preserved("do not install", "niet monteren", "en", "nl"))
+        self.assertFalse(negations_preserved("do not install", "monteren", "en", "nl"))
+        self.assertTrue(negations_preserved("install now", "nu monteren", "en", "nl"))
+        self.assertFalse(negations_preserved("nu monteren", "monteren", "ro", "nl"))
+        self.assertFalse(negations_preserved("do not install", "niet monteren", None, "nl"))
+        self.assertFalse(negations_preserved("install", "niet monteren", "en", "nl"))
 
     def test_score_reports_unit_preservation_separately(self):
         manifest = [{"case_id": "1:pl>nl", "source_language": "pl",
@@ -131,6 +135,8 @@ class LocalTranslationTests(unittest.TestCase):
                       "negations_preserved": False}
         result = score(manifest, {"1:en>nl": prediction})
         self.assertEqual(result["pairs"]["en->nl"]["negation_preservation_rate"], 0)
+        correct = dict(prediction, translation="niet monteren 1200 mm", negations_preserved=True)
+        self.assertEqual(score(manifest, {"1:en>nl": correct})["pairs"]["en->nl"]["negation_preservation_rate"], 1)
         self.assertEqual(result["pairs"]["en->nl"]["measurement_preservation_rate"], 1)
         for invalid in (dict(prediction, negations_preserved=True),
                         {k: v for k, v in prediction.items() if k != "negations_preserved"}):

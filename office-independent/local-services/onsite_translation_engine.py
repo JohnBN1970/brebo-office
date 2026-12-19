@@ -77,19 +77,31 @@ def read_secret(path):
     return secret
 
 
-NEGATION_PATTERNS = (
-    r"\bnot\b", r"\bno\b", r"\bnever\b", r"\bwithout\b",
-    r"\bniet\b", r"\bgeen\b", r"\bnooit\b", r"\bzonder\b",
-    r"\bnie\b", r"\bnigdy\b", r"\bżaden\b", r"\bżadna\b", r"\bżadne\b",
-    r"\bне\b", r"\bні\b", r"\bніколи\b", r"\bжоден\b", r"\bжодна\b",
-    r"\bne\b", r"\bnikdy\b", r"\bžádný\b", r"\bžádná\b",
-    r"\bnu\b", r"\bniciodată\b", r"\bniciun\b", r"\bnicio\b",
-    r"\bdeğil\b", r"\byok\b", r"\basla\b",
-)
-NEGATION_RE = re.compile("|".join(f"(?:{pattern})" for pattern in NEGATION_PATTERNS), re.I)
+# Lexical guard only: it flags missing/changed negation markers; it does not
+# establish semantic equivalence, grammatical scope, or construction safety.
+NEGATION_WORDS = {
+    "en": {"not": "not", "no": "none", "never": "never", "without": "without"},
+    "nl": {"niet": "not", "geen": "none", "nooit": "never", "zonder": "without"},
+    "pl": {"nie": "not", "żaden": "none", "żadna": "none", "żadne": "none", "nigdy": "never", "bez": "without"},
+    "uk": {"не": "not", "ні": "not", "жоден": "none", "жодна": "none", "ніколи": "never", "без": "without"},
+    "cs": {"ne": "not", "žádný": "none", "žádná": "none", "nikdy": "never", "bez": "without"},
+    "ro": {"nu": "not", "niciun": "none", "nicio": "none", "niciodată": "never", "fără": "without"},
+    "tr": {"değil": "not", "yok": "none", "asla": "never", "olmadan": "without"},
+}
 
-def negation_signature(text):
-    return [match.group().casefold() for match in NEGATION_RE.finditer(text)]
+
+def negation_signature(text, language):
+    words = NEGATION_WORDS[language]
+    return [words[word] for word in re.findall(r"\b\w+\b", text.casefold()) if word in words]
+
+
+def negations_preserved(source, translated, source_language, target_language):
+    target = negation_signature(translated, target_language)
+    if source_language is None:
+        # Without a known source language, possible negation needs review;
+        # never infer its meaning solely from an ambiguous multilingual token.
+        return not target and not any(negation_signature(source, lang) for lang in NEGATION_WORDS)
+    return negation_signature(source, source_language) == target
 
 class LocalTranslator:
     def __init__(self, model_dir, threads):
@@ -189,7 +201,7 @@ class RequestServer:
             source = request["source_text"]
             numbers_ok = number_signature(source) == number_signature(translated)
             measures_ok = measurement_signature(source) == measurement_signature(translated)
-            negations_ok = negation_signature(source) == negation_signature(translated)
+            negations_ok = negations_preserved(source, translated, request.get("source_language"), request["target_language"])
             status = "translated" if numbers_ok and measures_ok and negations_ok else "uncertain"
             self._send(conn, {
                 "status": status, "translated_text": translated,

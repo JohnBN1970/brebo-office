@@ -9,7 +9,7 @@ if [[ $# != 1 ]]; then
   exit 2
 fi
 [[ "$(id -u)" -eq 0 ]] || { echo "Run as root"; exit 2; }
-for bin in realpath find stat install cp python3 systemctl getent useradd openssl; do
+for bin in realpath find stat install cp python3 systemctl getent useradd openssl chgrp chmod runuser; do
   command -v "$bin" >/dev/null || { echo "Missing command: $bin"; exit 2; }
 done
 
@@ -74,7 +74,8 @@ if [[ -e "$MODEL/model.bin" ]]; then
 fi
 cp -a --no-preserve=ownership "$SOURCE/." "$MODEL/"
 chown -R root:root "$MODEL"
-chmod -R go-w "$MODEL"
+chgrp -hR "$GROUP" "$MODEL"
+chmod -R g+rX,go-w,o-rwx "$MODEL"
 install -o root -g root -m 0444 office-independent/local-services/onsite_translation_engine.py "$APP/onsite_translation_engine.py"
 
 python3 -m venv "$APP/venv"
@@ -83,6 +84,13 @@ python3 -m venv "$APP/venv"
 "$APP/venv/bin/python" -m pip freeze > "$APP/packages.lock"
 chown root:root "$APP/packages.lock"
 chmod 0444 "$APP/packages.lock"
+# Keep dependencies root-owned and read/execute-only for the service group.
+chgrp -hR "$GROUP" "$APP/venv"
+chmod -R g+rX,go-w,o-rwx "$APP/venv"
+runuser -u "$USER" -g "$GROUP" -- test -x "$APP/venv/bin/python"
+for file in config.json model.bin spiece.model model-source.json; do
+  runuser -u "$USER" -g "$GROUP" -- test -r "$MODEL/$file"
+done
 
 install -d -o root -g root -m 0755 "$DATA"
 if [[ ! -e "$KEY" ]]; then

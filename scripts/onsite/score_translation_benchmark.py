@@ -5,7 +5,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from run_madlad_local import measurement_signature, number_signature, negation_signature
+from run_madlad_local import measurement_signature, number_signature, negations_preserved
 from score_fleurs_benchmark import distance, tokens
 
 
@@ -62,7 +62,7 @@ def score(manifest, predictions):
                 raise ValueError(f"Invalid translation text for {case_id}")
             expected_numbers = number_signature(row["source_text"]) == number_signature(prediction["translation"])
             expected_measurements = measurement_signature(row["source_text"]) == measurement_signature(prediction["translation"])
-            expected_negations = negation_signature(row["source_text"]) == negation_signature(prediction["translation"])
+            expected_negations = negations_preserved(row["source_text"], prediction["translation"], row["source_language"], row["target_language"])
             if prediction.get("numbers_preserved") is not expected_numbers:
                 raise ValueError(f"Number-preservation flag mismatch for {case_id}")
             if prediction.get("measurements_preserved") is not expected_measurements:

@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "local-services"))
 
 from onsite_translation_engine import (
-    RequestServer, measurement_signature, number_signature, negation_signature, negation_signature
+    RequestServer, measurement_signature, number_signature, negation_signature, negations_preserved
 )
 
 
@@ -99,15 +99,14 @@ class LocalTranslationServiceTests(unittest.TestCase):
             measurement_signature("1200 cm")
         )
 
-    def test_negation_preservation_is_required(self):
-        self.assertEqual(negation_signature("niet plaatsen"), ["niet"])
-        self.assertEqual(negation_signature("do not install"), ["not"])
-        self.assertNotEqual(negation_signature("niet plaatsen"), negation_signature("wel plaatsen"))
-
-    def test_negation_preservation_is_required(self):
-        self.assertEqual(negation_signature("niet plaatsen"), ["niet"])
-        self.assertEqual(negation_signature("do not install"), ["not"])
-        self.assertNotEqual(negation_signature("geen kit gebruiken"), negation_signature("kit gebruiken"))
+    def test_negation_preservation_is_language_aware(self):
+        self.assertEqual(negation_signature("niet plaatsen", "nl"), ["not"])
+        self.assertTrue(negations_preserved("do not install", "niet plaatsen", "en", "nl"))
+        self.assertTrue(negations_preserved("nie montować", "niet monteren", "pl", "nl"))
+        self.assertFalse(negations_preserved("nie montować", "monteren", "pl", "nl"))
+        self.assertTrue(negations_preserved("install now", "nu plaatsen", "en", "nl"))
+        self.assertFalse(negations_preserved("nu monta", "monteren", "ro", "nl"))
+        self.assertFalse(negations_preserved("nie montować", "niet monteren", None, "nl"))
 
     def test_private_secret_file_is_required(self):
         os.chmod(self.secret_path, 0o644)

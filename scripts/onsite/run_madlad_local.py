@@ -47,19 +47,31 @@ UNIT_PATTERN = re.compile(
 )
 
 
-NEGATION_PATTERNS = (
-    r"\bnot\b", r"\bno\b", r"\bnever\b", r"\bwithout\b",
-    r"\bniet\b", r"\bgeen\b", r"\bnooit\b", r"\bzonder\b",
-    r"\bnie\b", r"\bnigdy\b", r"\bżaden\b", r"\bżadna\b", r"\bżadne\b",
-    r"\bне\b", r"\bні\b", r"\bніколи\b", r"\bжоден\b", r"\bжодна\b",
-    r"\bne\b", r"\bnikdy\b", r"\bžádný\b", r"\bžádná\b",
-    r"\bnu\b", r"\bniciodată\b", r"\bniciun\b", r"\bnicio\b",
-    r"\bdeğil\b", r"\byok\b", r"\basla\b",
-)
-NEGATION_RE = re.compile("|".join(f"(?:{pattern})" for pattern in NEGATION_PATTERNS), re.I)
+# Lexical guard only: it flags missing/changed negation markers; it does not
+# establish semantic equivalence, grammatical scope, or construction safety.
+NEGATION_WORDS = {
+    "en": {"not": "not", "no": "none", "never": "never", "without": "without"},
+    "nl": {"niet": "not", "geen": "none", "nooit": "never", "zonder": "without"},
+    "pl": {"nie": "not", "żaden": "none", "żadna": "none", "żadne": "none", "nigdy": "never", "bez": "without"},
+    "uk": {"не": "not", "ні": "not", "жоден": "none", "жодна": "none", "ніколи": "never", "без": "without"},
+    "cs": {"ne": "not", "žádný": "none", "žádná": "none", "nikdy": "never", "bez": "without"},
+    "ro": {"nu": "not", "niciun": "none", "nicio": "none", "niciodată": "never", "fără": "without"},
+    "tr": {"değil": "not", "yok": "none", "asla": "never", "olmadan": "without"},
+}
 
-def negation_signature(text):
-    return [match.group().casefold() for match in NEGATION_RE.finditer(text)]
+
+def negation_signature(text, language):
+    words = NEGATION_WORDS[language]
+    return [words[word] for word in re.findall(r"\b\w+\b", text.casefold()) if word in words]
+
+
+def negations_preserved(source, translated, source_language, target_language):
+    target = negation_signature(translated, target_language)
+    if source_language is None:
+        # Without a known source language, possible negation needs review;
+        # never infer its meaning solely from an ambiguous multilingual token.
+        return not target and not any(negation_signature(source, lang) for lang in NEGATION_WORDS)
+    return negation_signature(source, source_language) == target
 
 def measurement_signature(text):
     result = []
@@ -147,7 +159,7 @@ def run(manifest, model_dir, output, threads=2, beam_size=2, limit=None):
                 "source_measurements": measurement_signature(row["source_text"]),
                 "translated_measurements": measurement_signature(translated),
                 "measurements_preserved": measurement_signature(row["source_text"]) == measurement_signature(translated),
-                "negations_preserved": negation_signature(row["source_text"]) == negation_signature(translated),
+                "negations_preserved": negations_preserved(row["source_text"], translated, row["source_language"], row["target_language"]),
                 "model_sha256": model_hash,
                 "model_repo": source["repo"],
                 "model_revision": source["revision"],
