@@ -49,7 +49,15 @@ if ($buildingReady) {
     $q->execute([$operator->operatorId,$operator->operatorId]);$choices=$q->fetchAll(PDO::FETCH_ASSOC);
     $missing=array_diff($linked,array_map('intval',array_column($choices,'id')));
 }
-$next=$item['status']==='open' ? (\Brebo\Office\Crm\OfficeCrmFunnel::NEXT[$item['stage']]??[]) : [];
+$storedStage=(string)$item['stage'];
+$next=$item['status']==='open' ? (\Brebo\Office\Crm\OfficeCrmFunnel::NEXT[$storedStage]??[]) : [];
+if ($method==='GET' && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
+    && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
+    require_once dirname(__DIR__).'/src/Crm/OfficeCrmOpportunityProgress.php';
+    $enriched=\Brebo\Office\Crm\OfficeCrmOpportunityProgress::enrich($db,[$item]);
+    $item=$enriched[0]??$item;
+    if (!empty($item['workflow_auto_stage'])) $next=array_values(array_intersect($next,['onhold','lost']));
+}
 $directEnabled=\Brebo\Office\Intake\OfficeMount::isTest()
     && getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_ENABLED')==='enabled'
     && getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_SCHEMA_VERIFIED')==='enabled';
@@ -772,6 +780,7 @@ require_once dirname(__DIR__).'/src/Intake/OfficePhaseChevronView.php';
 $dealPhases=[];
 foreach (['prospect','opportunity','proposal','negotiation','onhold','won','lost'] as $phase) $dealPhases[$phase]=\Brebo\Office\Crm\OfficeCrmFunnel::label($phase);
 echo \Brebo\Office\Intake\OfficePhaseChevronView::render($dealPhases,(string)$item['stage'],'Dealfasen');
+if (!empty($item['workflow_status'])) echo '<p class="crm-progress-status" role="status"><strong>Actuele voortgang:</strong> '.$h($item['workflow_status']).' <span>· Fase volgt automatisch uit calculatie en offerte.</span></p>';
 echo '<div class="metrics"><div><small>Status</small><strong>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</strong></div><div><small>Dataversie</small><strong>'.(int)$item['revision'].'</strong></div></div><nav class="tabs" aria-label="Dealwerkruimte">';
 foreach ($tabs as $key=>$label) echo '<a href="'.$h($dealUrl.'&tab='.$key).'"'.($tab===$key?' class="active" aria-current="page"':'').'>'.$h($label).'</a>';
 echo '</nav></header><section class="workspace-body">';
