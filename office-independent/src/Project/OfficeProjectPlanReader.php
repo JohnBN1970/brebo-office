@@ -114,6 +114,12 @@ final class OfficeProjectPlanReader {
     foreach($items as $item) {
       $status=(string)($item['status']??'');
       if($status==='cancelled')continue;
+      $scheduledEnd=self::dateTime($item['ends_at']??null);
+      if($status!=='done'&&$scheduledEnd!==null&&$now>$scheduledEnd)$overdue=true;
+    }
+    foreach($items as $item) {
+      $status=(string)($item['status']??'');
+      if($status==='cancelled')continue;
       if(!in_array($status,['planned','ready','in_progress','done'],true))return ['available'=>false,'color'=>'gray','reason'=>'Niet alle werkpakketten zijn vastgesteld'];
       $start=self::dateTime($item['starts_at']??null);
       $end=self::dateTime($item['ends_at']??null);
