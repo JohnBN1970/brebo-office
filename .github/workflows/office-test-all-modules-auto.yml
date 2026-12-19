@@ -936,58 +936,9 @@ jobs:
           echo "ACCOUNTING_ACCEPTANCE_WORKER_DEPLOYED=1"
       - name: Read back and verify the saved test invoice
         env:
-          WORKER_URL: ${{ steps.deploy.outputs.worker_url }}
+          BREBO_ACCOUNTING_ACCEPTANCE_URL: ${{ steps.deploy.outputs.worker_url }}
+          BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET: ${{ env.BREBO_SHARED_SECRET }}
         shell: bash
         run: |
           set -euo pipefail
-          node --input-type=module <<'NODE'
-          import { createHash, createHmac, randomUUID } from "node:crypto";
-          const baseUrl = process.env.WORKER_URL.replace(/\/$/, "");
-          const path = "/v1/accounting/provider/snapshot";
-          const timestamp = Math.floor(Date.now() / 1000).toString();
-          const requestId = randomUUID();
-          const bodyHash = createHash("sha256").update("").digest("hex");
-          const canonical = ["GET", path, bodyHash, timestamp, requestId].join("\\n");
-          const signature = createHmac("sha256", process.env.BREBO_SHARED_SECRET).update(canonical).digest("hex");
-          const response = await fetch(baseUrl + path, { headers: {
-            "X-BREBO-Request-Id": requestId,
-            "X-BREBO-Timestamp": timestamp,
-            "X-BREBO-Signature": `v1=${signature}`,
-            "Accept": "application/json",
-          }});
-          const payload = await response.json().catch(() => null);
-          if (!response.ok || payload?.status !== "ok" || payload?.provider !== "moneybird") {
-            throw new Error(`Read-only accounting snapshot failed: HTTP ${response.status}`);
-          }
-          const invoice = (payload.purchase_invoices ?? []).find(row => row.reference === "TEST-2026-001");
-          if (!invoice) throw new Error("TEST-2026-001 was not found in the Moneybird read-only snapshot.");
-          const net = Number(invoice.totals?.net);
-          const gross = Number(invoice.totals?.gross);
-          if (!Number.isFinite(net) || !Number.isFinite(gross) || Math.abs(net - 130) > 0.001 || Math.abs(gross - 157.3) > 0.001) {
-            throw new Error("Invoice totals do not match the synthetic source document.");
-          }
-          if (!Array.isArray(invoice.lines) || invoice.lines.length !== 2) throw new Error("Expected exactly two recognized invoice lines.");
-          const amounts = invoice.lines.map(line => Number(line.net_amount)).sort((a,b) => a-b);
-          if (amounts.some(value => !Number.isFinite(value)) || Math.abs(amounts[0] - 30) > 0.001 || Math.abs(amounts[1] - 100) > 0.001) {
-            throw new Error("Recognized invoice line amounts do not match the source document.");
-          }
-          const taxRates = new Map((payload.tax_rates ?? []).map(rate => [String(rate.provider_tax_rate_id), Number(rate.percentage)]));
-          const ledgerIds = new Set((payload.ledger_accounts ?? []).map(account => String(account.provider_account_id)));
-          for (const line of invoice.lines) {
-            const taxId = String(line.tax_rate_id ?? "");
-            const percentage = taxRates.get(taxId);
-            if (!taxId || percentage === undefined || !Number.isFinite(percentage) || Math.abs(percentage - 21) > 0.001) {
-              throw new Error("An invoice line has no resolvable matching 21% VAT rate.");
-            }
-            const ledgerId = String(line.ledger_account_id ?? "");
-            if (!ledgerId || !ledgerIds.has(ledgerId)) throw new Error("An invoice line has no matching Moneybird ledger account.");
-          }
-          console.log("MONEYBIRD_READ_ONLY_SNAPSHOT=PASS");
-          console.log("TEST_INVOICE_REFERENCE=TEST-2026-001");
-          console.log("INVOICE_LINES=2");
-          console.log("NET_TOTAL=130.00");
-          console.log("VAT_TOTAL=27.30");
-          console.log("GROSS_TOTAL=157.30");
-          console.log("VAT_AND_LEDGER_MAPPINGS=PASS");
-          NODE
-
+          node scripts/accounting-acceptance-probe.mjs
