@@ -1,0 +1,398 @@
+<?php
+declare(strict_types=1);
+
+namespace Brebo\Office\Calculation;
+
+use DomainException;
+use PDO;
+use Throwable;
+
+require_once __DIR__.'/OfficeCalcVersionSelection.php';
+require_once __DIR__.'/OfficeCalcExternalImportPreflight.php';
+require_once __DIR__.'/OfficeCalcDraftCollaboration.php';
+require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
+require_once __DIR__.'/OfficeCalcHeadingRepository.php';
+require_once __DIR__.'/OfficeCalcLineRules.php';
+require_once __DIR__.'/../Approval/OfficeTestSiteAdministratorAccess.php';
+
+/**
+ * Explicitly copy one immutable .calc source revision into a new editable
+ * native Office version. The original source version, quote bindings and
+ * private source package remain unchanged. No project or budget handoff.
+ */
+final class OfficeCalcExternalRevisionPromoter
+{
+    private const SOURCE_KEY = '_office_external_source_v1';
+
+    public function __construct(private readonly PDO $db) {}
+
+    private function require(bool $valid,string $reason):void
+    {
+        if(!$valid)throw new DomainException($reason);
+    }
+
+    private function assertTest():void
+    {
+        $this->require((PHP_SAPI==='cli'||(getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')==='enabled'
+                &&getenv('OFFICE_TEST_CALC_EXTERNAL_PREVIEW_ENABLED')==='enabled'))
+            &&getenv('OFFICE_BASE_PATH')==='/office-test'
+            &&getenv('OFFICE_TEST_CALC_EXTERNAL_HISTORY_ENABLED')==='enabled'
+            &&getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')==='enabled'
+            &&getenv('OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED')==='enabled'
+            &&getenv('OFFICE_CALC_DRAFT_COLLABORATION_ENABLED')==='enabled'
+            &&getenv('OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED')==='enabled'
+            &&getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled'
+            &&getenv('OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED')==='enabled'
+            &&getenv('OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED')==='enabled'
+            &&getenv('OFFICE_CALC_LABOR_SCHEMA_VERIFIED')==='enabled'
+            &&extension_loaded('bcmath'),'Omzetten naar een native revisie is nog niet vrijgegeven.');
+        $driver=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME);
+        if($driver==='mysql'){
+            $this->require(in_array($this->db->query('SELECT DATABASE()')->fetchColumn(),
+                ['brebo_office_test','u213420663_office_test','calc_workbench_ci'],true),
+                'Geïsoleerde Office-testdatabase vereist.');
+        }elseif($driver==='sqlite'){
+            $dbs=$this->db->query('PRAGMA database_list')->fetchAll(PDO::FETCH_ASSOC);
+            $this->require(count($dbs)===1&&$dbs[0]['name']==='main'&&$dbs[0]['file']==='',
+                'Alleen een in-memory testfixture is toegestaan.');
+        }else throw new DomainException('Testdatabase vereist.');
+    }
+
+    private static function commercial(array $candidate,array $checked):string
+    {
+        $tail=$candidate['source_commercial_evidence']??null;
+        if(!is_array($tail)||($tail['contract']??null)!=='office-calc-access-commercial-evidence-v1'
+            ||($tail['source_sha256']??null)!==$checked['source_sha256']
+            ||($tail['source_commercial_trace_reconciled']??null)!==true
+            ||!is_array($tail['tail_rows']??null)||!array_is_list($tail['tail_rows'])
+            ||count($tail['tail_rows'])<6||count($tail['tail_rows'])>1000)
+            throw new DomainException('De oorspronkelijke commerciële bronstaart ontbreekt.');
+        foreach(['native_commercial_binding_verified','source_identity_verified','canonical_import_performed','import_approved'] as $key)
+            if(($tail[$key]??null)!==false)throw new DomainException('Onjuiste commerciële bronreview.');
+        foreach(['direct_source_decimal'=>24,'sale_ex_vat_display'=>2,'vat_display'=>2,'sale_incl_vat_display'=>2] as $key=>$scale){
+            $value=$tail[$key]??null;
+            if(!is_string($value)||!preg_match('/^(?:0|[1-9][0-9]{0,13})(?:\.[0-9]{1,'.$scale.'})?$/D',$value))
+                throw new DomainException('Ongeldige oorspronkelijke commerciële waarde.');
+        }
+        if(bccomp($tail['direct_source_decimal'],$checked['direct_total'],24)!==0
+            ||bccomp(bcadd($tail['sale_ex_vat_display'],$tail['vat_display'],2),$tail['sale_incl_vat_display'],2)!==0
+            ||bccomp($tail['sale_ex_vat_display'],'0',2)<=0
+            ||bccomp($tail['sale_ex_vat_display'],'9999999999.99',2)>0)
+            throw new DomainException('Commerciële bronbedragen sluiten niet aan.');
+        $json=json_encode($tail,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+        if(strlen($json)>2000000)throw new DomainException('De commerciële bronstaart is te groot.');
+        return $json;
+    }
+
+    private function tableColumns(string $table):array
+    {
+        if(!in_array($table,['calculation_lines'],true))throw new DomainException('Ongeldige doeltabel.');
+        if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){
+            $q=$this->db->query('PRAGMA table_info('.$table.')');
+            return array_fill_keys(array_column($q->fetchAll(PDO::FETCH_ASSOC),'name'),true);
+        }
+        $q=$this->db->prepare('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
+        $q->execute([$table]);
+        return array_fill_keys($q->fetchAll(PDO::FETCH_COLUMN),true);
+    }
+
+    private function insertLine(int $version,array $values,array $columns):int
+    {
+        $required=['version_id','parent_id','sort_order','line_type','code','description','unit','quantity',
+            'labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost','source_details'];
+        foreach($required as $field)if(!array_key_exists($field,$columns))throw new DomainException('Native Calc-kolom ontbreekt: '.$field.'.');
+        $values['version_id']=$version;
+        $insert=[];
+        foreach($values as $key=>$value)if(isset($columns[$key])&&$key!=='id')$insert[$key]=$value;
+        foreach($required as $field)if(!array_key_exists($field,$insert))throw new DomainException('Native Calc-veld ontbreekt: '.$field.'.');
+        $names=array_keys($insert);
+        $quoted=array_map(static fn(string $name):string=>chr(96).$name.chr(96),$names);
+        $sql='INSERT INTO calculation_lines('.implode(',',$quoted).') VALUES('.implode(',',array_fill(0,count($names),'?')).')';
+        $q=$this->db->prepare($sql);$q->execute(array_values($insert));
+        $id=(int)$this->db->lastInsertId();
+        if($id<1)throw new DomainException('Native calculatieregel kon niet worden aangemaakt.');
+        return $id;
+    }
+
+    private function linePrefix(array $row):string
+    {
+        foreach(['labour_unit_cost'=>'L','material_unit_cost'=>'M','equipment_unit_cost'=>'E',
+            'subcontracting_unit_cost'=>'S','other_unit_cost'=>'O'] as $field=>$prefix){
+            if(bccomp((string)($row[$field]??'0'),'0',4)>0)return $prefix;
+        }
+        return 'M';
+    }
+
+    private function sourceDetails(array $row,array $record,int $ordinal,string $sourceSha,int $sourceVersion):string
+    {
+        $details=json_decode((string)($row['source_details']??''),true,32,JSON_THROW_ON_ERROR);
+        if(!is_array($details)||!is_array($details[OfficeCalcLineRules::KEY]??null))
+            throw new DomainException('De oorspronkelijke regelinstellingen zijn niet volledig.');
+        $details[self::SOURCE_KEY]=[
+            'source_sha256'=>$sourceSha,'source_version_id'=>$sourceVersion,'source_ordinal'=>$ordinal,
+            'source_rectype'=>(string)($record['rectype']??'0'),
+            'source_group'=>(string)($record['groep']??''),
+            'source_paragraph'=>(string)($record['paragraaf']??''),
+            'source_position'=>(string)($record['volgnr']??''),
+            'source_tabs'=>(string)($record['tabs']??''),
+            'source_code'=>(string)($record['stuurcode']??''),
+            'memo'=>(string)($record['memotekst']??''),
+        ];
+        $json=json_encode($details,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+        if(strlen($json)>65000)throw new DomainException('De bronnotitie is te groot voor de bewerkbare calculatieregel.');
+        return $json;
+    }
+
+    private function noteDetails(array $record,int $ordinal,string $sourceSha,int $sourceVersion):string
+    {
+        $details=[
+            OfficeCalcLineRules::KEY=>['type'=>'note','vat_percent'=>'21.00'],
+            self::SOURCE_KEY=>[
+                'source_sha256'=>$sourceSha,'source_version_id'=>$sourceVersion,'source_ordinal'=>$ordinal,
+                'source_rectype'=>(string)($record['rectype']??'0'),
+                'source_group'=>(string)($record['groep']??''),
+                'source_paragraph'=>(string)($record['paragraaf']??''),
+                'source_position'=>(string)($record['volgnr']??''),
+                'source_tabs'=>(string)($record['tabs']??''),
+                'source_code'=>(string)($record['stuurcode']??''),
+                'memo'=>(string)($record['memotekst']??''),
+            ],
+        ];
+        $json=json_encode($details,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+        if(strlen($json)>65000)throw new DomainException('De bronnotitie is te groot voor de bewerkbare calculatie.');
+        return $json;
+    }
+
+    private function verifyRows(array $candidate,array $rows,array $version,array $source):void
+    {
+        if(count($rows)!==count($candidate['pairs']))throw new DomainException('Het aantal oorspronkelijke financiële regels wijkt af.');
+        foreach($candidate['pairs'] as $index=>$pair){
+            $row=$rows[$index];$original=$pair['row'];
+            $prefix=bccomp((string)$original['labour_unit_cost'],'0',4)>0?'L':'M';
+            if((int)$row['sort_order']!==$index+1||$row['line_type']!=='item'
+                ||$row['code']!==$prefix.':ext-'.($index+1)
+                ||$row['description']!==$original['description']||$row['unit']!==$original['unit']
+                ||$row['source_details']!==$original['source_details'])
+                throw new DomainException('De oorspronkelijke financiële bronregel is gewijzigd.');
+            foreach(['quantity','labour_unit_cost','material_unit_cost','equipment_unit_cost',
+                'subcontracting_unit_cost','other_unit_cost','calc_labor_norm','calc_labor_hours',
+                'calc_labor_hourly_rate'] as $field){
+                if(array_key_exists($field,$original)){
+                    if($original[$field]===null){
+                        if($row[$field]!==null)throw new DomainException('De oorspronkelijke financiële bron-nullwaarde is gewijzigd: '.$field.'.');
+                    }elseif($row[$field]===null||bccomp((string)$row[$field],(string)$original[$field],24)!==0){
+                        throw new DomainException('De oorspronkelijke financiële bronwaarde is gewijzigd: '.$field.'.');
+                    }
+                }
+            }
+        }
+        if((int)$version['calculation_id']!==(int)$source['calculation_id']
+            ||bccomp((string)$version['direct_cost'],(string)$candidate['source_totals']['direct_total'],8)!==0
+            ||bccomp((string)$version['sales_price'],(string)$candidate['source_commercial_evidence']['sale_ex_vat_display'],2)!==0)
+            throw new DomainException('De geselecteerde bronrevisie is niet meer exact.');
+        if($version['status']===OfficeCalcVersionSelection::EXTERNAL_CONFIRMED){
+            $hash=hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+            if(!is_string($source['confirmed_rows_sha256']??null)||!hash_equals($source['confirmed_rows_sha256'],$hash))
+                throw new DomainException('De bevestigde bronregels zijn gewijzigd.');
+        }
+    }
+
+    private function wasPromoted(int $draft,int $sourceVersion,string $sourceSha):bool
+    {
+        $q=$this->db->prepare('SELECT after_json FROM office_calc_crm_draft_changes WHERE draft_id=? AND event_kind=? ORDER BY id DESC');
+        $q->execute([$draft,'revision_saved']);
+        foreach($q->fetchAll(PDO::FETCH_COLUMN) as $raw){
+            $event=json_decode((string)$raw,true);
+            $binding=$event['external_promotion']??null;
+            if(is_array($binding)&&(int)($binding['source_version_id']??0)===$sourceVersion
+                &&($binding['source_sha256']??null)===$sourceSha)return true;
+        }
+        return false;
+    }
+
+    public function promote(int $draft,int $actor,int $sourceVersion,string $expectedRevision,
+        callable $rights,\Brebo\Office\Documents\OfficeArchiveUpload $uploads):array
+    {
+        $this->assertTest();
+        if(min($draft,$actor,$sourceVersion)<1||$this->db->inTransaction())
+            throw new DomainException('Ongeldige bronrevisieomzetting.');
+        $this->db->beginTransaction();
+        try{
+            $lock=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+            $q=$this->db->prepare('SELECT d.id,d.opportunity_id,d.project_id,d.calculation_id,c.id AS native_id,c.status AS calculation_status
+                FROM office_calc_crm_drafts d JOIN office_calc_calculations oc ON oc.id=d.calculation_id
+                JOIN calculations c ON c.office_calculation_id=oc.id
+                WHERE d.id=?'.$lock);
+            $q->execute([$draft]);$identity=$q->fetch(PDO::FETCH_ASSOC);
+            $this->require(is_array($identity)&&(int)$identity['native_id']>0&&$identity['project_id']===null
+                &&$identity['calculation_status']==='draft','Alleen een niet-overgedragen Deal-calculatie kan worden omgezet.');
+            (new OfficeCalcCrmDraftAccess($this->db))->assertCanManage($actor,$draft,$rights);
+            $audit=new OfficeCalcDraftCollaboration($this->db);
+            $this->require($audit->canEdit($actor,$draft)
+                &&(new \Brebo\Office\Approval\OfficeTestSiteAdministratorAccess($this->db))->isAuthorized((string)$actor,true),
+                'Bestaande beheer- en calculatierechten zijn vereist.');
+            $before=$audit->state($draft);$audit->expect($expectedRevision,$before);
+            $native=(int)$identity['native_id'];
+            $current=$before['version']??null;
+            $this->require(is_array($current)&&$current['status']===OfficeCalcVersionSelection::EXTERNAL_CONFIRMED,
+                'De actieve versie is geen bevestigde externe bronbasis; maak geen parallelle revisie.');
+            $q=$this->db->prepare('SELECT s.*,v.version_no,v.status AS version_status,v.direct_cost,v.sales_price
+                FROM office_calc_external_version_sources s JOIN calculation_versions v
+                  ON v.id=s.version_id AND v.calculation_id=s.calculation_id
+                WHERE s.version_id=? AND s.calculation_id=?'.$lock);
+            $q->execute([$sourceVersion,$native]);$source=$q->fetch(PDO::FETCH_ASSOC);
+            $this->require(is_array($source)&&in_array($source['version_status'],
+                [OfficeCalcVersionSelection::EXTERNAL_HISTORY,OfficeCalcVersionSelection::EXTERNAL_CONFIRMED],true),
+                'De gekozen bronrevisie hoort niet bij deze Deal-calculatie.');
+            $this->require((int)$source['reviewed_by']===$actor
+                &&($source['confirmed_by']===null||(int)$source['confirmed_by']===$actor),
+                'Alleen de oorspronkelijke bronbeoordelaar kan deze bronstructuur omzetten.');
+            $this->require(!$this->wasPromoted($draft,$sourceVersion,(string)$source['source_sha256']),
+                'Deze bronrevisie is al omgezet naar een bewerkbare native revisie.');
+            $review=$uploads->readCalcConfirmation((string)$actor,(int)$identity['opportunity_id'],(string)$source['review_sha256']);
+            $this->require(is_array($review)&&($review['draft_id']??null)===$draft
+                &&($review['native_calculation_id']??null)===$native
+                &&($review['reviewed_by']??null)===$actor&&($review['source_retained']??null)===true
+                &&($review['source_manifest_sha256']??null)===$source['source_manifest_sha256']
+                &&($review['revision']['modified_at_utc']??null)===$source['modified_at_utc']
+                &&($review['revision']['modified_origin']??null)===$source['modified_origin'],
+                'De oorspronkelijke, hashgebonden bronreview is niet beschikbaar.');
+            $structured=($review['contract']??null)==='office-calc-confirmed-external-structure-archive-v1';
+            $candidate=$structured?($review['structure_evidence']['native_candidate']??null):($review['candidate']??null);
+            $this->require(is_array($candidate),'De bron bevat geen bevestigde native kandidaatgegevens.');
+            if($structured){
+                $this->require(($review['mapping_complete']??null)===false
+                    &&($review['archive_only']??null)===true&&($review['structure_archive_confirmed']??null)===true
+                    &&($review['structure_evidence']['source_manifest_sha256']??null)===$source['source_manifest_sha256'],
+                    'De volledige bronstructuur is niet expliciet bevestigd.');
+                OfficeCalcExternalImportPreflight::reviewStructure($review['structure_evidence']);
+            }else{
+                $this->require(($review['contract']??null)==='office-calc-confirmed-external-review-v1'
+                    &&($review['mapping_complete']??null)===true
+                    &&($candidate['unprojected_data_ordinals']??null)===[],'De bron bevat niet alle financiële regels.');
+            }
+            $checked=OfficeCalcExternalImportPreflight::review($candidate['source_sha256'],$candidate['mapping_version'],
+                $candidate['pairs'],$candidate['source_totals']);
+            $this->require($checked['source_sha256']===$source['source_sha256']
+                &&$checked['mapping_version']===$source['mapping_version']
+                &&($review['revision']['source_sha256']??null)===$source['source_sha256']
+                &&($review['revision']['calculation_id']??null)===$native,
+                'De geselecteerde bronrevisie is niet aan deze calculatie gebonden.');
+            $commercialJson=self::commercial($candidate,$checked);
+            $this->require(hash_equals((string)$source['commercial_sha256'],hash('sha256',(string)$source['commercial_json']))
+                &&hash_equals((string)$source['commercial_sha256'],hash('sha256',$commercialJson))
+                &&hash_equals((string)$source['commercial_json'],$commercialJson),
+                'De oorspronkelijke commerciële bronwaarden zijn gewijzigd.');
+            $q=$this->db->prepare('SELECT * FROM calculation_versions WHERE id=? AND calculation_id=?');
+            $q->execute([$sourceVersion,$native]);$sourceVersionRow=$q->fetch(PDO::FETCH_ASSOC);
+            $q=$this->db->prepare('SELECT * FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');
+            $q->execute([$sourceVersion]);$sourceRows=$q->fetchAll(PDO::FETCH_ASSOC);
+            $this->require(is_array($sourceVersionRow),'De oorspronkelijke native bronversie ontbreekt.');
+            $this->verifyRows($candidate,$sourceRows,$sourceVersionRow,$source);
+            $pairByOrdinal=[];$storedByOrdinal=[];
+            foreach($candidate['pairs'] as $index=>$pair){
+                $ordinal=$structured?(int)substr((string)$pair['source_key'],5):($index+1);
+                $pairByOrdinal[$ordinal]=$pair;
+                $storedByOrdinal[$ordinal]=$sourceRows[$index];
+            }
+            $number=OfficeCalcVersionSelection::nextNumber($this->db,$native);
+            $q=$this->db->prepare("INSERT INTO calculation_versions(calculation_id,version_no,status,direct_cost,sales_price)
+                VALUES(?,?,'draft',?,NULL)");
+            $q->execute([$native,$number,$checked['direct_total']]);$targetVersion=(int)$this->db->lastInsertId();
+            $this->require($targetVersion>0,'Nieuwe native revisie kon niet worden aangemaakt.');
+            $columns=$this->tableColumns('calculation_lines');
+            $headingRepository=new OfficeCalcHeadingRepository($this->db);
+            $headingByOrdinal=[];$headingCount=0;$noteCount=0;$lineCount=0;$insertedRows=[];
+            if($structured){
+                $evidence=$review['structure_evidence'];$records=$evidence['records'];$rawRecords=$evidence['source_records'];
+                foreach($records as $link){
+                    $ordinal=(int)$link['ordinal'];$record=$rawRecords[$ordinal-1];$kind=$link['kind'];
+                    if($kind==='group_candidate'||$kind==='paragraph_candidate'){
+                        $code=$kind==='group_candidate'?'G-'.$ordinal:'P-'.$ordinal;
+                        $sourceCode=$kind==='group_candidate'?(string)$record['groep']:(string)$record['paragraaf'];
+                        $label=$kind==='group_candidate'?'Hoofdstuk ':'Paragraaf ';
+                        $description=trim((string)($record['omschrijving']??''));
+                        $title=$label.$sourceCode.($description!==''?' · '.$description:'');
+                        if(mb_strlen($title)>200)throw new DomainException('Een hoofdstuk- of paragraaftitel is langer dan de native limiet van 200 tekens.');
+                        $parent=null;
+                        if($kind==='paragraph_candidate'){
+                            $parentOrdinal=(int)$link['parent_ordinal'];
+                            $parent=$headingByOrdinal[$parentOrdinal]??null;
+                            if(!is_int($parent))throw new DomainException('De bovenliggende hoofdstukgroep ontbreekt.');
+                        }
+                        $headingByOrdinal[$ordinal]=$headingRepository->add($targetVersion,'free',$code,$title,$ordinal*10,$parent);
+                        ++$headingCount;
+                    }elseif($kind==='priced_leaf'){
+                        $pair=$pairByOrdinal[$ordinal]??null;$row=$storedByOrdinal[$ordinal]??null;
+                        if(!is_array($pair)||!is_array($row))throw new DomainException('Een geprijsde bronregel ontbreekt.');
+                        $row['id']=null;$row['version_id']=$targetVersion;$row['parent_id']=null;
+                        $row['sort_order']=$ordinal*10;$row['code']=$this->linePrefix($row).':ext-'.$ordinal;
+                        $row['source_details']=$this->sourceDetails($row,$record,$ordinal,(string)$source['source_sha256'],$sourceVersion);
+                        $lineId=$this->insertLine($targetVersion,$row,$columns);
+                        $parentOrdinal=(int)$link['parent_ordinal'];$parent=$headingByOrdinal[$parentOrdinal]??null;
+                        if(!is_int($parent))throw new DomainException('Een bronregel heeft geen eindparagraaf.');
+                        $headingRepository->assign($targetVersion,$parent,$lineId);
+                        $saved=$row;$saved['id']=$lineId;$saved['version_id']=$targetVersion;$insertedRows[]=$saved;
+                        ++$lineCount;
+                    }elseif($kind==='nonfinancial_leaf_candidate'){
+                        $description=trim((string)($record['omschrijving']??''));
+                        $memo=(string)($record['memotekst']??'');
+                        if($description===''&&$memo!=='')$description=$memo;
+                        if($description==='')$description='Bronnotitie '.$ordinal;
+                        if(mb_strlen($description)>500)throw new DomainException('Een brontekstregel is langer dan de native omschrijvingslimiet van 500 tekens.');
+                        $row=['parent_id'=>null,'sort_order'=>$ordinal*10,'line_type'=>'item','code'=>'M:ext-'.$ordinal,
+                            'description'=>$description,'unit'=>trim((string)($record['eenheid']??''))?:'st','quantity'=>'1.0000',
+                            'labour_unit_cost'=>'0.0000','material_unit_cost'=>'0.0000','equipment_unit_cost'=>'0.0000',
+                            'subcontracting_unit_cost'=>'0.0000','other_unit_cost'=>'0.0000','calc_labor_norm'=>null,
+                            'calc_labor_hours'=>null,'calc_labor_hourly_rate'=>null,'calc_labor_driver'=>null,
+                            'source_details'=>$this->noteDetails($record,$ordinal,(string)$source['source_sha256'],$sourceVersion)];
+                        $lineId=$this->insertLine($targetVersion,$row,$columns);
+                        $parentOrdinal=(int)$link['parent_ordinal'];$parent=$headingByOrdinal[$parentOrdinal]??null;
+                        if(!is_int($parent))throw new DomainException('Een bronnotitie heeft geen eindparagraaf.');
+                        $headingRepository->assign($targetVersion,$parent,$lineId);
+                        $row['id']=$lineId;$row['version_id']=$targetVersion;$insertedRows[]=$row;
+                        ++$noteCount;++$lineCount;
+                    }
+                    // Closure records are source end markers. The exact original
+                    // record remains in the immutable private archive; no priced
+                    // or editable row is invented for a structural terminator.
+                }
+            }else{
+                foreach($candidate['pairs'] as $index=>$pair){
+                    $ordinal=$index+1;$row=$sourceRows[$index];
+                    $row['id']=null;$row['version_id']=$targetVersion;$row['parent_id']=null;
+                    $row['sort_order']=$ordinal*10;$row['code']=$this->linePrefix($row).':ext-'.$ordinal;
+                    $record=['rectype'=>'0','groep'=>'','paragraaf'=>'','volgnr'=>(string)$ordinal,'tabs'=>'0'];
+                    $row['source_details']=$this->sourceDetails($row,$record,$ordinal,(string)$source['source_sha256'],$sourceVersion);
+                    $lineId=$this->insertLine($targetVersion,$row,$columns);
+                    $row['id']=$lineId;$row['version_id']=$targetVersion;$insertedRows[]=$row;
+                    ++$lineCount;
+                }
+            }
+            $q=$this->db->prepare('SELECT * FROM calculation_lines WHERE version_id=? ORDER BY sort_order,id');
+            $q->execute([$targetVersion]);$newRows=$q->fetchAll(PDO::FETCH_ASSOC);
+            $totals=OfficeCalcLineRules::summarize($newRows);
+            $this->require($lineCount===count($newRows)
+                &&bccomp($totals['direct_total'],$checked['direct_total'],8)===0
+                &&bccomp($totals['options_total'],$checked['options_total'],8)===0,
+                'De nieuwe bewerkbare regels sluiten niet aan op de oorspronkelijke kostensoorten.');
+            $this->db->prepare('UPDATE calculation_versions SET direct_cost=?,sales_price=NULL WHERE id=? AND status=?')
+                ->execute([$totals['direct_total'],$targetVersion,'draft']);
+            $after=$audit->state($draft);
+            $after['external_promotion']=['source_version_id'=>$sourceVersion,'source_version_no'=>(int)$source['version_no'],
+                'source_sha256'=>$source['source_sha256'],'source_manifest_sha256'=>$source['source_manifest_sha256'],
+                'review_sha256'=>$source['review_sha256'],'source_modified_at_utc'=>$source['modified_at_utc'],
+                'native_version_id'=>$targetVersion,'native_version_no'=>$number,'line_count'=>$lineCount,
+                'heading_count'=>$headingCount,'note_count'=>$noteCount,'commercial_sale_price_copied'=>false];
+            $audit->record($draft,$actor,'revision_saved','Externe .calc-bron expliciet omgezet naar een nieuwe bewerkbare native revisie; bronrevisie en bestaande offerte behouden',$before,$after);
+            $this->db->commit();
+            return ['status'=>'native_revision_created','draft_id'=>$draft,'version_id'=>$targetVersion,
+                'version_no'=>$number,'source_version_id'=>$sourceVersion,'line_count'=>$lineCount,
+                'heading_count'=>$headingCount,'note_count'=>$noteCount,'active_version_changed'=>true,
+                'commercial_sale_price_copied'=>false];
+        }catch(Throwable $error){
+            if($this->db->inTransaction())$this->db->rollBack();
+            throw $error;
+        }
+    }
+}
