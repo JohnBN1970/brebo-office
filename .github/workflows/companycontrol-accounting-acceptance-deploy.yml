@@ -1,0 +1,122 @@
+name: Deploy CompanyControl accounting acceptance worker
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: companycontrol-accounting-acceptance
+  cancel-in-progress: false
+
+jobs:
+  deploy-and-prove:
+    name: Deploy isolated read-only worker and verify TEST-2026-001
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: integration-api
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCOUNTING_ACCEPTANCE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      MONEYBIRD_ACCESS_TOKEN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ACCESS_TOKEN }}
+      MONEYBIRD_ADMINISTRATION_ID: ${{ secrets.MONEYBIRD_ACCEPTANCE_ADMINISTRATION_ID }}
+      BREBO_SHARED_SECRET: ${{ secrets.BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate isolated credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID MONEYBIRD_ACCESS_TOKEN MONEYBIRD_ADMINISTRATION_ID BREBO_SHARED_SECRET; do
+            [[ -n "${!name:-}" ]] || { echo "::error::Missing required secret: $name"; exit 2; }
+          done
+          [[ "$MONEYBIRD_ADMINISTRATION_ID" =~ ^[0-9]+$ ]]
+          [[ "$BREBO_SHARED_SECRET" =~ ^.{24,}$ ]]
+          echo "ACCEPTANCE_CREDENTIALS_PRESENT=1"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: integration-api/package-lock.json
+
+      - name: Install locked dependencies and test
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
+      - name: Deploy dedicated read-only acceptance worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --config wrangler.accounting-acceptance.jsonc --var "MONEYBIRD_ADMINISTRATION_ID:$MONEYBIRD_ADMINISTRATION_ID"
+          printf '%s' "$MONEYBIRD_ACCESS_TOKEN" | npx wrangler secret put MONEYBIRD_ACCESS_TOKEN --config wrangler.accounting-acceptance.jsonc
+          printf '%s' "$BREBO_SHARED_SECRET" | npx wrangler secret put BREBO_SHARED_SECRET --config wrangler.accounting-acceptance.jsonc
+          echo "ACCOUNTING_ACCEPTANCE_WORKER_DEPLOYED=1"
+
+      - name: Read back and verify the saved test invoice
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { createHash, createHmac, randomUUID } from "node:crypto";
+
+          const baseUrl = "https://brebo-companycontrol-accounting-acceptance.${{ secrets.CLOUDFLARE_WORKERS_SUBDOMAIN }}.workers.dev";
+          const path = "/v1/accounting/provider/snapshot";
+          const secret = process.env.BREBO_SHARED_SECRET;
+          const timestamp = Math.floor(Date.now() / 1000).toString();
+          const requestId = randomUUID();
+          const bodyHash = createHash("sha256").update("").digest("hex");
+          const canonical = ["GET", path, bodyHash, timestamp, requestId].join("\n");
+          const signature = createHmac("sha256", secret).update(canonical).digest("hex");
+          const response = await fetch(baseUrl + path, {
+            headers: {
+              "X-BREBO-Request-Id": requestId,
+              "X-BREBO-Timestamp": timestamp,
+              "X-BREBO-Signature": `v1=${signature}`,
+              "Accept": "application/json",
+            },
+          });
+          const payload = await response.json().catch(() => null);
+          if (!response.ok || payload?.status !== "ok" || payload?.provider !== "moneybird") {
+            throw new Error(`Read-only accounting snapshot failed: HTTP ${response.status}`);
+          }
+          const invoice = (payload.purchase_invoices ?? []).find(row => row.reference === "TEST-2026-001");
+          if (!invoice) throw new Error("TEST-2026-001 was not found in the Moneybird read-only snapshot.");
+          const net = Number(invoice.totals?.net);
+          const gross = Number(invoice.totals?.gross);
+          if (Math.abs(net - 130) > 0.001 || Math.abs(gross - 157.3) > 0.001) {
+            throw new Error("Invoice totals do not match the synthetic source document.");
+          }
+          if (!Array.isArray(invoice.lines) || invoice.lines.length !== 2) {
+            throw new Error("Expected exactly two recognized invoice lines.");
+          }
+          const amounts = invoice.lines.map(line => Number(line.net_amount)).sort((a,b) => a-b);
+          if (Math.abs(amounts[0] - 30) > 0.001 || Math.abs(amounts[1] - 100) > 0.001) {
+            throw new Error("Recognized invoice line amounts do not match the source document.");
+          }
+          const taxRates = new Map((payload.tax_rates ?? []).map(rate => [String(rate.provider_tax_rate_id), Number(rate.percentage)]));
+          const ledgerIds = new Set((payload.ledger_accounts ?? []).map(account => String(account.provider_account_id)));
+          for (const line of invoice.lines) {
+            if (!line.tax_rate_id || Math.abs((taxRates.get(String(line.tax_rate_id)) ?? NaN) - 21) > 0.001) {
+              throw new Error("An invoice line has no matching 21% VAT rate.");
+            }
+            if (!line.ledger_account_id || !ledgerIds.has(String(line.ledger_account_id))) {
+              throw new Error("An invoice line has no matching Moneybird ledger account.");
+            }
+          }
+          console.log("MONEYBIRD_READ_ONLY_SNAPSHOT=PASS");
+          console.log("TEST_INVOICE_REFERENCE=TEST-2026-001");
+          console.log("INVOICE_LINES=2");
+          console.log("NET_TOTAL=130.00");
+          console.log("VAT_TOTAL=27.30");
+          console.log("GROSS_TOTAL=157.30");
+          console.log("VAT_AND_LEDGER_MAPPINGS=PASS");
+          NODE
