@@ -61,4 +61,50 @@ rejects(fn()=>$render->invoke(null,$incomplete));
 $unsupported=$native;
 $unsupported['snapshot']['hidden_customer_terms']='Do not silently omit';
 rejects(fn()=>$render->invoke(null,$unsupported));
+// A professional narrative must wrap at word boundaries and paginate without
+// losing the registered number, customer content or exact commercial amount.
+$long=$native;
+$long['snapshot']['lines']=[];
+for ($i=1;$i<=65;$i++) {
+    $long['snapshot']['lines'][]=['description'=>'Montage en afwerking van de bestaande gevelopening zorgvuldig uitvoeren '.$i,'quantity'=>'1'];
+}
+$multi=$render->invoke(null,$long);
+if (!preg_match('/\/Type \/Pages \/Kids \[[^\]]+\] \/Count ([0-9]+)/',$multi,$pages)
+    || (int)$pages[1]<2
+    || substr_count($multi,'O-000123-01')!==(int)$pages[1]
+    || !str_contains($multi,'zorgvuldig uitvoeren 65')
+    || !str_contains($multi,'125,00')
+    || !str_contains($multi,'(Investering) Tj')
+    || str_contains($multi,'21.2300')) {
+    throw new RuntimeException('Professional multi-page quotation lost content, price or pagination.');
+}
+$prose=$native;
+$prose['snapshot']['customer_text']=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::customerText([
+    'introduction'=>'Dank voor uw aanvraag.',
+    'scope'=>'Vervanging van de bestaande beglazing.',
+    'planning'=>'Planning in overleg.',
+]);
+$prosePdf=$render->invoke(null,$prose);
+foreach (['Dank voor uw aanvraag.','Vervanging van de bestaande beglazing.','Planning in overleg.','125,00'] as $expected) {
+    if (!str_contains($prosePdf,$expected)) throw new RuntimeException('Klanttekst of verkoopprijs ontbreekt.');
+}
+$prose['snapshot']['customer_text']['amount_ex_vat_cents']='999';
+rejects(fn()=>$render->invoke(null,$prose));
+rejects(fn()=>\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::customerText(['scope'=>['invalid']]));
+// VAT from an exactly confirmed external commercial source is rendered without
+// a native percentage approximation; a mismatch must fail before issue.
+$external=$native;
+$external['snapshot']['commercial_breakdown']=[
+    'method'=>'external_confirmed_source','calculation_version'=>3,
+    'amount_ex_vat_cents'=>12500,'sales_price_ex_vat'=>'125.00',
+    'vat_amount'=>'26.25','sale_incl_vat'=>'151.25','source_hash'=>str_repeat('a',64),
+];
+$externalPdf=$render->invoke(null,$external);
+if (!str_contains($externalPdf,'Btw: EUR 26,25')
+    || !str_contains($externalPdf,'Totaal inclusief btw: EUR 151,25')
+    || str_contains($externalPdf,'external_confirmed_source')) {
+    throw new RuntimeException('Confirmed external VAT does not appear exactly in customer PDF.');
+}
+$external['snapshot']['commercial_breakdown']['sale_incl_vat']='151.26';
+rejects(fn()=>$render->invoke(null,$external));
 echo "ISSUED_QUOTATION_PDF_DISPATCH_GUARD=PASS\n";
