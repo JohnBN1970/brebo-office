@@ -161,7 +161,7 @@ class LocalTranslationServiceTests(unittest.TestCase):
         client, server_conn = socket.socketpair()
         try:
             request = self.request(text="dziesięć paneli", target="nl", source="pl")
-            client.sendall(json.dumps(request).encode("utf-8") + b"\\n")
+            client.sendall(json.dumps(request).encode("utf-8") + b"\n")
             client.shutdown(socket.SHUT_WR)
             self.assertTrue(self.server.capacity.acquire(blocking=False))
             self.server._handle(server_conn)
