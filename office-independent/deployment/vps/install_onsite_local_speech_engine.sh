@@ -74,19 +74,23 @@ FIXTURES="$(realpath -e -- "$4")"
 # Prevent path replacement races: every ancestor must be root-owned. A
 # root-owned sticky directory such as /tmp is allowed; its sticky bit prevents
 # an unprivileged user from replacing the root-owned venv directory entry.
-ancestor="$SOURCE_VENV"
-while :; do
-  [[ -d "$ancestor" && "$(stat -c '%u' "$ancestor")" == "0" ]] || {
-    echo "Benchmark venv path ancestors must be root-owned directories"; exit 2;
-  }
-  ancestor_mode="$(stat -c '%a' "$ancestor")"
-  ancestor_mode_value=$((8#$ancestor_mode))
-  if (( ancestor_mode_value & 0022 )) && ! (( ancestor_mode_value & 01000 )); then
-    echo "Benchmark venv path has a group/world-writable non-sticky ancestor: $ancestor"; exit 2;
-  fi
-  [[ "$ancestor" == "/" ]] && break
-  ancestor="$(dirname -- "$ancestor")"
-done
+assert_safe_ancestors() {
+  local path="$1" ancestor mode mode_value
+  ancestor="$(dirname -- "$path")"
+  while :; do
+    [[ -d "$ancestor" && "$(stat -c '%u' "$ancestor")" == "0" ]] || {
+      echo "Executable path ancestors must be root-owned directories: $ancestor"; return 1;
+    }
+    mode="$(stat -c '%a' "$ancestor")"
+    mode_value=$((8#$mode))
+    if (( mode_value & 0022 )) && ! (( mode_value & 01000 )); then
+      echo "Executable path has a group/world-writable non-sticky ancestor: $ancestor"; return 1
+    fi
+    [[ "$ancestor" == "/" ]] && break
+    ancestor="$(dirname -- "$ancestor")"
+  done
+}
+assert_safe_ancestors "$SOURCE_VENV" || exit 2
 if ! id "$SERVICE_USER" >/dev/null 2>&1; then
   useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --gid "$GROUP" "$SERVICE_USER"
 fi
@@ -128,6 +132,7 @@ while IFS= read -r -d '' link; do
   [[ -z "$(find "$target" -maxdepth 0 -perm /022 -print -quit)" ]] || {
     echo "Benchmark venv symlink target must not be group/world writable: $link"; exit 2;
   }
+  assert_safe_ancestors "$target" || exit 2
 done < <(find "$SOURCE_VENV" -xdev -type l -print0)
 for executable in "$SOURCE_VENV/bin/python" "$SOURCE_VENV/bin/pip"; do
   resolved="$(realpath -e -- "$executable")" || {
@@ -139,6 +144,7 @@ for executable in "$SOURCE_VENV/bin/python" "$SOURCE_VENV/bin/pip"; do
   [[ -z "$(find "$resolved" -maxdepth 0 -perm /022 -print -quit)" ]] || {
     echo "Benchmark executable target must not be group/world writable: $executable"; exit 2;
   }
+  assert_safe_ancestors "$resolved" || exit 2
 done
 [[ -s "$TURBO/model.bin" && -s "$LARGE/model.bin" && -s "$FIXTURES/manifest.json" ]] || {
   echo "Model files or synthetic manifest are missing"; exit 2;
@@ -199,6 +205,7 @@ PYTHON_BIN="$(realpath -e -- "$PYTHON_BIN")"
 [[ -z "$(find "$PYTHON_BIN" -maxdepth 0 -perm /022 -print -quit)" ]] || {
   echo "Resolved benchmark Python interpreter must not be group/world writable"; exit 2;
 }
+assert_safe_ancestors "$PYTHON_BIN" || exit 2
 LOCK_FILE="$(mktemp /run/onsite-local-speech-requirements.XXXXXX)"
 trap 'rm -f -- "$LOCK_FILE"' EXIT
 chown root:root "$LOCK_FILE"
