@@ -654,8 +654,10 @@ jobs:
           npm ci
           npm run typecheck
           npm run test
+          npm run test:accounting-acceptance-probe
           npx vitest run --config vitest.marketing.config.ts
           npm run deploy:dry-run
+          npm run deploy:acceptance:dry-run
 
   workspace_browser:
     name: Office-test workspace browser regression
