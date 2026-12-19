@@ -74,10 +74,10 @@ install -d -o root -g root -m 0755 /etc/brebo
 if [[ ! -e "$KEY" ]]; then
   tmp="$(mktemp /run/onsite-madlad-key.XXXXXX)"
   openssl rand -hex 32 > "$tmp"
-  install -o "$USER" -g "$GROUP" -m 0400 "$tmp" "$KEY"
+  install -o root -g "$GROUP" -m 0440 "$tmp" "$KEY"
   rm -f "$tmp"
 else
-  [[ "$(stat -c '%u' "$KEY")" == "$(id -u "$USER")" && "$(stat -c '%a' "$KEY")" == "400" ]] || {
+  [[ "$(stat -c '%u:%g:%a' "$KEY")" == "0:$(getent group "$GROUP" | cut -d: -f3):440" ]] || {
     echo "Existing HMAC key ownership/mode is unsafe"; exit 2;
   }
 fi
