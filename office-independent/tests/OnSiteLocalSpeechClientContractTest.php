@@ -33,7 +33,7 @@ $mismatch['source_text']='Different source';
 $rejected=false;
 try{OnSiteLocalSpeechClient::translatedResult($transcription,$mismatch,'nl');}
 catch(RuntimeException){$rejected=true;}
-assert($rejected);
+if(!$rejected)throw new RuntimeException('expected_rejection');
 
 $wrongTarget=$translation;
 $wrongTarget['target_language']='pl';
