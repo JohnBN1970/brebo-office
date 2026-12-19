@@ -26,7 +26,7 @@ UNIT_RULES = [
     ("cm2", r"cm(?:²|2)|сm(?:²|2)?|centimeters?\s*(?:square|squared)|centimetres?\s*(?:square|squared)"),
     ("m2", r"m(?:²|2)|meters?\s*(?:square|squared)|metres?\s*(?:square|squared)"),
     ("mm", r"mm|мм|millimeters?|millimetres?|milimeters?|milimetres?|milimetr(?:y|ů|ów|ow)?|milimet(?:er|ers|re|res|ro|ros|ri)|milimetro(?:s)?|milímetros?|milimetri|міліметр\w*|миллиметр\w*"),
-    ("cm", r"cm|centimeters?|centimetres?|centymetr(?:y|ů|ów|ow)?|centimet(?:er|ers|re|res|ro|ros|ri)|centimetro(?:s)?|centímetros?|centimetri|santimet(?:er|re|ri|ro)?|сантиметр\w*"),
+    ("cm", r"cm|centimeters?|centimetres?|centymetr(?:y|ů|ów|ow)?|centimet(?:er|ers|re|res|ro|ros|ri)|centimetr(?:y|ů|ów|ow)?|centimetro(?:s)?|centímetros?|centimetri|santimet(?:er|re|ri|ro)?|сантиметр\w*"),
     ("kg", r"kg|кг|kilograms?|kilogram(?:y|ów|ow)?|кілограми|килограмм\w*"),
     ("g", r"g|г|grams?|gram(?:y|ów|ow)?|gramos?"),
     ("m", r"m|meters?|metres?|metr(?:y|ů|ów|ow)?|met(?:er|ers|re|res|ro|ros)|метр\w*|метри|metri"),
