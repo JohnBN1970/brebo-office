@@ -114,3 +114,16 @@ jobs:
           test -s office-independent/schema/office-test-module-acceptance.sql
           grep -Fq "'/office-test/instellingen/acceptatie' => 'office-test-module-acceptance.php'" office-independent/public/index.php
           python3 -m py_compile office-independent/deployment/hostinger/collect-mail-worker-diagnostics.py
+
+      - name: Validate private OnSite local Whisper engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l office-independent/src/Inzet/OnSiteLocalSpeechClient.php
+          php -l office-independent/bin/office-onsite-language-worker.php
+          php -l office-independent/tests/OnSiteLocalSpeechClientContractTest.php
+          php office-independent/tests/OnSiteLocalSpeechClientContractTest.php
+          python3 -m unittest discover -s office-independent/tests -p 'test_onsite_local_speech_engine.py'
+          python3 -m py_compile office-independent/local-services/onsite_speech_engine.py office-independent/local-services/onsite_speech_socket_smoke.py
+          bash -n office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          test -s office-independent/deployment/vps/brebo-office-test-onsite-local-speech.service
