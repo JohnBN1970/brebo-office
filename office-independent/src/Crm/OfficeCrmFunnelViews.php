@@ -79,6 +79,7 @@ final class OfficeCrmFunnelViews {
         $auto=!empty($item['workflow_auto_stage']);
         $status=trim((string)($item['workflow_status']??''));
         $resume=(string)($item['workflow_resume_stage']??'');
-        return '<article draggable="true"'.($auto?' data-crm-auto-stage="1"':'').' data-crm-resume-stage="'.self::h($resume).'" data-crm-id="'.(int)($item['id']??0).'" data-crm-stage="'.self::h($item['stage']??'').'" data-stored-stage="'.self::h($item['stored_stage']??$item['stage']??'').'"><strong>'.self::h($item['name']??'').'</strong>'.self::action($item, $calcEnabled).($status!==''?'<p class="crm-progress-status">'.self::h($status).'</p>':'').'<p>'.self::h($item['next_action']??'').'</p><small>'.self::h($item['due_date']??'').'</small></article>';
+        $onHoldEnabled=getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')==='enabled';
+        return '<article draggable="true"'.($auto?' data-crm-auto-stage="1"':'').' data-crm-onhold-enabled="'.($onHoldEnabled?'1':'0').'" data-crm-resume-stage="'.self::h($resume).'" data-crm-id="'.(int)($item['id']??0).'" data-crm-stage="'.self::h($item['stage']??'').'" data-stored-stage="'.self::h($item['stored_stage']??$item['stage']??'').'"><strong>'.self::h($item['name']??'').'</strong>'.self::action($item, $calcEnabled).($status!==''?'<p class="crm-progress-status">'.self::h($status).'</p>':'').'<p>'.self::h($item['next_action']??'').'</p><small>'.self::h($item['due_date']??'').'</small></article>';
     }
 }
