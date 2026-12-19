@@ -30,6 +30,7 @@ final class OfficeCalculationQuotationDraft
                 JOIN office_crm_opportunities o ON o.id=d.opportunity_id
                 JOIN calculations c ON c.office_calculation_id=d.calculation_id
                 JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=? AND v.status<>\'external_history\'
+                JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
                 WHERE d.id=? AND d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL AND o.status=\'open\'
                   AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=a.id))'.$lock);
             $q->execute([$versionNo, $actor, $draftId, $dealId]);
