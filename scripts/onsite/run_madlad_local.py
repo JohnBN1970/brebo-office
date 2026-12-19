@@ -16,7 +16,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 
-NUMBER_RE = re.compile(r"(?<![\w])\d+(?:[.,]\d+)?(?![\w])")
+NUMBER_RE = re.compile(r"(?<!\d)\d+(?:[.,]\d+)?(?!\d)")
 
 
 def number_signature(text):
