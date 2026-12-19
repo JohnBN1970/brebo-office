@@ -344,7 +344,11 @@ final class OfficeCalcExternalRevisionPromoter
                         $label=$kind==='group_candidate'?'Hoofdstuk ':'Paragraaf ';
                         $description=trim((string)($record['omschrijving']??''));
                         $title=$label.$sourceCode.($description!==''?' · '.$description:'');
-                        if(mb_strlen($title)>200)throw new DomainException('Een hoofdstuk- of paragraaftitel is langer dan de native limiet van 200 tekens.');
+                        $sourceCodeText=(string)($record['stuurcode']??'');
+                        $memoText=(string)($record['memotekst']??'');
+                        if($sourceCodeText!=='')$title.=' · Broncode '.$sourceCodeText;
+                        if($memoText!=='')$title.=' · Memo '.$memoText;
+                        if(mb_strlen($title)>200)throw new DomainException('Een hoofdstuk- of paragraaftitel inclusief broncode/memo is langer dan de native limiet van 200 tekens.');
                         $parent=null;
                         if($kind==='paragraph_candidate'){
                             $parentOrdinal=(int)$link['parent_ordinal'];
