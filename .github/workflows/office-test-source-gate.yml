@@ -132,6 +132,9 @@ jobs:
           python3 -m py_compile office-independent/local-services/onsite_translation_engine.py
           php -l office-independent/src/Inzet/OnSiteLocalTranslationClient.php
           bash -n office-independent/deployment/vps/install_onsite_local_translation_engine.sh
+          grep -Fq 'Model source ancestors must be root-owned directories' office-independent/deployment/vps/install_onsite_local_translation_engine.sh
+          grep -Fq 'self.capacity.acquire(blocking=False)' office-independent/local-services/onsite_translation_engine.py
+          grep -Fq 'local_translation_queue_full' office-independent/local-services/onsite_translation_engine.py
           grep -Fq 'HF_HUB_OFFLINE=1' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
           grep -Fq 'PrivateNetwork=yes' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
           grep -Fq 'AF_UNIX' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
