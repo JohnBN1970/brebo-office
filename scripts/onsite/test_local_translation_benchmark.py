@@ -51,6 +51,7 @@ class LocalTranslationTests(unittest.TestCase):
         self.assertNotEqual(number_signature("1200mm"), number_signature("200mm"))
         self.assertEqual(number_signature("3,5mm"), ["3,5"])
         self.assertEqual(number_signature("1 200 x 1\u00a0250 mm"), ["1200", "1250"])
+        self.assertEqual(number_signature("1.200,5 mm"), ["1.200,5"])
         self.assertEqual(measurement_signature("1 200 mm"), [("1200", "mm")])
         self.assertEqual(measurement_signature("1\u00a0200 mm"), [("1200", "mm")])
         self.assertEqual(measurement_signature("1200 mm"), [("1200", "mm")])
