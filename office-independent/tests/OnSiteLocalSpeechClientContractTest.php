@@ -40,6 +40,6 @@ $wrongTarget['target_language']='pl';
 $rejected=false;
 try{OnSiteLocalSpeechClient::translatedResult($transcription,$wrongTarget,'nl');}
 catch(RuntimeException){$rejected=true;}
-assert($rejected);
+if(!$rejected)throw new RuntimeException('expected_rejection');
 
 echo "ONSITE_LOCAL_SPEECH_CLIENT_CONTRACT=PASS\n";
