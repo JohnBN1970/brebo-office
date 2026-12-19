@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/src/Project/OfficeProjectPortfolioGantt.php';
+require_once dirname(__DIR__) . '/src/Project/OfficeProjectTrafficLight.php';
 
 use Brebo\Office\Project\OfficeProjectPortfolioGantt;
 
@@ -75,27 +76,66 @@ echo "GANTT_RENDER_TEST_OK\n";
 
 $today=new DateTimeImmutable('2026-12-30',new DateTimeZone('Europe/Amsterdam'));
 $window=OfficeProjectPortfolioGantt::window(['from'=>'2026-12-28','weeks'=>'4','scope'=>'all','mode'=>'capacity'],$today);
-checkGantt($window['from']->format('Y-m-d')==='2026-12-28'&&$window['weeks']===4,'validated window');
+checkGantt($window['from']->format('Y-m-d')==='2026-12-28'&&$window['weeks']===4&&$window['range']==='4','validated weekly window');
+$fourYearWindow=OfficeProjectPortfolioGantt::window([],$today);
+checkGantt($fourYearWindow['range']==='4y'&&$fourYearWindow['from']->format('Y-m-d')==='2026-01-01'&&$fourYearWindow['months']===48,'default four-year monthly overview');
+$fourYearHtml=OfficeProjectPortfolioGantt::renderCompact([
+ ['id'=>31,'title'=>'Vierjaarsproject','status'=>'active','planned_start'=>'2026-01-01','planned_end'=>'2029-12-31'],
+],'/office-test',$fourYearWindow);
+checkGantt(str_contains($fourYearHtml,'overall-months-48')&&substr_count($fourYearHtml,'colspan="12"')===4,'four calendar years grouped by month');
+checkGantt(str_contains($fourYearHtml,'2026')&&str_contains($fourYearHtml,'2029')&&str_contains($fourYearHtml,'jan')&&str_contains($fourYearHtml,'dec'),'Dutch monthly labels and four-year range');
+checkGantt(str_contains($fourYearHtml,'<rect x="0" y="9" width="4800" height="14"/>'),'four-year project bar spans full monthly range');
+$pastProjectHtml=OfficeProjectPortfolioGantt::renderCompact([
+ ['id'=>32,'title'=>'Project buiten periode','status'=>'active','planned_start'=>'2025-01-01','planned_end'=>'2025-12-31'],
+],'/office-test',$fourYearWindow);
+checkGantt(str_contains($pastProjectHtml,'Project buiten periode')&&str_contains($pastProjectHtml,'Buiten periode'),'out-of-period project label is independent of today\'s position');
+$capacityFourYear=OfficeProjectPortfolioGantt::window(['range'=>'4y','mode'=>'capacity'],$today);
+checkGantt($capacityFourYear['range']==='13'&&$capacityFourYear['weeks']===13,'weekly planned-hours mode resets from four-year view');
 $compact=OfficeProjectPortfolioGantt::renderCompact([
  ['id'=>21,'title'=>'Project <compact>','status'=>'active','planned_start'=>'2026-12-27','planned_end'=>'2027-01-03','critical_note'=>'<unsafe>'],
  ['id'=>22,'title'=>'Onbekende planning','status'=>'active'],
  ['id'=>23,'title'=>'Afgerond project','status'=>'completed','planned_start'=>'2026-12-29','planned_end'=>'2026-12-31'],
 ],'/office-test',$window,[3600,0,null,7200]);
 checkGantt(str_contains($compact,'W53')&&str_contains($compact,'2027'),'ISO year boundary');
-checkGantt(str_contains($compact,'x1="2" x2="2"'),'standline actual day');
-checkGantt(str_contains($compact,'<rect x="0" y="9" width="7" height="14"/>'),'clipped inclusive dates');
+checkGantt(str_contains($compact,'x1="28.571" x2="28.571"'),'weekly standline fractional position');
+checkGantt(str_contains($compact,'<rect x="0" y="9" width="100" height="14"/>'),'clipped inclusive weekly dates');
 checkGantt(str_contains($compact,'overall-bar overall-red'),'critical source shown');
 checkGantt(str_contains($compact,'Project &lt;compact&gt;')&&!str_contains($compact,'<unsafe>'),'safe text');
 checkGantt(str_contains($compact,'Planning nog niet beschikbaar'),'missing source visible');
 checkGantt(str_contains($compact,'<td>1,0</td><td>0,0</td><td>—</td><td>2,0</td>'),'zero and unknown capacity distinct');
 checkGantt(!preg_match('/<style\b|\sstyle\s*=/i',$compact),'compact uses external CSS');
 $open=OfficeProjectPortfolioGantt::window(['from'=>'2026-02-30','weeks'=>999],$today);
-checkGantt($open['weeks']===13&&$open['from']->format('Y-m-d')==='2026-12-14','invalid range falls back');
+checkGantt($open['range']==='4y'&&$open['weeks']===0&&$open['from']->format('Y-m-d')==='2026-01-01','invalid range falls back to safe four-year overview');
 checkGantt(!str_contains(OfficeProjectPortfolioGantt::renderCompact([['id'=>23,'title'=>'Afgerond project','status'=>'completed']],'/office-test',$open),'Afgerond project'),'closed excluded by default');
 $outside=OfficeProjectPortfolioGantt::window(['from'=>'2027-03-01','weeks'=>4],$today);
 checkGantt(!str_contains(OfficeProjectPortfolioGantt::renderCompact($projects,'/office-test',$outside),'class="overall-standline"'),'no misleading standline outside period');
 checkGantt(!str_contains($compact,'<script'),'no script without page nonce');
+checkGantt(str_contains($compact,'Geplande uren') && !str_contains($compact,'>Capaciteit</a>'),'do not call gross scheduled hours capacity');
+checkGantt(str_contains($compact,'geen capaciteits- of bezettingsgraad'),'capacity limitation explicit');
+checkGantt(!str_contains($compact,'Sorteren') && !str_contains($compact,'Groeperen'),'keep overall toolbar compact');
+$plannedStatus=\Brebo\Office\Project\OfficeProjectTrafficLight::assess([
+  'status'=>'active','plan_items'=>[['status'=>'planned']]
+]);
+checkGantt($plannedStatus['color']==='gray' && $plannedStatus['label']==='Nog niet beoordeeld','planned activities are not evidence of being on schedule');
+$explicitOnTrack=\Brebo\Office\Project\OfficeProjectTrafficLight::assess([
+  'status'=>'active','plan_items'=>[['status'=>'ontrack'],['status'=>'op schema']]
+]);
+checkGantt($explicitOnTrack['color']==='green' && $explicitOnTrack['label']==='Op schema','green requires explicit on-track assessment');
+$allDone=\Brebo\Office\Project\OfficeProjectTrafficLight::assess([
+  'status'=>'active','plan_items'=>[['status'=>'done'],['status'=>'gereed']]
+]);
+checkGantt($allDone['color']==='gray' && $allDone['label']==='Activiteiten afgerond','completed activities do not imply project was on schedule');
+$projectStatus=\Brebo\Office\Project\OfficeProjectTrafficLight::assess(['status'=>'op schema','plan_items'=>[]]);
+checkGantt($projectStatus['color']==='green','explicit project-level on-track status remains green');
 $interactive=OfficeProjectPortfolioGantt::renderCompact($projects,'/office-test',$open,null,false,'test-nonce');
 checkGantt(str_contains($interactive,'<script nonce="test-nonce">') && str_contains($interactive,"addEventListener('dblclick'"),'CSP protected row navigation');
-checkGantt(str_contains($interactive,'event.detail === 0') && str_contains($interactive,'event.preventDefault()'),'preserve keyboard links and select on mouse click');
+checkGantt(str_contains($interactive,'event.detail===0') && str_contains($interactive,'event.preventDefault()'),'preserve keyboard row selection');
+checkGantt(str_contains($interactive,"event.target.closest('a,details,button,input,select,textarea')"),'normal project name and timeline links are not intercepted');
+
+$interactive=OfficeProjectPortfolioGantt::renderCompact($projects,'/office-test',$window,null,false,'fixture-nonce');
+checkGantt(str_contains($interactive,'<script nonce="fixture-nonce">'),'row interaction script is bound to the page CSP nonce');
+checkGantt(str_contains($interactive,"event.target.closest('a,details,button,input,select,textarea')"),'project-name and timeline links are not intercepted by row selection');
+checkGantt(str_contains($interactive,'event.detail===0')&&str_contains($interactive,'event.preventDefault()'),'keyboard activation is not intercepted by row selection');
+checkGantt(str_contains($interactive,"pointer.type==='touch'")&&str_contains($interactive,'window.location.assign(target.dataset.projectUrl)'),'touch and double-click open the selected project');
+checkGantt(str_contains($interactive,'href="/office-test/projecten/detail?id=7"'),'compact project row keeps a direct project link');
 echo "OVERALL_PLANNING_RENDER_TEST_OK\n";
