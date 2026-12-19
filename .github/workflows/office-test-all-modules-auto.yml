@@ -911,8 +911,16 @@ jobs:
           for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID MONEYBIRD_ACCESS_TOKEN MONEYBIRD_ADMINISTRATION_ID BREBO_SHARED_SECRET; do
             [[ -n "${!name:-}" ]] || { echo "::error::Missing required acceptance configuration: $name"; exit 2; }
           done
-          [[ "$MONEYBIRD_ADMINISTRATION_ID" =~ ^[0-9]+$ ]]
-          [[ "$BREBO_SHARED_SECRET" =~ ^.{24,}$ ]]
+          if [[ ! "$MONEYBIRD_ADMINISTRATION_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::MONEYBIRD_ACCEPTANCE_ADMINISTRATION_ID must contain only the numeric Moneybird administration ID (no URL, label or whitespace)."
+            exit 2
+          fi
+          echo "MONEYBIRD_ADMINISTRATION_ID_FORMAT=PASS"
+          if (( ${#BREBO_SHARED_SECRET} < 24 )); then
+            echo "::error::BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET must be at least 24 characters."
+            exit 2
+          fi
+          echo "BREBO_SHARED_SECRET_LENGTH=PASS"
           echo "ACCOUNTING_ACCEPTANCE_CONFIGURATION=PASS"
       - name: Install locked dependencies and validate the Worker
         run: |
