@@ -1357,7 +1357,6 @@ final class OfficeCalcCrmDraftLineRepository
                 'distribution'=>$ruleProjection['distribution'],
                 'print_visibility'=>$ruleProjection['print_visibility'],
                 'description'=>$row['description'],
-                'external_source'=>$externalSource,
                 'quantity'=>(int)$row['quantity'],
                 'quantity_decimal'=>(string)$row['quantity'],
                 'net_quantity_decimal'=>(string)($row['calc_net_quantity']??$row['quantity']),
@@ -1385,6 +1384,7 @@ final class OfficeCalcCrmDraftLineRepository
                 'quantity_source_ref'=>(string)($row['calc_quantity_source_ref']??''),
                 'activity_ref'=>null,
             ];
+            if($externalSource!==null)$results[array_key_last($results)]['external_source']=$externalSource;
             $index=array_key_last($results);
             $laborTotal=OfficeCalcProjectLaborTotal::summarize([$results[$index]]);
             $results[$index]['effective_labor_hours']=$laborTotal['labor_lines']>0&&$laborTotal['complete']?$laborTotal['hours']:null;
