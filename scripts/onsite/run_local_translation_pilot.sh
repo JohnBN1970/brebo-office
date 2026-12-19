@@ -11,7 +11,7 @@ fi
 SCRIPTS="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 FLEURS="$(realpath -e -- "$1")"
 OUT="$(realpath -m -- "$2")"
-[[ -s "$FLEURS/manifest.json" && ! -e "$OUT" && -d "$(dirname -- "$OUT")" ]]
+[[ -s "$FLEURS/manifest.json" && ! -L "$FLEURS/manifest.json" && ! -e "$OUT" && -d "$(dirname -- "$OUT")" ]]
 for bin in python3 systemd-run; do command -v "$bin" >/dev/null; done
 [[ "$(nproc)" -ge 3 ]] || { echo "BLOCKED: at least three logical CPUs required"; exit 3; }
 RAM="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
@@ -22,6 +22,11 @@ echo "PREFLIGHT CPU=$(nproc) AVAILABLE_RAM_KIB=$RAM FREE_DISK_KIB=$DISK"
   exit 3
 }
 mkdir -- "$OUT"
+# PrivateTmp isolates the host /var/tmp tree. The benchmark only needs the
+# text manifest, not the WAV files, so stage that small immutable input into
+# the dedicated output directory and expose only this copy to the sandbox.
+cp -- "$FLEURS/manifest.json" "$OUT/fleurs-source-manifest.json"
+chmod 0600 "$OUT/fleurs-source-manifest.json"
 echo "TRANSLATION_PILOT_DIR=$OUT"
 
 systemd-run --wait --pipe --collect \
@@ -34,7 +39,7 @@ systemd-run --wait --pipe --collect \
   /bin/bash -s -- "$SCRIPTS" "$FLEURS" "$OUT" <<'RUN'
 set -euo pipefail
 umask 077
-SCRIPTS="$1"; FLEURS="$2"; OUT="$3"
+SCRIPTS="$1"; FLEURS_MANIFEST="$OUT/fleurs-source-manifest.json"; OUT="$3"
 mkdir -p "$OUT/tmp" "$OUT/cache" "$OUT/pip-cache"
 export TMPDIR="$OUT/tmp" XDG_CACHE_HOME="$OUT/cache" PIP_CACHE_DIR="$OUT/pip-cache"
 export HF_HOME="$OUT/hf-cache" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1
@@ -76,7 +81,7 @@ print(f"MODEL_READY={repo}@{revision}", flush=True)
 PY
 
 "$PY" "$SCRIPTS/prepare_translation_benchmark.py" \
-  "$FLEURS/manifest.json" "$OUT/translation-manifest.json" --source-ids 10
+  "$FLEURS_MANIFEST" "$OUT/translation-manifest.json" --source-ids 10
 
 HF_HUB_OFFLINE=1 "$PY" "$SCRIPTS/run_madlad_local.py" \
   "$OUT/translation-manifest.json" "$MODEL" "$OUT/predictions.jsonl" \
