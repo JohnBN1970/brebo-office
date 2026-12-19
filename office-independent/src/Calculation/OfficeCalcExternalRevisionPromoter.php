@@ -306,9 +306,10 @@ final class OfficeCalcExternalRevisionPromoter
                 &&($review['revision']['calculation_id']??null)===$native,
                 'De geselecteerde bronrevisie is niet aan deze calculatie gebonden.');
             $commercialJson=self::commercial($candidate,$checked);
+            $expectedCommercial=json_decode($commercialJson,true,32,JSON_THROW_ON_ERROR);
+            $storedCommercial=json_decode((string)$source['commercial_json'],true,32,JSON_THROW_ON_ERROR);
             $this->require(hash_equals((string)$source['commercial_sha256'],hash('sha256',(string)$source['commercial_json']))
-                &&hash_equals((string)$source['commercial_sha256'],hash('sha256',$commercialJson))
-                &&hash_equals((string)$source['commercial_json'],$commercialJson),
+                &&$storedCommercial===$expectedCommercial,
                 'De oorspronkelijke commerciële bronwaarden zijn gewijzigd.');
             $q=$this->db->prepare('SELECT * FROM calculation_versions WHERE id=? AND calculation_id=?');
             $q->execute([$sourceVersion,$native]);$sourceVersionRow=$q->fetch(PDO::FETCH_ASSOC);
