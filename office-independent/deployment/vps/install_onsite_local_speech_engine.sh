@@ -42,6 +42,17 @@ getent group "$GROUP" >/dev/null || { echo "Missing service group $GROUP"; exit 
    "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1" ]] || {
   echo "Large V3 model hash does not match the tested artifact"; exit 2;
 }
+python3 - "$TURBO/model-source.json" "$LARGE/model-source.json" <<'PY'
+import json
+import re
+import sys
+expected = ("dropbox-dash/faster-whisper-large-v3-turbo", "Systran/faster-whisper-large-v3")
+for path, repo in zip(sys.argv[1:], expected, strict=True):
+    with open(path, encoding="utf-8") as stream:
+        metadata = json.load(stream)
+    if metadata.get("repo") != repo or not re.fullmatch(r"[a-f0-9]{40}", str(metadata.get("revision", ""))):
+        raise SystemExit("Model source or immutable revision mismatch")
+PY
 for source in "$TURBO" "$LARGE"; do
   [[ -z "$(find "$source" -type l -print -quit)" ]] || {
     echo "Model directory contains a symlink; refusing copy"; exit 2;
