@@ -109,7 +109,6 @@ $db->exec('CREATE TABLE office_calc_work_budget_baselines(id INTEGER,acceptance_
 $db->exec('CREATE TABLE office_calc_crm_acceptance_transfers(id INTEGER,office_project_id INTEGER)');
 $db->exec('CREATE TABLE office_project_start_dossiers(id INTEGER,project_id INTEGER,scope_type TEXT,scope_id INTEGER,status TEXT,critical_open_points INTEGER,items_json TEXT)');
 $db->exec('CREATE TABLE office_project_start_questions(id INTEGER,dossier_id INTEGER,is_critical INTEGER,answer TEXT,decision_text TEXT)');
-$db->exec('INSERT INTO office_project_wbs_nodes VALUES (6,3)');
 $db->exec("INSERT INTO office_project_plan_activities VALUES (10,6,3,'B-1','Montage','2027-01-04 08:00:00','2027-01-04 12:00:00',240,'draft',1,1,1),(11,6,3,'B-2','Controle','2027-01-04 12:00:00','2027-01-04 16:00:00',240,'draft',1,1,1)");
 $db->exec("INSERT INTO office_project_plan_dependencies VALUES (6,10,11,'FS',0)");
 $revisions=[10=>1,11=>1];
