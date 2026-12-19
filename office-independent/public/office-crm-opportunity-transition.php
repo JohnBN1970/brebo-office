@@ -1304,7 +1304,8 @@ if ($tab==='offertes') {
                 echo '<p>Prijsregister: '.($issued?'O-nummer geregistreerd':'niet uitgegeven').' · '.($isApproved?'goedgekeurde versie':'geen actuele goedkeuring').'</p>';
 
                 if ($offer['status']==='draft' && $version===(int)$offer['current_version']
-                    && $item['status']==='open' && $operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled') {
+                    && $item['status']==='open' && $operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled'
+                    && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
                     $fields='<input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">'
                         .'<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'">'
                         .'<input type="hidden" name="quotation_version" value="'.$version.'">';
@@ -1347,7 +1348,7 @@ if ($tab==='offertes') {
                         $customerFields.='<label>'.$h($label).'<textarea name="customer_text['.$h($key).']" maxlength="4000" rows="3">'.$h($priceSnapshot['customer_text'][$key]??'').'</textarea></label>';
                     }
                     echo '<form class="office-dossier-form" method="post">'.$fields.'<input type="hidden" name="action" value="set_quotation_sale_price"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required value="'.$h($priceSnapshot['commercial_sale_price_ex_vat']??'').'" placeholder="25000.00"></label><label>Termijnschema (optioneel, samen 100%)<textarea name="term_schedule" placeholder="20% Bij opdracht" maxlength="16000">'.$h(implode("\n",$termLines)).'</textarea></label>'.$customerFields.'<button type="submit" name="generate_customer_text" value="1">Basisoffertetekst opstellen</button><button type="submit">Offerteconcept opslaan als nieuwe versie</button></form>';
-                    if ($validCents && (int)$priceCents>0 && in_array($item['stage'],['proposal','negotiation'],true)
+                    echo '<form class="office-dossier-form" method="post">'.$fields.'<input type="hidden" name="action" value="preview_quotation_pdf"><button type="submit">PDF-preview bekijken</button></form>';
                         && !in_array((int)$operator->operatorId,[(int)$offer['quotation_creator'],(int)$offer['version_creator']],true)) {
                         echo '<form class="office-dossier-form" method="post">'.$fields.'<button name="action" value="approve_quotation">Offerteversie goedkeuren</button></form>';
                     }
