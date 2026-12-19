@@ -78,7 +78,7 @@ final class MaterialCatalogReadModel
             ||!is_string($row['source_sha256']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['source_sha256'])
             ||(!is_string($row['reviewed_at']??null)&&!is_int($row['reviewed_at']??null))||trim((string)$row['reviewed_at'])==='')return null;
         try{$reviewed=json_decode((string)$row['reviewed_rows_json'],true,512,JSON_THROW_ON_ERROR);}
-        catch(JsonException){return null;}
+        catch(\JsonException){return null;}
         if(!is_array($reviewed))return null;
         $matches=array_values(array_filter($reviewed,static fn(mixed $item):bool=>is_array($item)
             &&($item['article_code']??null)===$row['article_code']
