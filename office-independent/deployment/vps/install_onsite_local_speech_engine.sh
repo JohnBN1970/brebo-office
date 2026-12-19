@@ -88,9 +88,39 @@ id -Gn "$SERVICE_USER" | tr ' ' '\n' | grep -Fxq "$GROUP" || {
 [[ "$(stat -c '%u' "$SOURCE_VENV")" == "0" ]] || {
   echo "Benchmark venv must be owned by root"; exit 2;
 }
+# Root ownership of the venv directory alone is insufficient: a nested
+# executable owned by another user could otherwise be invoked with EUID 0.
+[[ -z "$(find "$SOURCE_VENV" -xdev ! -uid 0 -print -quit)" ]] || {
+  echo "Every benchmark venv entry must be owned by root"; exit 2;
+}
 [[ -z "$(find "$SOURCE_VENV" -xdev -perm /022 -print -quit)" ]] || {
   echo "Benchmark venv must not be group/world writable"; exit 2;
 }
+# Validate both symlink objects and their fully resolved targets. Venv Python
+# may legitimately resolve outside the venv (for example /usr/bin/python3),
+# but neither the link nor its final target may be controlled by another user.
+while IFS= read -r -d '' link; do
+  target="$(realpath -e -- "$link")" || {
+    echo "Benchmark venv contains a broken or looping symlink"; exit 2;
+  }
+  [[ "$(stat -c '%u' "$target")" == "0" ]] || {
+    echo "Benchmark venv symlink target must be owned by root: $link"; exit 2;
+  }
+  [[ -z "$(find "$target" -maxdepth 0 -perm /022 -print -quit)" ]] || {
+    echo "Benchmark venv symlink target must not be group/world writable: $link"; exit 2;
+  }
+done < <(find "$SOURCE_VENV" -xdev -type l -print0)
+for executable in "$SOURCE_VENV/bin/python" "$SOURCE_VENV/bin/pip"; do
+  resolved="$(realpath -e -- "$executable")" || {
+    echo "Cannot resolve benchmark executable: $executable"; exit 2;
+  }
+  [[ -f "$resolved" && -x "$resolved" && "$(stat -c '%u' "$resolved")" == "0" ]] || {
+    echo "Benchmark executable and resolved target must be root-owned executable files: $executable"; exit 2;
+  }
+  [[ -z "$(find "$resolved" -maxdepth 0 -perm /022 -print -quit)" ]] || {
+    echo "Benchmark executable target must not be group/world writable: $executable"; exit 2;
+  }
+done
 [[ -s "$TURBO/model.bin" && -s "$LARGE/model.bin" && -s "$FIXTURES/manifest.json" ]] || {
   echo "Model files or synthetic manifest are missing"; exit 2;
 }
@@ -143,12 +173,18 @@ if not any(row.get("file") == "uk-clean.wav" for row in rows):
 PY
 
 PYTHON_BIN="$("$SOURCE_VENV/bin/python" -c 'import sys; print(sys._base_executable)')"
-[[ -x "$PYTHON_BIN" ]] || { echo "Cannot resolve benchmark Python interpreter"; exit 2; }
+PYTHON_BIN="$(realpath -e -- "$PYTHON_BIN")"
+[[ -f "$PYTHON_BIN" && -x "$PYTHON_BIN" && "$(stat -c '%u' "$PYTHON_BIN")" == "0" ]] || {
+  echo "Resolved benchmark Python interpreter must be a root-owned executable"; exit 2;
+}
+[[ -z "$(find "$PYTHON_BIN" -maxdepth 0 -perm /022 -print -quit)" ]] || {
+  echo "Resolved benchmark Python interpreter must not be group/world writable"; exit 2;
+}
 LOCK_FILE="$(mktemp /run/onsite-local-speech-requirements.XXXXXX)"
 trap 'rm -f -- "$LOCK_FILE"' EXIT
 chown root:root "$LOCK_FILE"
 chmod 0600 "$LOCK_FILE"
-"$SOURCE_VENV/bin/pip" freeze --all > "$LOCK_FILE"
+"$SOURCE_VENV/bin/python" -m pip freeze --all > "$LOCK_FILE"
 if grep -Eq '(^-e | @ file:| @ https?:)' "$LOCK_FILE"; then
   echo "Benchmark venv contains non-reproducible editable or direct-URL packages"; exit 2;
 fi
