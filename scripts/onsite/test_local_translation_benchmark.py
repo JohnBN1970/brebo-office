@@ -1,7 +1,7 @@
 import unittest
 
 from prepare_translation_benchmark import build_cases
-from run_madlad_local import measurement_signature, number_signature
+from run_madlad_local import measurement_signature, number_signature, negation_signature
 from score_translation_benchmark import chrf, score
 
 
@@ -100,6 +100,11 @@ class LocalTranslationTests(unittest.TestCase):
 
         self.assertNotEqual(measurement_signature("3.5 cm"),
                             measurement_signature("3.5 mm"))
+
+    def test_negation_signature_detects_instruction_reversal(self):
+        self.assertEqual(negation_signature("niet monteren"), ["niet"])
+        self.assertEqual(negation_signature("do not install"), ["not"])
+        self.assertNotEqual(negation_signature("geen kit gebruiken"), negation_signature("kit gebruiken"))
 
     def test_score_reports_unit_preservation_separately(self):
         manifest = [{"case_id": "1:pl>nl", "source_language": "pl",
