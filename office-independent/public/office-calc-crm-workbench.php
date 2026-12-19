@@ -132,8 +132,8 @@ try {
                 try{
                     require_once dirname(__DIR__).'/src/Documents/OfficeArchiveUpload.php';
                     require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalRevisionPromoter.php';
-                    $uploads=new \\Brebo\\Office\\Documents\\OfficeArchiveUpload(getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')?:'');
-                    $promoted=(new \\Brebo\\Office\\Calculation\\OfficeCalcExternalRevisionPromoter($db))
+                    $uploads=new \Brebo\\Office\\Documents\\OfficeArchiveUpload(getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')?:'');
+                    $promoted=(new \Brebo\\Office\\Calculation\\OfficeCalcExternalRevisionPromoter($db))
                         ->promote($draft,$actor,$selectedVersion,$expected,$rights,$uploads);
                     header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&source_promoted=1&source_version='.$promoted['version_no'],true,303);exit;
                 }catch(Throwable $error){
