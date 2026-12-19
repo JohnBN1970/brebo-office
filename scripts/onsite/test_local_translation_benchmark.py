@@ -73,7 +73,8 @@ class LocalTranslationTests(unittest.TestCase):
 
     def test_score_requires_complete_prediction_set(self):
         manifest = [{"case_id": "1:pl>nl", "source_language": "pl",
-                     "target_language": "nl", "reference_text": "raam 1200 mm"}]
+                     "target_language": "nl", "source_text": "okno 1200 mm",
+                     "reference_text": "raam 1200 mm"}]
         prediction = {"case_id": "1:pl>nl", "source_language": "pl",
                       "target_language": "nl", "translation": "raam 1200 mm",
                       "numbers_preserved": True, "measurements_preserved": True}
