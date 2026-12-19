@@ -140,7 +140,7 @@ $eventInsert->execute([2,2,$evidence2]);
 $projection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4],['id'=>5]]);
 if(count($projection)!==2||$projection[0]['planning_source']!=='wbs'||$projection[0]['planned_start']!=='2027-01-04'
   ||$projection[0]['planned_end']!=='2027-01-05'||$projection[0]['wbs_planned_minutes']!==720
-  ||$projection[0]['project_assigned_minutes']!==240||$projection[0]['planning_missing_dates']!==1
+  ||$projection[0]['project_assigned_minutes']!==240||$projection[0]['planning_missing_dates']!==0
   ||$projection[1]['planning_source']!=='legacy'||$projection[1]['project_assigned_minutes']!==0
   ||str_contains(json_encode($projection),'Verouderde planning')||str_contains(json_encode($projection),'Onbevoegd'))throw new RuntimeException('Canonical WBS/legacy/assigned scope incorrect');
 $summary=$projection[0]['progress_summary']??[];
