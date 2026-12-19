@@ -77,18 +77,26 @@ UNIT_PATTERN = re.compile(
 # establish semantic equivalence, grammatical scope, or construction safety.
 NEGATION_WORDS = {
     "en": {"not": "not", "no": "none", "never": "never", "without": "without"},
-    "nl": {"niet": "not", "geen": "none", "nooit": "never", "zonder": "without"},
-    "pl": {"nie": "not", "żaden": "none", "żadna": "none", "żadne": "none", "nigdy": "never", "bez": "without"},
-    "uk": {"не": "not", "ні": "not", "жоден": "none", "жодна": "none", "ніколи": "never", "без": "without"},
-    "cs": {"ne": "not", "žádný": "none", "žádná": "none", "nikdy": "never", "bez": "without"},
-    "ro": {"nu": "not", "niciun": "none", "nicio": "none", "niciodată": "never", "fără": "without"},
-    "tr": {"değil": "not", "yok": "none", "asla": "never", "olmadan": "without"},
+    "nl": {"niet": "not", "geen": "none", "nooit": "never", "zonder": "without", "niemand": "none", "niets": "none", "nergens": "none"},
+    "pl": {"nie": "not", "żaden": "none", "żadna": "none", "żadne": "none", "nigdy": "never", "bez": "without", "nikt": "none", "nic": "none", "nigdzie": "none"},
+    "uk": {"не": "not", "ні": "not", "жоден": "none", "жодна": "none", "ніколи": "never", "без": "without", "ніхто": "none", "ніщо": "none", "ніде": "none"},
+    "cs": {"ne": "not", "žádný": "none", "žádná": "none", "nikdy": "never", "bez": "without", "nikdo": "none", "nic": "none", "nikde": "none"},
+    "ro": {"nu": "not", "niciun": "none", "nicio": "none", "niciodată": "never", "fără": "without", "nimeni": "none", "nimic": "none", "nicăieri": "none"},
+    "tr": {"değil": "not", "yok": "none", "asla": "never", "olmadan": "without", "kimse": "none"},
 }
 
 
 def negation_signature(text, language):
     words = NEGATION_WORDS[language]
-    return [words[word] for word in re.findall(r"\b\w+\b", text.casefold()) if word in words]
+    value = text.casefold()
+    if language == "tr":
+        value = re.sub(r"\\bhiç\\s+kimse\\b", " kimse ", value)
+    markers = [words[word] for word in re.findall(r"\\b\\w+\\b", value) if word in words]
+    # Polish, Ukrainian, Czech and Romanian commonly use negative concord:
+    # a negative pronoun plus a negative particle expresses one semantic negation.
+    if language in {"pl", "uk", "cs", "ro"} and "none" in markers:
+        markers = [marker for marker in markers if marker != "not"]
+    return markers
 
 
 def negations_preserved(source, translated, source_language, target_language):
