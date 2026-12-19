@@ -36,7 +36,7 @@ try{
     $tokens=[];$q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
     foreach([701,702,703,704] as $actor){$tokens[$actor]=bin2hex(random_bytes(32));$q->execute([hash('sha256',$tokens[$actor]),$actor,gmdate('Y-m-d H:i:s',time()+3600)]);}
     $access=new OfficeAiKnowledgeAccess($db);$store=new OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
-    $rule=json_encode(['schema'=>'mjop_advice_v1','classification'=>'CI-1','material'=>'CI hout','description'=>'Fictieve maatregel <script>','kind'=>'preventief','defect_code'=>null,'cycle_years'=>6,'cycle_basis'=>'maintenance','building_year_fallback'=>false,'unit'=>'m2','unit_cost_cents'=>12345,'price_year'=>2026],JSON_THROW_ON_ERROR);
+    $rule=json_encode(['schema'=>'mjop_advice_v1','classification'=>'CI-1','material'=>'CI hout','description'=>'Fictieve maatregel <script>','kind'=>'preventief','defect_code'=>null,'cycle_years'=>6,'cycle_basis'=>'maintenance','building_year_fallback'=>false,'unit'=>'m2','unit_cost_cents'=>12345,'price_year'=>2026,'price_kind'=>'estimate'],JSON_THROW_ON_ERROR);
     $id=$store->create('701','project','901','inspection','CI onderhoud <script>',$rule,'CI bron');$ids[]=$id;
     $private=$store->create('704','project','902','inspection','AFGESCHERMDE KENNIS',$rule,'CI andere bron');$ids[]=$private;
     $public=realpath(__DIR__.'/../public');
@@ -131,7 +131,7 @@ try{
     foreach(array_keys($revision) as $key)if(str_starts_with($key,'knowledge_rule['))unset($revision[$key]);
     $fields=['title'=>'CI onderhoud revisie 3','source'=>'CI nieuwe bron revisie','classification'=>'CI-1','material'=>'CI hout',
         'description'=>'CI herzien schilderwerk','unit'=>'m2','kind'=>'preventief','defect_code'=>'','cycle_years'=>'7',
-        'cycle_basis'=>'maintenance','building_year_fallback'=>'0','unit_cost_euros'=>'234,56','price_year'=>'2026'];
+        'cycle_basis'=>'maintenance','building_year_fallback'=>'0','unit_cost_euros'=>'234,56','price_year'=>'2026','price_kind'=>'estimate'];
     $revise=$revision+['knowledge_rule'=>$fields];
     [$status,$html]=$request(702,$url);
     $check($status===200&&$form($html,'revise')===[],'Reviewer cannot edit without create grant');
