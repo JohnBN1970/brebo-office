@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use Brebo\Office\Inzet\{OnSiteProjectReportRuntime,OnSiteOfficeMessages,OnSiteAutomaticLanguage,OnSiteEmployeeLanguageClient,OnSiteLanguageVoiceBridge,OnSiteLocalSpeechClient};
+use Brebo\Office\Inzet\{OnSiteProjectReportRuntime,OnSiteOfficeMessages,OnSiteAutomaticLanguage,OnSiteEmployeeLanguageClient,OnSiteLanguageVoiceBridge,OnSiteLocalSpeechClient,OnSiteLocalTranslationClient};
 
 if(PHP_SAPI!=='cli'||($argv[1]??'')!=='OFFICE-TEST'||count($argv)>3
     ||(count($argv)===3&&$argv[2]!=='--check')||!function_exists('posix_geteuid')||posix_geteuid()===0){
@@ -12,11 +12,13 @@ require_once __DIR__.'/../src/Inzet/OnSiteOfficeMessages.php';
 require_once __DIR__.'/../src/Inzet/OnSiteAutomaticLanguage.php';
 require_once __DIR__.'/../src/Inzet/OnSiteLanguageVoiceBridge.php';
 require_once __DIR__.'/../src/Inzet/OnSiteLocalSpeechClient.php';
+require_once __DIR__.'/../src/Inzet/OnSiteLocalTranslationClient.php';
 require_once __DIR__.'/../deployment/vps/OfficeOnSiteAutomaticLanguageSchema.php';
 try{
     if(!OnSiteAutomaticLanguage::enabled()
         ||getenv('OFFICE_PUBLIC_HOST')!=='office-test.brebobv.nl'
-        ||(OnSiteLocalSpeechClient::enabled()&&OnSiteLocalSpeechClient::readiness()!=='configured'))
+        ||(OnSiteLocalSpeechClient::enabled()&&OnSiteLocalSpeechClient::readiness()!=='configured')
+        ||(OnSiteLocalTranslationClient::enabled()!==true&&getenv('OFFICE_TEST_ONSITE_LOCAL_TRANSLATION_ENABLED')==='enabled'))
         throw new RuntimeException('worker_not_enabled');
     $dsn=getenv('OFFICE_INTAKE_PDO_DSN');$user=getenv('OFFICE_INTAKE_DB_USER');$pass=getenv('OFFICE_INTAKE_DB_PASSWORD');
     if(!is_string($dsn)||!preg_match('/^mysql:host=(?:localhost|127\.0\.0\.1);(?:port=3306;)?dbname=brebo_office_test;charset=utf8mb4$/D',$dsn)
@@ -29,34 +31,57 @@ try{
     $bridge->check();
     if(($argv[2]??'')==='--check'){echo "ONSITE_LANGUAGE_WORKER_PREFLIGHT=PASS\n";exit(0);}
     $localSpeech=new OnSiteLocalSpeechClient();
-    $provider=static function(string $kind,string $value,string $target,?string $hint=null)use($localSpeech):array{
-        if($kind==='speech'&&OnSiteLocalSpeechClient::enabled()){
-            // Speech recognition remains on the VPS. Until local MADLAD is
-            // installed, the transcript is a review-only item, never sent out.
-            $transcription=$localSpeech->transcribe($value);
+    $localTranslation=new OnSiteLocalTranslationClient();
+    $provider=static function(string $kind,string $value,string $target,?string $hint=null)use($localSpeech,$localTranslation):array{
+        if(!OnSiteLocalTranslationClient::enabled()){
             return [
-                'status'=>'uncertain',
+                'status'=>'uncertain','source_text'=>$kind==='text'?$value:null,
+                'detected_languages'=>[],'target_language'=>$target,'translated_text'=>null,
+                'human_review_required'=>true,'review_reasons'=>['local_translation_not_ready'],
+            ];
+        }
+        if($kind==='text'){
+            return $localTranslation->translate($value,$target,null);
+        }
+        if($kind==='speech'){
+            if(!OnSiteLocalSpeechClient::enabled()){
+                return [
+                    'status'=>'uncertain','source_text'=>null,'detected_languages'=>[],
+                    'target_language'=>$target,'translated_text'=>null,
+                    'human_review_required'=>true,'review_reasons'=>['local_speech_not_ready'],
+                ];
+            }
+            $transcription=$localSpeech->transcribe($value);
+            $detected=$transcription['detected_languages'][0]??null;
+            if(($transcription['status']??null)!=='transcribed'||!is_string($transcription['source_text']??null)
+                ||!is_string($detected)||!in_array($detected,['nl','pl','uk','cs','ro','tr','en'],true)){
+                return [
+                    'status'=>'uncertain','source_text'=>$transcription['source_text']??null,
+                    'detected_languages'=>$transcription['detected_languages']??[],
+                    'target_language'=>$target,'translated_text'=>null,'human_review_required'=>true,
+                    'review_reasons'=>array_values(array_unique(array_merge(
+                        $transcription['review_reasons']??[],['local_speech_uncertain']
+                    ))),
+                ];
+            }
+            $translated=$localTranslation->translate($transcription['source_text'],$target,$detected);
+            return [
+                'status'=>$translated['status']??'uncertain',
                 'source_text'=>$transcription['source_text'],
-                'detected_languages'=>$transcription['detected_languages'],
+                'detected_languages'=>[$detected],
                 'target_language'=>$target,
-                'translated_text'=>null,
+                'translated_text'=>$translated['translated_text']??null,
                 'human_review_required'=>true,
                 'review_reasons'=>array_values(array_unique(array_merge(
                     $transcription['review_reasons']??[],
-                    ['local_translation_not_ready']
+                    $translated['review_reasons']??[]
                 ))),
             ];
         }
-        // Text jobs and speech jobs without the local engine are deliberately
-        // held for human review. No external speech or translation provider.
         return [
-            'status'=>'uncertain',
-            'source_text'=>$kind==='text'?$value:null,
-            'detected_languages'=>[],
-            'target_language'=>$target,
-            'translated_text'=>null,
-            'human_review_required'=>true,
-            'review_reasons'=>['local_translation_not_ready'],
+            'status'=>'unsupported','source_text'=>null,'detected_languages'=>[],
+            'target_language'=>$target,'translated_text'=>null,'human_review_required'=>true,
+            'review_reasons'=>['unsupported_job_kind'],
         ];
     };
     $counts=(new OnSiteAutomaticLanguage($db))->work(null,$provider,
