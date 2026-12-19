@@ -24,7 +24,7 @@ final class OnSiteLocalSpeechClient
         $secret=getenv('OFFICE_TEST_ONSITE_LOCAL_SPEECH_HMAC_SECRET');
         if(!function_exists('curl_init')||!defined('CURLOPT_UNIX_SOCKET_PATH')
             ||!is_string($secret)||!preg_match('/^[a-f0-9]{64}$/D',$secret))return 'transport_not_configured';
-        return file_exists(self::SOCKET)&&is_writable(self::SOCKET)?'configured':'socket_unavailable';
+        return file_exists(self::SOCKET)&&@filetype(self::SOCKET)==='socket'&&is_writable(self::SOCKET)?'configured':'socket_unavailable';
     }
 
     /** Returns only a transcript proposal; measurements and model disagreements remain uncertain. */
