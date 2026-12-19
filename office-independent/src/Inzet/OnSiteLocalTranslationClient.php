@@ -78,9 +78,9 @@ final class OnSiteLocalTranslationClient
             ];
         }
         return [
-            'status'=>'translated','source_text'=>$text,'source_language'=>$source,
+            'status'=>'translated','source_text'=>$text,'source_language'=>$source,'detected_languages'=>[],
             'target_language'=>$target,'translated_text'=>$result['translated_text'],
-            'human_review_required'=>false,'review_reasons'=>[],
+            'human_review_required'=>true,'review_reasons'=>[],
             'numbers_preserved'=>true,'measurements_preserved'=>true,
             'model_sha256'=>$result['model_sha256']??null,
             'model_revision'=>$result['model_revision']??null,
