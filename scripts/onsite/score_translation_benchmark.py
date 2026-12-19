@@ -5,7 +5,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from run_madlad_local import measurement_signature, number_signature
+from run_madlad_local import measurement_signature, number_signature, negation_signature
 from score_fleurs_benchmark import distance, tokens
 
 
@@ -50,6 +50,7 @@ def score(manifest, predictions):
         chrf_scores = []
         number_checks = []
         measurement_checks = []
+        negation_checks = []
         for row, prediction in items:
             ref = tokens(row["reference_text"])
             hyp = tokens(prediction["translation"])
@@ -61,18 +62,23 @@ def score(manifest, predictions):
                 raise ValueError(f"Invalid translation text for {case_id}")
             expected_numbers = number_signature(row["source_text"]) == number_signature(prediction["translation"])
             expected_measurements = measurement_signature(row["source_text"]) == measurement_signature(prediction["translation"])
+            expected_negations = negation_signature(row["source_text"]) == negation_signature(prediction["translation"])
             if prediction.get("numbers_preserved") is not expected_numbers:
                 raise ValueError(f"Number-preservation flag mismatch for {case_id}")
             if prediction.get("measurements_preserved") is not expected_measurements:
                 raise ValueError(f"Measurement-preservation flag mismatch for {case_id}")
+            if prediction.get("negations_preserved") is not expected_negations:
+                raise ValueError(f"Negation-preservation flag mismatch for {case_id}")
             number_checks.append(expected_numbers)
             measurement_checks.append(expected_measurements)
+            negation_checks.append(expected_negations)
         reports[f"{pair[0]}->{pair[1]}"] = {
             "cases": len(items),
             "wer": edits / ref_words if ref_words else None,
             "chrf": sum(chrf_scores) / len(chrf_scores),
             "number_preservation_rate": sum(number_checks) / len(number_checks),
             "measurement_preservation_rate": sum(measurement_checks) / len(measurement_checks),
+            "negation_preservation_rate": sum(negation_checks) / len(negation_checks),
         }
     return {"pairs": reports, "total_cases": len(manifest)}
 
