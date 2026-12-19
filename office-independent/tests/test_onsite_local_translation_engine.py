@@ -116,6 +116,16 @@ class LocalTranslationServiceTests(unittest.TestCase):
             with self.assertRaisesRegex(TranslationLengthError, "output_token_limit"):
                 enforce_output_length(["x"] * size)
 
+    def test_compound_number_words_fail_closed_instead_of_partial_normalization(self):
+        self.assertNotEqual(
+            number_signature("Install twenty one panels.", "en"),
+            number_signature("Monteer 20 panelen.", "nl")
+        )
+        self.assertNotEqual(
+            number_signature("Install twenty-one panels.", "en"),
+            number_signature("Monteer 20 panelen.", "nl")
+        )
+
     def test_number_words_and_decades_are_language_aware(self):
         self.assertEqual(number_signature("tien agenten", "nl"), ["10"])
         self.assertEqual(number_signature("10 agentów", "pl"), ["10"])
