@@ -171,9 +171,10 @@ final class OfficeCalcExternalRevisionPromoter
         foreach($candidate['pairs'] as $index=>$pair){
             $row=$rows[$index];$original=$pair['row'];
             $prefix=bccomp((string)$original['labour_unit_cost'],'0',4)>0?'L':'M';
-            if((int)$row['sort_order']!==$index+1||$row['line_type']!=='item'
+            if((int)$row['sort_order']!==$index+1||$row['parent_id']!==null||$row['line_type']!=='item'
                 ||$row['code']!==$prefix.':ext-'.($index+1)
                 ||$row['description']!==$original['description']||$row['unit']!==$original['unit']
+                ||$row['calc_labor_driver']!==($original['calc_labor_driver']??null)
                 ||$row['source_details']!==$original['source_details'])
                 throw new DomainException('De oorspronkelijke financiële bronregel is gewijzigd.');
             foreach(['quantity','labour_unit_cost','material_unit_cost','equipment_unit_cost',
