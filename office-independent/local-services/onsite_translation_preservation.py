@@ -29,9 +29,9 @@ def _decade_tokens(text, language):
         value = re.sub(r"\bjaren\s+(?:(19|20)(\d{2})|(\d{2}))\b",
                        lambda m: f" decade:{(m.group(1) or '19') + (m.group(2) or m.group(3))}s ", value)
     elif language == "cs":
-        value = re.sub(r"\bdvacátých\s+let\b", " decade:20s ", value)
+        value = re.sub(r"\bdvacátých\s+let\b", " decade:1920s ", value)
     elif language == "pl":
-        value = re.sub(r"\bdwudziestych\s+lat\b", " decade:20s ", value)
+        value = re.sub(r"\bdwudziestych\s+lat\b", " decade:1920s ", value)
     elif language == "en":
         value = re.sub(r"\b(19|20)(\d{2})s\b",
                        lambda m: f" decade:{m.group(1)}{m.group(2)}s ", value)
