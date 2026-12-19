@@ -35,7 +35,8 @@ The pilot requires at least three logical CPUs, 7 GiB available RAM and 10 GiB f
 - Review all numeric and unit mismatches against the original and the reference.
 - Run a human-reviewed construction vocabulary/measurement set.
 - Measure cold load, warm latency, p95 and concurrent queue behaviour.
-- Only after a separate review should a persistent local translation process be built and connected to the existing OnSite message flow.
-- Until that service is built and accepted, the existing paid text-translation provider remains the translation path. Local Whisper speech recognition does not itself make translation API-free.
+- Only after a separate review should a persistent local translation process be built and connected to the existing OnSite message flow. The runtime must load the pinned MADLAD model once, expose only a private authenticated Unix socket, enforce request/response size limits, queue bounds, timeouts, resource caps and replay protection, and write no transcript or translation payload to logs or persistent storage.
+- The final employee route is fully local: Whisper, language identification, MADLAD inference, measurement validation and human-review state all execute on the BREBO VPS. No paid transcription/translation provider and no cloud fallback are permitted. Until the local translation runtime and its acceptance gates are complete, the local Whisper path must fail closed into a human-review item rather than forward transcript text to the existing paid translation provider.
+- Model downloads are allowed only as controlled administrator installation steps from pinned public model revisions. Runtime inference must be offline, with outbound network disabled. A missing model, socket timeout, unsupported language, uncertain result or number/unit mismatch must not trigger external-provider fallback.
 
 No production activation is included.
