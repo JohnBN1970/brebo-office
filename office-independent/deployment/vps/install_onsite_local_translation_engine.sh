@@ -22,6 +22,20 @@ KEY=/etc/brebo/office-test-onsite-translation.key
 UNIT=/etc/systemd/system/brebo-office-test-onsite-translation.service
 SOURCE="$(realpath -e -- "$1")"
 
+ancestor="$(dirname -- "$SOURCE")"
+while :; do
+  [[ -d "$ancestor" && "$(stat -c '%u' "$ancestor")" == "0" ]] || {
+    echo "Model source ancestors must be root-owned directories"; exit 2;
+  }
+  mode="$(stat -c '%a' "$ancestor")"
+  mode_value=$((8#$mode))
+  if (( mode_value & 0022 )) && ! (( mode_value & 01000 )); then
+    echo "Model source has a group/world-writable non-sticky ancestor"; exit 2
+  fi
+  [[ "$ancestor" == "/" ]] && break
+  ancestor="$(dirname -- "$ancestor")"
+done
+
 getent group "$GROUP" >/dev/null || { echo "Missing shared OnSite language group"; exit 2; }
 [[ -d "$SOURCE" && ! -L "$SOURCE" ]] || { echo "Model source must be a real directory"; exit 2; }
 for file in config.json model.bin spiece.model model-source.json; do
