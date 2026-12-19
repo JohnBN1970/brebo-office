@@ -148,6 +148,17 @@ $summary=$projection[0]['progress_summary']??[];
 if(($summary['available']??false)!==true||abs((float)$summary['actual_percent']-50.0)>0.01
   ||($summary['color']??null)!=='darkgreen'||($summary['comparison']??'')!=='lineaire kalenderreferentie; geen resource-loaded baseline')
   throw new RuntimeException('Weighted, revision-bound actual progress summary incorrect');
+$db->exec('INSERT INTO office_project_wbs_nodes VALUES (6,3)');
+$earlyStart=(new DateTimeImmutable($observed,new DateTimeZone('Europe/Amsterdam')))->modify('-10000 minutes')->format('Y-m-d H:i:s');
+$earlyEnd=(new DateTimeImmutable($observed,new DateTimeZone('Europe/Amsterdam')))->modify('+10 minutes')->format('Y-m-d H:i:s');
+$db->prepare("INSERT INTO office_project_plan_activities VALUES (4,6,3,'A-040','Vroeg afgerond',?,?,10000,'done',2,1,1)")
+  ->execute([$earlyStart,$earlyEnd]);
+$earlyEvidence=json_encode(['progress_percent'=>100,'observed_at'=>$observed,'status'=>'done','revision'=>2],JSON_THROW_ON_ERROR);
+$db->prepare("INSERT INTO office_project_plan_events VALUES (NULL,6,4,1,2,1,'progress_recorded','{}',?)")->execute([$earlyEvidence]);
+$earlyProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>6]]);
+if(($earlyProjection[0]['progress_summary']['color']??null)!=='darkgreen'
+  ||(float)($earlyProjection[0]['progress_summary']['delta_percent_points']??0)<=0)
+  throw new RuntimeException('Early completion must remain dark green even inside the one-point margin');
 $staleEvidence=json_encode(['progress_percent'=>25,'observed_at'=>(new DateTimeImmutable('yesterday',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d H:i:s'),'status'=>'in_progress','revision'=>2],JSON_THROW_ON_ERROR);
 $db->prepare("UPDATE office_project_plan_events SET after_json=? WHERE activity_id=2")->execute([$staleEvidence]);
 $staleProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
