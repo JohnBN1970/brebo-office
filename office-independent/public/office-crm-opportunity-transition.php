@@ -50,18 +50,18 @@ if ($buildingReady) {
     $missing=array_diff($linked,array_map('intval',array_column($choices,'id')));
 }
 $storedStage=(string)$item['stage'];
-$next=$item['status']==='open' ? (\Brebo\Office\Crm\OfficeCrmFunnel::NEXT[$storedStage]??[]) : [];
+$next=$item['status']==='open' ? (\\Brebo\\Office\\Crm\\OfficeCrmFunnel::NEXT[$storedStage]??[]) : [];
 if (getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
     && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
     require_once dirname(__DIR__).'/src/Crm/OfficeCrmOpportunityProgress.php';
-    $enriched=\Brebo\Office\Crm\OfficeCrmOpportunityProgress::enrich($db,[$item],(int)$operator->operatorId);
+    $enriched=\\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::enrich($db,[$item],(int)$operator->operatorId);
     $item=$enriched[0]??$item;
     if ($storedStage==='onhold') {
-        $resume=(string)($item['workflow_resume_stage']??'prospect');
-        $next=array_values(array_intersect([$resume,'lost'],\Brebo\Office\Crm\OfficeCrmFunnel::NEXT['onhold']));
+        $resume=$item['workflow_resume_stage']??null;
+        $next=is_string($resume)?array_values(array_intersect([$resume,'lost'],\\Brebo\\Office\\Crm\\OfficeCrmFunnel::NEXT['onhold'])):[];
     } elseif (!empty($item['workflow_auto_stage'])) {
-        $next=array_values(array_intersect(['onhold','won','lost'],$next));
-        if (!$next) $next=['onhold','won','lost'];
+        $effective=(string)$item['stage'];
+        $next=array_values(array_intersect(['onhold','won','lost'],\\Brebo\\Office\\Crm\\OfficeCrmFunnel::NEXT[$effective]??[]));
     }
 }
 $directEnabled=\Brebo\Office\Intake\OfficeMount::isTest()
@@ -745,7 +745,7 @@ if ($method==='POST') {
     $to=is_string($_POST['stage']??null)?$_POST['stage']:'';
     if (!in_array($to,$next,true)) { http_response_code(400); exit('Ongeldige faseovergang.'); }
     try {
-        $ok=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->transition($id,(string)($item['stored_stage']??$storedStage),$to,(int)$operator->operatorId,$to==='lost'?['primary'=>$_POST['loss_primary']??null,'reasons'=>array_merge(is_string($_POST['loss_primary']??null)?[$_POST['loss_primary']]:[],is_string($_POST['loss_secondary']??null)&&$_POST['loss_secondary']!==''?[$_POST['loss_secondary']]:[]),'explanation'=>$_POST['loss_explanation']??'']:null);
+        $ok=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->transition($id,(string)($item['stored_stage']??$storedStage),$to,(int)$operator->operatorId,$to==='lost'?['primary'=>$_POST['loss_primary']??null,'reasons'=>array_merge(is_string($_POST['loss_primary']??null)?[$_POST['loss_primary']]:[],is_string($_POST['loss_secondary']??null)&&$_POST['loss_secondary']!==''?[$_POST['loss_secondary']]:[]),'explanation'=>$_POST['loss_explanation']??'']:null,(string)$item['stage']);
         if (!$ok) { http_response_code(409); exit('De deal is intussen gewijzigd. Vernieuw de pagina.'); }
         $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
         header('Location: /office-test/crm/verkoopkansen?updated='.$id,true,303); exit;
