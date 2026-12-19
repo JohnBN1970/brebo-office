@@ -1,0 +1,79 @@
+<?php
+declare(strict_types=1);
+namespace Brebo\Office\Crm;
+
+use PDO;
+
+/** Derives the visible Deal phase from its latest real calculation and quotation artifacts. */
+final class OfficeCrmOpportunityProgress
+{
+    public static function enrich(PDO $db,array $items): array
+    {
+        $ids=[];
+        foreach($items as $item){$id=filter_var($item['id']??null,FILTER_VALIDATE_INT);if($id!==false&&$id>0)$ids[]=(int)$id;}
+        $ids=array_values(array_unique($ids));
+        if(!$ids)return $items;
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $latestDraft="(SELECT d2.id FROM office_calc_crm_drafts d2 WHERE d2.opportunity_id=o.id AND d2.project_id IS NULL ORDER BY d2.id DESC LIMIT 1)";
+        $sql="SELECT o.id,
+          $latestDraft AS calc_draft_id,
+          (SELECT MAX(cv.version_no) FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.status<>'external_history' WHERE d.id=$latestDraft) AS calc_revision,
+          (SELECT cv.status FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.status<>'external_history' WHERE d.id=$latestDraft ORDER BY cv.version_no DESC,cv.id DESC LIMIT 1) AS calc_version_status,
+          (SELECT c.status FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id WHERE d.id=$latestDraft LIMIT 1) AS calc_status,
+          (SELECT q.id FROM office_calc_crm_drafts d JOIN office_quotation_budget_bindings b ON b.draft_id=d.id JOIN office_quotations q ON q.id=b.quotation_id AND q.version=b.quotation_version WHERE d.id=$latestDraft ORDER BY q.id DESC LIMIT 1) AS quotation_id,
+          (SELECT q.status FROM office_calc_crm_drafts d JOIN office_quotation_budget_bindings b ON b.draft_id=d.id JOIN office_quotations q ON q.id=b.quotation_id AND q.version=b.quotation_version WHERE d.id=$latestDraft ORDER BY q.id DESC LIMIT 1) AS quotation_status,
+          (SELECT b.calculation_version FROM office_calc_crm_drafts d JOIN office_quotation_budget_bindings b ON b.draft_id=d.id JOIN office_quotations q ON q.id=b.quotation_id AND q.version=b.quotation_version WHERE d.id=$latestDraft ORDER BY q.id DESC LIMIT 1) AS quotation_calculation_version,
+          (SELECT q.version FROM office_calc_crm_drafts d JOIN office_quotation_budget_bindings b ON b.draft_id=d.id JOIN office_quotations q ON q.id=b.quotation_id AND q.version=b.quotation_version WHERE d.id=$latestDraft ORDER BY q.id DESC LIMIT 1) AS quotation_version
+          FROM office_crm_opportunities o WHERE o.id IN ($marks)";
+        $q=$db->prepare($sql);$q->execute($ids);$map=[];
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)$map[(int)$row['id']=self::resolve($row);
+        foreach($items as &$item){
+            $id=(int)($item['id']??0);
+            if(isset($map[$id])){
+                $item['stored_stage']=$item['stage']??'prospect';
+                $item['stage']=$map[$id]['stage'];
+                $item['workflow_status']=$map[$id]['status'];
+                $item['workflow_auto_stage']=$map[$id]['automatic'];
+                $item['workflow_calc_draft_id']=$map[$id]['calc_draft_id'];
+                $item['workflow_quotation_id']=$map[$id]['quotation_id'];
+                $item['workflow_calc_revision']=$map[$id]['calc_revision'];
+            }
+        }
+        unset($item);
+        return $items;
+    }
+
+    public static function resolve(array $row): array
+    {
+        $stored=(string)($row['stored_stage']??$row['stage']??'prospect');
+        if(in_array($stored,['onhold','won','lost'],true)){
+            return ['stage'=>$stored,'status'=>match($stored){'onhold'=>'On hold — handmatige opvolging','won'=>'Gegund — projectoverdracht','lost'=>'Verloren — afgesloten'},'automatic'=>false,'calc_draft_id'=>null,'quotation_id'=>null,'calc_revision'=>null];
+        }
+        $draft=$row['calc_draft_id']??null;$revision=isset($row['calc_revision'])?(int)$row['calc_revision']:null;
+        $quotation=$row['quotation_id']??null;$quoteRevision=isset($row['quotation_calculation_version'])?(int)$row['quotation_calculation_version']:null;
+        if($quotation!==null&&$revision!==null&&$quoteRevision===$revision){
+            $status=(string)($row['quotation_status']??'draft');
+            return ['stage'=>$status==='sent'?'negotiation':'proposal','status'=>match($status){
+                'draft'=>'Offerteconcept · versie '.(int)($row['quotation_version']??1),
+                'review'=>'Offerte ter goedkeuring','approved'=>'Offerte goedgekeurd · klaar voor uitgifte',
+                'sent'=>'Offerte verzonden · onderhandeling','accepted'=>'Offerte geaccepteerd · projectoverdracht vereist',
+                'rejected'=>'Offerte afgewezen · herziening nodig','withdrawn'=>'Offerte ingetrokken',
+                default=>'Offerte · status '.$status
+            },'automatic'=>true,'calc_draft_id'=>$draft,'quotation_id'=>$quotation,'calc_revision'=>$revision];
+        }
+        if($draft!==null){
+            if($quotation!==null)$label='Calculatie gewijzigd · offerte sluit niet meer aan';
+            elseif($revision===null)$label='Calculatie aangemaakt · nog geen revisie';
+            else{$s=(string)($row['calc_version_status']??$row['calc_status']??'draft');$label=match($s){
+                'draft'=>'Calculatieconcept · revisie '.sprintf('%02d',$revision),
+                'in_progress'=>'Calculatie in bewerking · revisie '.sprintf('%02d',$revision),
+                'external_confirmed'=>'Bron gecontroleerd · revisie '.sprintf('%02d',$revision),
+                'accepted','approved'=>'Calculatie vastgesteld · revisie '.sprintf('%02d',$revision),
+                'locked'=>'Calculatie vergrendeld · revisie '.sprintf('%02d',$revision),
+                default=>'Calculatie · revisie '.sprintf('%02d',$revision)
+            };}
+            return ['stage'=>'opportunity','status'=>$label,'automatic'=>true,'calc_draft_id'=>$draft,'quotation_id'=>$quotation,'calc_revision'=>$revision];
+        }
+        return ['stage'=>'prospect','status'=>'Intake · calculatie nog niet gestart','automatic'=>true,'calc_draft_id'=>null,'quotation_id'=>null,'calc_revision'=>null];
+    }
+}
