@@ -213,6 +213,18 @@ final class OfficeCalcExternalRevisionPromoter
         return false;
     }
 
+    private function isPromotedNativeVersion(int $draft,int $version):bool
+    {
+        $q=$this->db->prepare('SELECT after_json FROM office_calc_crm_draft_changes WHERE draft_id=? AND event_kind=? ORDER BY id DESC');
+        $q->execute([$draft,'revision_saved']);
+        foreach($q->fetchAll(PDO::FETCH_COLUMN) as $raw){
+            $event=json_decode((string)$raw,true);
+            $binding=$event['external_promotion']??null;
+            if(is_array($binding)&&(int)($binding['native_version_id']??0)===$version)return true;
+        }
+        return false;
+    }
+
     public function promote(int $draft,int $actor,int $sourceVersion,string $expectedRevision,
         callable $rights,\Brebo\Office\Documents\OfficeArchiveUpload $uploads):array
     {
@@ -237,8 +249,12 @@ final class OfficeCalcExternalRevisionPromoter
             $before=$audit->state($draft);$audit->expect($expectedRevision,$before);
             $native=(int)$identity['native_id'];
             $current=$before['version']??null;
-            $this->require(is_array($current)&&$current['status']===OfficeCalcVersionSelection::EXTERNAL_CONFIRMED,
-                'De actieve versie is geen bevestigde externe bronbasis; maak geen parallelle revisie.');
+            $currentCanAdvance=is_array($current)&&(
+                $current['status']===OfficeCalcVersionSelection::EXTERNAL_CONFIRMED
+                ||($current['status']==='draft'&&$this->isPromotedNativeVersion($draft,(int)$current['id']))
+            );
+            $this->require($currentCanAdvance,
+                'De actieve versie is geen bevestigde bronbasis of eerdere bronconversie. Een niet-gerelateerde actieve conceptversie wordt niet verdrongen.');
             $q=$this->db->prepare('SELECT s.*,v.version_no,v.status AS version_status,v.direct_cost,v.sales_price
                 FROM office_calc_external_version_sources s JOIN calculation_versions v
                   ON v.id=s.version_id AND v.calculation_id=s.calculation_id
