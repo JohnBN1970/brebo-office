@@ -445,7 +445,11 @@ final class OfficeCalculationQuotationDraft
     public static function sourceIsCurrentForProgress(PDO $db,int $dealId,int $quotationId,int $version,int $actor): bool
     {
         if(min($dealId,$quotationId,$version,$actor)<1) return false;
+        $ownsTransaction=!$db->inTransaction();
         try {
+            // Commercial snapshotForVersion deliberately requires a source transaction.
+            // Own a read-only transaction for board/detail reads; never commit caller work.
+            if($ownsTransaction) $db->beginTransaction();
             $q=$db->prepare("SELECT v.snapshot_json,v.snapshot_sha256,b.cost_json,b.cost_sha256,
                     cv.id AS native_version_id,cv.status AS version_status
                 FROM office_quotations q
@@ -471,8 +475,10 @@ final class OfficeCalculationQuotationDraft
             if(isset($snapshot['commercial_breakdown'])) self::assertCommercialSnapshot($db,$row,$snapshot);
             self::assertCostSnapshot($db,$row);
             return true;
-        } catch (\Throwable $e) {
+        } catch (\\Throwable $e) {
             return false;
+        } finally {
+            if($ownsTransaction && $db->inTransaction()) $db->rollBack();
         }
     }
 
