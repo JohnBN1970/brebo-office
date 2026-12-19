@@ -58,9 +58,9 @@ describe("authenticated Moneybird document-recognition routes", () => {
     vi.stubGlobal("fetch", fetchMock);
     const response = await router.fetch(await signedRequest(path, "POST", body), {
       ...baseEnv, MONEYBIRD_DOCUMENT_INTAKE_ENABLED: "disabled",
-    } as Env);
+    } as Parameters<typeof router.fetch>[1]);
     expect(response.status).toBe(503);
-    expect((await response.json()).error.code).toBe("document_intake_disabled");
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("document_intake_disabled");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -70,7 +70,7 @@ describe("authenticated Moneybird document-recognition routes", () => {
     vi.stubGlobal("fetch", fetchMock);
     const response = await router.fetch(new Request("https://example.test" + path, {
       method: "POST", headers: { "Content-Type": "application/json" }, body,
-    }), baseEnv as Env);
+    }), baseEnv as Parameters<typeof router.fetch>[1]);
     expect(response.status).toBe(401);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -89,7 +89,7 @@ describe("authenticated Moneybird document-recognition routes", () => {
       }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const first = await router.fetch(await signedRequest(path, "POST", input.body), baseEnv as Env);
+    const first = await router.fetch(await signedRequest(path, "POST", input.body), baseEnv as Parameters<typeof router.fetch>[1]);
     expect(first.status).toBe(202);
     expect(first.headers.get("Cache-Control")).toBe("no-store, private");
     const firstBody = await first.json() as { document: Record<string, unknown> };
@@ -108,7 +108,7 @@ describe("authenticated Moneybird document-recognition routes", () => {
     expect(file.name).toBe(storedFilename);
     expect(file.size).toBe(input.bytes.byteLength);
 
-    const replay = await router.fetch(await signedRequest(path, "POST", input.body), baseEnv as Env);
+    const replay = await router.fetch(await signedRequest(path, "POST", input.body), baseEnv as Parameters<typeof router.fetch>[1]);
     expect(replay.status).toBe(200);
     expect(await replay.json()).toMatchObject({ idempotent_replay: true, document: { provider_document_id: "987654321" } });
     expect(fetchMock).toHaveBeenCalledTimes(4);
@@ -123,7 +123,7 @@ describe("authenticated Moneybird document-recognition routes", () => {
     });
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    const response = await router.fetch(await signedRequest(path, "POST", body), baseEnv as Env);
+    const response = await router.fetch(await signedRequest(path, "POST", body), baseEnv as Parameters<typeof router.fetch>[1]);
     expect(response.status).toBe(422);
     expect((await response.json()).error.code).toBe("invalid_document");
     expect(fetchMock).not.toHaveBeenCalled();
@@ -141,11 +141,11 @@ describe("authenticated Moneybird document-recognition routes", () => {
         attachments: [{ id: "55", filename: "cc-" + input.sourceHash.slice(0, 12) + "-synthetic-invoice.pdf", content_type: "application/pdf", size: input.bytes.byteLength }],
       }));
     vi.stubGlobal("fetch", fetchMock);
-    const rejected = await router.fetch(await signedRequest(path, "POST", wrongBody), baseEnv as Env);
+    const rejected = await router.fetch(await signedRequest(path, "POST", wrongBody), baseEnv as Parameters<typeof router.fetch>[1]);
     expect(rejected.status).toBe(422);
     expect(fetchMock).not.toHaveBeenCalled();
     const correctedBody = JSON.stringify({ filename: "synthetic-invoice.pdf", content_type: "application/pdf", content_base64: toBase64(input.bytes) });
-    const accepted = await router.fetch(await signedRequest(path, "POST", correctedBody), baseEnv as Env);
+    const accepted = await router.fetch(await signedRequest(path, "POST", correctedBody), baseEnv as Parameters<typeof router.fetch>[1]);
     expect(accepted.status).toBe(202);
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
@@ -154,14 +154,14 @@ describe("authenticated Moneybird document-recognition routes", () => {
     const input = await fixture();
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response("private-provider-token", { status: 403 }));
     vi.stubGlobal("fetch", fetchMock);
-    const first = await router.fetch(await signedRequest(path, "POST", input.body), baseEnv as Env);
+    const first = await router.fetch(await signedRequest(path, "POST", input.body), baseEnv as Parameters<typeof router.fetch>[1]);
     expect(first.status).toBe(502);
     const body = await first.text();
     expect(body).toContain("document_reconciliation_required");
     expect(body).not.toContain("private-provider-token");
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    const retry = await router.fetch(await signedRequest(path, "POST", input.body), baseEnv as Env);
+    const retry = await router.fetch(await signedRequest(path, "POST", input.body), baseEnv as Parameters<typeof router.fetch>[1]);
     expect(retry.status).toBe(409);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -174,7 +174,7 @@ describe("authenticated Moneybird document-recognition routes", () => {
       events: [{ data: { private: "must-not-be-forwarded" } }],
     }]));
     vi.stubGlobal("fetch", fetchMock);
-    const response = await router.fetch(await signedRequest(pendingPath, "GET"), baseEnv as Env);
+    const response = await router.fetch(await signedRequest(pendingPath, "GET"), baseEnv as Parameters<typeof router.fetch>[1]);
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store, private");
     const body = await response.text();
@@ -188,7 +188,7 @@ describe("authenticated Moneybird document-recognition routes", () => {
     vi.stubGlobal("fetch", fetchMock);
     const response = await router.fetch(await signedRequest(pendingPath, "GET"), {
       ...baseEnv, MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED: "disabled",
-    } as Env);
+    } as Parameters<typeof router.fetch>[1]);
     expect(response.status).toBe(503);
     expect(fetchMock).not.toHaveBeenCalled();
   });
