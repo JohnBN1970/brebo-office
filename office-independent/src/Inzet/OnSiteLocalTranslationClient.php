@@ -68,6 +68,7 @@ final class OnSiteLocalTranslationClient
             ||($result['human_review_required']??true)!==false
             ||($result['numbers_preserved']??false)!==true
             ||($result['measurements_preserved']??false)!==true
+            ||($result['negations_preserved']??false)!==true
             ||!is_string($result['translated_text']??null)
             ||trim($result['translated_text'])===''){
             return [
@@ -81,7 +82,7 @@ final class OnSiteLocalTranslationClient
             'status'=>'translated','source_text'=>$text,'source_language'=>$source,'detected_languages'=>[],
             'target_language'=>$target,'translated_text'=>$result['translated_text'],
             'human_review_required'=>true,'review_reasons'=>[],
-            'numbers_preserved'=>true,'measurements_preserved'=>true,
+            'numbers_preserved'=>true,'measurements_preserved'=>true,'negations_preserved'=>true,
             'model_sha256'=>$result['model_sha256']??null,
             'model_revision'=>$result['model_revision']??null,
         ];
