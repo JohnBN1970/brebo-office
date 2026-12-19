@@ -24,7 +24,11 @@ final class OfficeProjectPlanReader {
     require_once dirname(__DIR__).'/Intake/OfficeMount.php';
     $testMount=\Brebo\Office\Intake\OfficeMount::isTest();
     if($testMount&&getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED')==='enabled'&&self::hasTable($db,'office_project_plan_activities')&&self::hasTable($db,'office_project_wbs_nodes')) {
-      $q=$db->prepare("SELECT a.project_id,a.id AS activity_id,a.wbs_node_id,a.code,a.title,a.starts_at,a.ends_at,a.planned_minutes,a.status
+      $progressEvidence = self::hasTable($db,'office_project_plan_events')
+        ? "(SELECT e.after_json FROM office_project_plan_events e WHERE e.project_id=a.project_id AND e.activity_id=a.id AND e.revision_after=a.revision AND e.event_type='progress_recorded' ORDER BY e.revision_after DESC LIMIT 1)"
+        : 'NULL';
+      $q=$db->prepare("SELECT a.project_id,a.id AS activity_id,a.wbs_node_id,a.code,a.title,a.starts_at,a.ends_at,a.planned_minutes,a.status,
+          $progressEvidence AS progress_evidence
         FROM office_project_plan_activities a
         JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id
         WHERE a.project_id IN ($placeholders) ORDER BY a.project_id,a.starts_at,a.id LIMIT 10001");
@@ -85,14 +89,67 @@ final class OfficeProjectPlanReader {
         error_log('Project arbeidsplanning bron niet beschikbaar: '.get_class($error));
       }
     }
+    $now = new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam'));
     foreach($projects as &$project) {
       $id=(int)$project['id'];
-      if(isset($byProject[$id]))$project=array_merge($project,$byProject[$id]);
+      if(isset($byProject[$id])) {
+        $byProject[$id]['progress_summary']=self::summarizeProgress($byProject[$id],$now);
+        $project=array_merge($project,$byProject[$id]);
+      }
       if($testMount&&(isset($byProject[$id])||$assigned!==null))$project['project_assigned_minutes']=$assigned[$id]??null;
     }
     unset($project);
     return $projects;
   }
+  /**
+   * Weighted project progress from the exact current activity revision.
+   * The planned comparison is explicitly a linear calendar reference, not a
+   * resource-loaded baseline. Missing/stale evidence never becomes green.
+   */
+  private static function summarizeProgress(array $project,DateTimeImmutable $now): array {
+    $items=$project['plan_items']??[];
+    if(!is_array($items)||$items===[])return ['available'=>false,'color'=>'gray','reason'=>'Geen native WBS-activiteiten'];
+    if((int)($project['planning_draft_count']??0)>0)return ['available'=>false,'color'=>'gray','reason'=>'WBS bevat conceptactiviteiten'];
+    $weightTotal=0;$actualTotal=0.0;$plannedTotal=0.0;$fresh=true;$overdue=false;$latest=null;
+    foreach($items as $item) {
+      $status=(string)($item['status']??'');
+      if($status==='cancelled')continue;
+      if(!in_array($status,['planned','ready','in_progress','done'],true))return ['available'=>false,'color'=>'gray','reason'=>'Niet alle werkpakketten zijn vastgesteld'];
+      $start=self::dateTime($item['starts_at']??null);
+      $end=self::dateTime($item['ends_at']??null);
+      $minutes=filter_var($item['planned_minutes']??null,FILTER_VALIDATE_INT);
+      if(!$start||!$end||$end<=$start||!is_int($minutes)||$minutes<=0)return ['available'=>false,'color'=>'gray','reason'=>'Werkpakket mist geldige datums of gewogen inspanning'];
+      if($status!=='done'&&$now>$end)$overdue=true;
+      $evidence=json_decode((string)($item['progress_evidence']??''),true);
+      if(!is_array($evidence)||!is_int($evidence['progress_percent']??null)
+        ||$evidence['progress_percent']<0||$evidence['progress_percent']>100
+        ||($evidence['status']??null)!==$status
+        ||(int)($evidence['revision']??0)!==(int)($item['revision']??0)
+        ||!is_string($evidence['observed_at']??null))return ['available'=>false,'color'=>$overdue?'purple':'gray','reason'=>$overdue?'Einddatum verstreken; voortgangsbewijs ontbreekt':'Voortgangsbewijs ontbreekt'];
+      $observed=self::dateTime($evidence['observed_at']);
+      if(!$observed||$observed>$now||($status==='done')!==($evidence['progress_percent']===100))
+        return ['available'=>false,'color'=>$overdue?'purple':'gray','reason'=>'Voortgangsbewijs ongeldig of niet actueel'];
+      if($observed->format('Y-m-d')!==$now->format('Y-m-d'))$fresh=false;
+      if($latest===null||$observed>$latest)$latest=$observed;
+      if($status==='done'&&$observed>$end)$overdue=true;
+      $comparison=$status==='done'?$observed:$now;
+      $expected=max(0.0,min(100.0,100.0*($comparison->getTimestamp()-$start->getTimestamp())/($end->getTimestamp()-$start->getTimestamp())));
+      $weight=$minutes;
+      $weightTotal+=$weight;
+      $actualTotal+=$evidence['progress_percent']*$weight;
+      $plannedTotal+=$expected*$weight;
+    }
+    if($weightTotal<=0)return ['available'=>false,'color'=>'gray','reason'=>'Geen gewogen werkpakketinspanning'];
+    $actual=round($actualTotal/$weightTotal,1);
+    $planned=round($plannedTotal/$weightTotal,1);
+    $delta=round($actual-$planned,1);
+    $color=$overdue?'purple':(!$fresh?'gray':($delta>1.0?'darkgreen':($delta< -1.0?'purple':'green')));
+    $reason=$overdue?'Einddatum aantoonbaar verstreken':(!$fresh?'Voortgangsregistratie niet van vandaag':($delta>1.0?'Voor op lineaire kalenderreferentie':($delta< -1.0?'Achter op lineaire kalenderreferentie':'Op lineaire kalenderreferentie')));
+    return ['available'=>true,'actual_percent'=>$actual,'planned_percent'=>$planned,'delta_percent_points'=>$delta,
+      'observed_at'=>$latest?->format('Y-m-d H:i:s'),'color'=>$color,'reason'=>$reason,
+      'comparison'=>'lineaire kalenderreferentie; geen resource-loaded baseline'];
+  }
+
   private static function dateTime(mixed $value,bool $utc=false): ?DateTimeImmutable {
     if(!is_string($value)||!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D',$value))return null;
     $d=DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',$value,new DateTimeZone($utc?'UTC':'Europe/Brussels'));
