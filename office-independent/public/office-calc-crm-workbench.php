@@ -225,6 +225,24 @@ try {
         $submitted=$_POST['csrf']??null;
         if (!is_string($submitted)||!hash_equals($csrf,$submitted)) $deny(403,'CSRF_MISMATCH');
         $action=(string)($_POST['action']??'save_line');
+        if($action==='promote_external_revision'){
+            if(!$collaborationEnabled||$collaboration===null)$deny(403,'COLLABORATION_REQUIRED');
+            $selectedVersion=filter_var($_POST['source_version_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $expected=$_POST['expected_revision']??null;
+            if(!is_int($selectedVersion)||!is_string($expected))$deny(400,'SOURCE_REVISION_INPUT');
+            try{
+                require_once dirname(__DIR__).'/src/Documents/OfficeArchiveUpload.php';
+                require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalRevisionPromoter.php';
+                $uploads=new \Brebo\Office\Documents\OfficeArchiveUpload(getenv('OFFICE_CALC_PREVIEW_UPLOAD_ROOT')?:'');
+                $promoted=(new \Brebo\Office\Calculation\OfficeCalcExternalRevisionPromoter($db))
+                    ->promote($draft,$actor,$selectedVersion,$expected,$rights,$uploads);
+                header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&source_promoted=1&source_version='.$promoted['version_no'],true,303);exit;
+            }catch(DomainException $error){
+                http_response_code(409);exit(htmlspecialchars($error->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));
+            }catch(Throwable){
+                http_response_code(503);exit('De bronrevisie kon niet worden omgezet. Er is niets gewijzigd.');
+            }
+        }
         if($action==='save_company_unit'){
             if(!$collaborationEnabled||!$unitCatalog->canManage((string)$actor))$deny(403,'UNIT_CATALOG_ADMIN');
             foreach(['unit_code','unit_label','unit_reason','expected_unit_revision'] as $name)
