@@ -14,7 +14,7 @@ require_once __DIR__.'/../src/Inzet/OnSiteLanguageVoiceBridge.php';
 require_once __DIR__.'/../src/Inzet/OnSiteLocalSpeechClient.php';
 require_once __DIR__.'/../deployment/vps/OfficeOnSiteAutomaticLanguageSchema.php';
 try{
-    if(!OnSiteAutomaticLanguage::enabled()||OnSiteEmployeeLanguageClient::readiness()!=='configured'
+    if(!OnSiteAutomaticLanguage::enabled()
         ||getenv('OFFICE_PUBLIC_HOST')!=='office-test.brebobv.nl'
         ||(OnSiteLocalSpeechClient::enabled()&&OnSiteLocalSpeechClient::readiness()!=='configured'))
         throw new RuntimeException('worker_not_enabled');
@@ -28,13 +28,11 @@ try{
     $bridge=new OnSiteLanguageVoiceBridge();
     $bridge->check();
     if(($argv[2]??'')==='--check'){echo "ONSITE_LANGUAGE_WORKER_PREFLIGHT=PASS\n";exit(0);}
-    $client=new OnSiteEmployeeLanguageClient();
     $localSpeech=new OnSiteLocalSpeechClient();
-    $provider=static function(string $kind,string $value,string $target,?string $hint=null)use($client,$localSpeech):array{
+    $provider=static function(string $kind,string $value,string $target,?string $hint=null)use($localSpeech):array{
         if($kind==='speech'&&OnSiteLocalSpeechClient::enabled()){
-            // Fully-local policy: never send a local Whisper transcript to the
-            // external translation provider. Until the local MADLAD adapter is
-            // installed, retain the transcript as an explicit review item.
+            // Speech recognition remains on the VPS. Until local MADLAD is
+            // installed, the transcript is a review-only item, never sent out.
             $transcription=$localSpeech->transcribe($value);
             return [
                 'status'=>'uncertain',
@@ -49,9 +47,17 @@ try{
                 ))),
             ];
         }
-        return $kind==='speech'
-            ?$client->automaticSpeech($value,$target,$hint)
-            :$client->automaticTranslate($value,$target);
+        // Text jobs and speech jobs without the local engine are deliberately
+        // held for human review. No external speech or translation provider.
+        return [
+            'status'=>'uncertain',
+            'source_text'=>$kind==='text'?$value:null,
+            'detected_languages'=>[],
+            'target_language'=>$target,
+            'translated_text'=>null,
+            'human_review_required'=>true,
+            'review_reasons'=>['local_translation_not_ready'],
+        ];
     };
     $counts=(new OnSiteAutomaticLanguage($db))->work(null,$provider,
         3,static fn(int $id,string $owner):?string=>$bridge->read($id,$owner));
