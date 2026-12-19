@@ -908,15 +908,17 @@ if($collaborationEnabled&&getenv('OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED')
         unset($sourceItem);
         $currentVersionQuery=$db->prepare("SELECT v.id,v.status FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id WHERE d.id=? AND v.status<>'external_history' ORDER BY v.version_no DESC LIMIT 1");
         $currentVersionQuery->execute([$draft]);$currentVersion=$currentVersionQuery->fetch(PDO::FETCH_ASSOC);
-        $currentIsPromoted=false;
+        $currentIsPromoted=false;$promotedSourceIds=[];
         if(is_array($currentVersion)&&$currentVersion['status']==='draft'){
             $promotionAuditQuery=$db->prepare('SELECT after_json FROM office_calc_crm_draft_changes WHERE draft_id=? AND event_kind=? ORDER BY id DESC');
             $promotionAuditQuery->execute([$draft,'revision_saved']);
             foreach($promotionAuditQuery->fetchAll(PDO::FETCH_COLUMN) as $auditJson){
                 $auditAfter=json_decode((string)$auditJson,true);
-                if((int)($auditAfter['external_promotion']['native_version_id']??0)===(int)$currentVersion['id']){
-                    $currentIsPromoted=true;break;
-                }
+                $promotion=$auditAfter['external_promotion']??null;
+                if(!is_array($promotion))continue;
+                $promotedSource=(int)($promotion['source_version_id']??0);
+                if($promotedSource>0)$promotedSourceIds[$promotedSource]=true;
+                if((int)($promotion['native_version_id']??0)===(int)$currentVersion['id'])$currentIsPromoted=true;
             }
         }
         if($nativeSourceHistory!==[]){
@@ -929,7 +931,9 @@ if($collaborationEnabled&&getenv('OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED')
                 $selected=$selectedSourceId===(int)$source['version_id'];
                 $label=$selected?'Bron van deze native revisie':($source['status']==='external_confirmed'?'Bevestigde bronbasis':'Historische bronrevisie · niet actief');
                 echo '<tr><td>Bronrevisie '.$h($source['version_no']).'</td><td>'.$h($source['modified_at_utc']).'</td><td>'.$h($label).'</td><td><code>'.$h(substr((string)$source['source_sha256'],0,12)).'</code></td><td>';
-                if($currentIsPromoted&&!empty($source['can_promote'])){
+                if(!empty($promotedSourceIds[(int)$source['version_id']])){
+                    echo '<small>Deze bronrevisie is al omgezet.</small>';
+                }elseif($currentIsPromoted&&!empty($source['can_promote'])){
                     echo '<form method="post" action="'.$workbenchUrl.'?draft_id='.$draft.'"><input type="hidden" name="action" value="promote_external_revision">'
                         .'<input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$h($csrf).'">'
                         .'<input type="hidden" name="source_version_id" value="'.(int)$source['version_id'].'">'
