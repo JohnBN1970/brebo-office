@@ -93,7 +93,10 @@ id -Gn "$SERVICE_USER" | tr ' ' '\n' | grep -Fxq "$GROUP" || {
 [[ -z "$(find "$SOURCE_VENV" -xdev ! -uid 0 -print -quit)" ]] || {
   echo "Every benchmark venv entry must be owned by root"; exit 2;
 }
-[[ -z "$(find "$SOURCE_VENV" -xdev -perm /022 -print -quit)" ]] || {
+# Symlink inode mode bits are commonly 0777 on Linux and do not grant
+# write access to the link target. Validate non-symlink entries here; each
+# symlink and its resolved target are checked independently below.
+[[ -z "$(find "$SOURCE_VENV" -xdev ! -type l -perm /022 -print -quit)" ]] || {
   echo "Benchmark venv must not be group/world writable"; exit 2;
 }
 # Validate both symlink objects and their fully resolved targets. Venv Python
