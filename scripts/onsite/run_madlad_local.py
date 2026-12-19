@@ -47,6 +47,20 @@ UNIT_PATTERN = re.compile(
 )
 
 
+NEGATION_PATTERNS = (
+    r"\\bnot\\b", r"\\bno\\b", r"\\bnever\\b", r"\\bwithout\\b",
+    r"\\bniet\\b", r"\\bgeen\\b", r"\\bnooit\\b", r"\\bzonder\\b",
+    r"\\bnie\\b", r"\\bnigdy\\b", r"\\bżaden\\b", r"\\bżadna\\b", r"\\bżadne\\b",
+    r"\\bне\\b", r"\\bні\\b", r"\\bніколи\\b", r"\\bжоден\\b", r"\\bжодна\\b",
+    r"\\bne\\b", r"\\bnikdy\\b", r"\\bžádný\\b", r"\\bžádná\\b",
+    r"\\bnu\\b", r"\\bniciodată\\b", r"\\bniciun\\b", r"\\bnicio\\b",
+    r"\\bdeğil\\b", r"\\byok\\b", r"\\basla\\b",
+)
+NEGATION_RE = re.compile("|".join(f"(?:{pattern})" for pattern in NEGATION_PATTERNS), re.I)
+
+def negation_signature(text):
+    return [match.group().casefold() for match in NEGATION_RE.finditer(text)]
+
 def measurement_signature(text):
     result = []
     for match in UNIT_PATTERN.finditer(text):
@@ -133,6 +147,7 @@ def run(manifest, model_dir, output, threads=2, beam_size=2, limit=None):
                 "source_measurements": measurement_signature(row["source_text"]),
                 "translated_measurements": measurement_signature(translated),
                 "measurements_preserved": measurement_signature(row["source_text"]) == measurement_signature(translated),
+                "negations_preserved": negation_signature(row["source_text"]) == negation_signature(translated),
                 "model_sha256": model_hash,
                 "model_repo": source["repo"],
                 "model_revision": source["revision"],
