@@ -70,7 +70,7 @@ final class MaterialCatalogReadModel
             JOIN '.$this->table('brebo_catalog_import').' ci ON ci.id=p.catalog_import_id
             JOIN '.$this->table('brebo_material_import_reviews').' r ON r.catalog_import_id=ci.id
             WHERE sa.id=? AND p.id=? AND ci.id=? LIMIT 1';
-        $q=$this->db->prepare($sql);$q->execute([$supplierArticleId,$priceId,$importId]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        try{$q=$this->db->prepare($sql);$q->execute([$supplierArticleId,$priceId,$importId]);$row=$q->fetch(PDO::FETCH_ASSOC);}catch(\\PDOException){return null;}
         if(!is_array($row)||($row['currency']??null)!=='EUR'||!is_string($row['unit']??null)||trim($row['unit'])===''
             ||!is_string($row['net_price']??null)||!preg_match('/^[0-9]{1,15}(?:\\.[0-9]{1,4})?$/D',$row['net_price'])
             ||bccomp($row['net_price'],'0',4)<=0||!is_string($row['valid_from']??null)
