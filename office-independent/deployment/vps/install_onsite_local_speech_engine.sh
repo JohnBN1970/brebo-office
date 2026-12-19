@@ -113,6 +113,13 @@ if [[ ! -d /etc/brebo ]]; then install -d -o root -g root -m 0700 /etc/brebo; fi
   printf 'ONSITE_LOCAL_SPEECH_QUEUE_SIZE=4\n'
   printf 'ONSITE_LOCAL_SPEECH_TURBO_MODEL=%s\n' "$MODELS/turbo"
   printf 'ONSITE_LOCAL_SPEECH_LARGE_MODEL=%s\n' "$MODELS/large-v3"
+  printf 'HF_HUB_OFFLINE=1\n'
+  printf 'HF_HUB_DISABLE_IMPLICIT_TOKEN=1\n'
+  printf 'HF_HUB_DISABLE_TELEMETRY=1\n'
+  printf 'PYTHONNOUSERSITE=1\n'
+  printf 'OMP_NUM_THREADS=3\n'
+  printf 'OPENBLAS_NUM_THREADS=3\n'
+  printf 'MKL_NUM_THREADS=3\n'
 } > "$ENV_FILE"
 chown root:root "$ENV_FILE"
 chmod 0600 "$ENV_FILE"
