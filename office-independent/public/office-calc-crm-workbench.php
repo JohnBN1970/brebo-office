@@ -127,6 +127,12 @@ try {
             echo '<section class="panel"><h2>Bevestigde WpCalc-calculatie (alleen lezen)</h2><p>Financiële bron vastgelegd. De bronindeling wordt alleen getoond ter inzage; geen native herberekening. Geen klantakkoord of project.</p>';
             echo '<p>Bronrevisie: '.$e($external['revision']['modified_at_utc']).' · '.$e($external['revision']['modified_origin']==='embedded_modified'?'Interne WpCalc-datum (Nederlandse tijd)':'Bevestigde externe datum').'</p>';
             echo '<dl><dt>Directe kosten</dt><dd>€ '.$e($money($summary['direct_cost_ex_vat'])).'</dd><dt>Arbeidsuren</dt><dd>'.$e($quantity($external['hours'])).'</dd><dt>Verkoop excl. btw</dt><dd>€ '.$e($money($summary['sales_price_ex_vat'])).'</dd><dt>Btw</dt><dd>€ '.$e($money($summary['vat_amount'])).'</dd><dt>Verkoop incl. btw</dt><dd>€ '.$e($money($summary['sale_incl_vat'])).'</dd></dl></section>';
+            echo '<section class="panel"><h2>Bronhistorie</h2><p>Elke nieuwe bronhash wordt als aparte revisie aan dezelfde calculatie gekoppeld. De actieve calculatie en bestaande offerte wijzigen hierdoor niet.</p><div class="table-wrap"><table><thead><tr><th>Revisie</th><th>Wijzigingsdatum</th><th>Status</th><th>Bronherkenning</th></tr></thead><tbody>';
+            foreach(($external['source_history']??[]) as $source){
+                $label=$source['status']==='external_confirmed'?'Bevestigde bronbasis':'Historische bronrevisie · niet actief';
+                echo '<tr><td>Revisie '.$e($source['version_no']).'</td><td>'.$e($source['modified_at_utc']).'</td><td>'.$e($label).'</td><td><code>'.$e(substr((string)$source['source_sha256'],0,12)).'</code></td></tr>';
+            }
+            echo '</tbody></table></div></section>';
             echo '<section class="panel"><h2>'.($external['structure']===null?'Financiële calculatieregels':'Calculatieregels').'</h2><div class="table-wrap"><table><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Norm</th><th>Uren</th><th>Uurtarief</th><th>Arbeid/eh</th><th>Materiaal/eh</th><th>Materieel/eh</th><th>Onderaanneming/eh</th><th>Overig/eh</th><th>Direct totaal</th></tr></thead><tbody>';
             if($external['structure']===null)echo '<tr><td colspan="12">Bronindeling niet beschikbaar voor deze sessie. Alleen bevestigde prijsregels worden getoond.</td></tr>';
             $display=$external['structure']??array_map(static fn(array $row):array=>['kind'=>'priced_leaf','financial'=>$row,'memo'=>''],$external['lines']);
