@@ -155,6 +155,8 @@ class RequestServer:
             self.nonces[nonce] = now
 
     def _handle(self, conn):
+        # The accept loop acquires one bounded-capacity slot before submitting.
+        slot_acquired = True
         conn.settimeout(35)
         try:
             data = bytearray()
@@ -193,7 +195,8 @@ class RequestServer:
             self._send(conn, {"status": "uncertain", "human_review_required": True, "review_reasons": ["local_translation_unavailable"]})
         finally:
             conn.close()
-            self.capacity.release()
+            if slot_acquired:
+                self.capacity.release()
 
     @staticmethod
     def _send(conn, payload):
