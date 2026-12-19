@@ -45,7 +45,7 @@ final class OfficeCrmOpportunityProgress
                     require_once __DIR__.'/../Quotation/OfficeCalculationQuotationDraft.php';
                     $current=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::sourceIsCurrentForProgress(
                         $db,$id,(int)$map[$id]['quotation_id'],(int)$map[$id]['quotation_version'],$actorId);
-                    if (!$current) {
+                    if ($current===false) {
                         $item['workflow_status']=$map[$id]['stage']==='negotiation'
                             ? 'Onderhandeling · calculatie/offerte gewijzigd; herziening vereist'
                             : 'Offertefase · calculatie/offerte gewijzigd; herziening nodig';
