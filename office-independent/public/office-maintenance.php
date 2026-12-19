@@ -198,7 +198,7 @@ try {
                 $domain=$_POST['knowledge_domain']??null;$fields=$_POST['knowledge_rule']??null;
                 if(!is_int($project)||!is_string($domain)||!is_array($fields))throw new InvalidArgumentException('Ongeldige kennisselectie.');
                 require_once $src.'Maintenance/OfficeMaintenanceKnowledge.php';
-                $service=new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db);
+                $service=$knowledgeService($db);
                 if(!$service->canCreate($actor,$buildingId,$project,$domain))$respondError(403,'Kennis aanmaken niet toegestaan.');
                 $id=$service->createRule($actor,$buildingId,$project,$domain,$fields);
                 if($jsonRequested){header('Content-Type: application/json; charset=utf-8');echo json_encode(['knowledge_id'=>$id,'status'=>'draft','revision'=>$revision],JSON_THROW_ON_ERROR);exit;}
@@ -212,7 +212,7 @@ try {
                 $domain=$_POST['knowledge_domain']??null;$token=$_POST['material_source_token']??null;
                 if(!is_int($project)||$domain!=='construction'||!is_string($token))throw new InvalidArgumentException('Ongeldige materiaalprijsselectie.');
                 require_once $src.'Maintenance/OfficeMaintenanceKnowledge.php';
-                $service=new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db);
+                $service=$knowledgeService($db);
                 if(!$service->canCreate($actor,$buildingId,$project,'construction'))$respondError(403,'Kennis aanmaken niet toegestaan.');
                 $id=$service->createMaterialPriceEvidence($actor,$buildingId,$project,'construction',$token);
                 if($jsonRequested){header('Content-Type: application/json; charset=utf-8');echo json_encode(['knowledge_id'=>$id,'status'=>'draft','revision'=>$revision,'price_kind'=>'cost'],JSON_THROW_ON_ERROR);exit;}
@@ -460,7 +460,7 @@ try {
                 try { $target=\Brebo\Office\Maintenance\OfficeMaintenanceAdvice::target($state['dossier'],$context['edit']); }
                 catch (DomainException $e) { /* No suggestions for missing inspection targets. */ }
             }
-            $context['knowledge_workspace']=(new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db))->workspace($actor,$buildingId,$knowledgeQuery,$target);
+            $context['knowledge_workspace']=($knowledgeService($db))->workspace($actor,$buildingId,$knowledgeQuery,$target);
             $context['knowledge_workspace']['suggesting']=$target!==null;
             if ($target!==null && isset($library) && ($context['reference_library']['available']??false)
                 && ($context['knowledge_workspace']['can_create']??false)) {
