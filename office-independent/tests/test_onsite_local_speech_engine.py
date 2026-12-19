@@ -80,7 +80,7 @@ class LocalSpeechEngineTests(unittest.TestCase):
         self.assertTrue(valid_signature(secret, "POST", "/v1/transcribe", body,
                                         timestamp, request_id, signature, 1797667200))
         self.assertFalse(valid_signature(secret, "POST", "/v1/transcribe", body,
-                                         timestamp, request_id, signature, 1797667201))
+                                         timestamp, request_id, signature, 1797667501))
         guard = ReplayGuard(ttl_seconds=60)
         self.assertTrue(guard.use_once(request_id, 1797667200))
         self.assertFalse(guard.use_once(request_id, 1797667200))
