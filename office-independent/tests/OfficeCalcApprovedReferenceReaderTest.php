@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../src/Calculation/OfficeCalcDraftComparison.php';
 require_once __DIR__.'/../src/Calculation/OfficeCalcApprovedRecipeLibrary.php';
 require_once __DIR__.'/../src/Maintenance/OfficeMaintenanceKnowledge.php';
+require_once __DIR__.'/../src/Maintenance/OfficeMaintenanceView.php';
 require_once __DIR__.'/../src/Quotation/OfficeCalculationQuotationDraft.php';
 use Brebo\Office\Calculation\{OfficeCalcApprovedReferenceReader,OfficeCalcDraftComparison,OfficeCalcDraftCollaboration};
 use Brebo\Office\Quotation\OfficeCalculationQuotationDraft;
@@ -165,6 +166,16 @@ $expect(($calcWorkspace['calc_reference_data']['selector']??null)==='approved:'.
     &&($calcWorkspace['calc_selected']['recipe']['instance_id']??null)==='fixture'
     &&($calcWorkspace['selected']['id']??null)===$calcEvidenceId,
     'MJOP workspace can browse, resolve and reopen exact approved Calc recipe evidence by knowledge revision/hash.');
+$viewMethod=new ReflectionMethod(\Brebo\Office\Maintenance\OfficeMaintenanceView::class,'knowledgeWorkspace');
+$viewMethod->setAccessible(true);
+$viewHtml=$viewMethod->invoke(null,['knowledge_workspace'=>$calcWorkspace,'building'=>['id'=>1],
+    'scenario_id'=>'basis','revision'=>1,'csrf'=>'ci-csrf','tab'=>'inspection','scope'=>[],'edit'=>'']);
+$expect(str_contains($viewHtml,'Goedgekeurde calculatierecepten als kennisbron')
+    &&str_contains($viewHtml,'Calc-recept als kennisconcept opslaan')
+    &&str_contains($viewHtml,'Normbron')&&!str_contains($viewHtml,'historical_direct_cost')
+    &&!str_contains($viewHtml,'1264.00000000'),
+    'MJOP UI exposes approved Calc norm evidence but never historical quotation totals.');
+
 $reject(fn()=>$calcKnowledge->createCalcRecipeEvidence(7,1,901,'construction','approved:'.$q4.':1','fixture',
     $calcRecipe['recipe_snapshot_hash'],$calcRecipe['reference_source_hash']),
     'Project read access alone cannot create Calc knowledge evidence without project manage and knowledge-create permission.');
