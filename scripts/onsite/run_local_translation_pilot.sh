@@ -28,10 +28,7 @@ mkdir -- "$OUT"
 # the dedicated output directory and expose only this copy to the sandbox.
 cp -- "$FLEURS/manifest.json" "$OUT/fleurs-source-manifest.json"
 chmod 0600 "$OUT/fleurs-source-manifest.json"
-install -d -m 0500 "$OUT/scripts"
-for script in prepare_translation_benchmark.py run_madlad_local.py score_translation_benchmark.py score_fleurs_benchmark.py; do
-  install -m 0400 "$SCRIPTS/$script" "$OUT/scripts/$script"
-done
+bash "$SCRIPTS/stage_translation_pilot_scripts.sh" "$OUT/scripts"
 echo "TRANSLATION_PILOT_DIR=$OUT"
 
 systemd-run --wait --pipe --collect \

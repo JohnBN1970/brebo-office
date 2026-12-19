@@ -14,8 +14,13 @@ from importlib.metadata import version
 from pathlib import Path
 
 
-# The pilot is run from the checked-out BREBO Office source tree.
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "office-independent" / "local-services"))
+# Prefer the sibling module staged by the pilot. Source-tree unit tests
+# use the same canonical module from the Office checkout.
+script_dir = Path(__file__).resolve().parent
+if (script_dir / "onsite_translation_preservation.py").is_file():
+    sys.path.insert(0, str(script_dir))
+else:
+    sys.path.insert(0, str(script_dir.parents[1] / "office-independent" / "local-services"))
 from onsite_translation_preservation import (
     number_signature, measurement_signature, negation_signature, negations_preserved,
     MAX_INPUT_TOKENS, MAX_OUTPUT_TOKENS, TranslationLengthError,
