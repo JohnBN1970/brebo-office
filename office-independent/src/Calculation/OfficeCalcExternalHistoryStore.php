@@ -639,6 +639,8 @@ SQL;
                 self::require(($c[$key]??null)===false,'Onjuiste kandidaatreviewgrens.');
             $checked=OfficeCalcExternalImportPreflight::review($c['source_sha256'],$c['mapping_version'],$c['pairs'],$c['source_totals']);
             $commercialJson=self::commercial($c,$checked);
+            $reviewContent=$structured?$r['structure_evidence']:$c;
+            $reviewContentSha=hash('sha256',json_encode($reviewContent,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
             $revision=$r['revision'];
             self::require(($revision['calculation_id']??null)===$native
                 &&($revision['source_sha256']??null)===$checked['source_sha256'],
@@ -676,11 +678,27 @@ SQL;
             if ($already!==null) {
                 self::require(hash_equals((string)$already['commercial_sha256'],hash('sha256',$commercialJson)),
                     'Bestaande bronrevisie heeft andere commerciële bronwaarden.');
-                // Exact source bytes are the idempotency key. A re-upload may
-                // have a new staging job/manifest/review envelope; retain the
-                // first immutable binding and never append a duplicate revision.
-                self::require((string)$already['mapping_version']===$checked['mapping_version'],
-                    'Bestaande bronrevisie gebruikt een andere mappingversie; handmatige beoordeling vereist.');
+                // Exact source bytes are the idempotency key, but the complete
+                // source structure must also match. A new staging job may change
+                // the envelope; it may never silently replace text, notes or hierarchy.
+                self::require((string)$already['mapping_version']===$checked['mapping_version']
+                    &&hash_equals((string)$already['source_manifest_sha256'],(string)$r['source_manifest_sha256']),
+                    'Bestaande bronrevisie heeft een andere bronmanifest- of mappingbinding.');
+                $q=$this->db->prepare('SELECT after_json FROM office_calc_crm_draft_changes WHERE draft_id=? AND event_kind=? ORDER BY id DESC');
+                $q->execute([$draft,'revision_saved']);$priorContentSha=null;$priorReviewSha=null;
+                foreach($q->fetchAll(PDO::FETCH_COLUMN) as $auditJson){
+                    $event=json_decode((string)$auditJson,true);
+                    $binding=$event['external_history']??null;
+                    if(is_array($binding)&&($binding['source_sha256']??null)===$checked['source_sha256']){
+                        $priorContentSha=$binding['review_content_sha256']??null;
+                        $priorReviewSha=$binding['review_sha256']??null;
+                        break;
+                    }
+                }
+                self::require(is_string($priorContentSha)
+                    ? hash_equals($priorContentSha,$reviewContentSha)
+                    : is_string($priorReviewSha)&&hash_equals($priorReviewSha,$reviewSha),
+                    'De volledige bronstructuur wijkt af van de eerder vastgelegde revisie.');
                 $this->verifyStored((int)$already['version_id'],$native,$c,$checked,
                     json_decode($commercialJson,true,32,JSON_THROW_ON_ERROR),(string)$already['status']);
                 if (!$joined) {$this->db->commit();$this->releaseSourceLocks();}
@@ -722,7 +740,8 @@ SQL;
             $after=$audit->state($draft);
             self::require($audit->token($before)===$audit->token($after),'Actieve calculatie is onverwacht gewijzigd.');
             $after['external_history']=['version_id'=>$version,'version_no'=>$number,
-                'source_sha256'=>$checked['source_sha256'],'review_sha256'=>$reviewSha,'modified_at_utc'=>$date['modified_at_utc']];
+                'source_sha256'=>$checked['source_sha256'],'review_sha256'=>$reviewSha,
+                'review_content_sha256'=>$reviewContentSha,'modified_at_utc'=>$date['modified_at_utc']];
             if ($structured) $after['external_history']+=['structure_archive_only'=>true,
                 'source_record_count'=>$inventory['record_count'],'record_kinds'=>$inventory['record_kinds'],
                 'native_priced_row_count'=>count($c['pairs']),'source_manifest_sha256'=>$r['source_manifest_sha256']];
