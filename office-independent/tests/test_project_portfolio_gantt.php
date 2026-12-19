@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/src/Project/OfficeProjectPortfolioGantt.php';
+require_once dirname(__DIR__) . '/src/Project/OfficeProjectTrafficLight.php';
 
 use Brebo\Office\Project\OfficeProjectPortfolioGantt;
 
@@ -95,7 +96,25 @@ checkGantt(!str_contains(OfficeProjectPortfolioGantt::renderCompact([['id'=>23,'
 $outside=OfficeProjectPortfolioGantt::window(['from'=>'2027-03-01','weeks'=>4],$today);
 checkGantt(!str_contains(OfficeProjectPortfolioGantt::renderCompact($projects,'/office-test',$outside),'class="overall-standline"'),'no misleading standline outside period');
 checkGantt(!str_contains($compact,'<script'),'no script without page nonce');
+checkGantt(str_contains($compact,'Geplande uren') && !str_contains($compact,'>Capaciteit</a>'),'do not call gross scheduled hours capacity');
+checkGantt(str_contains($compact,'geen capaciteits- of bezettingsgraad'),'capacity limitation explicit');
+checkGantt(!str_contains($compact,'Sorteren') && !str_contains($compact,'Groeperen'),'keep overall toolbar compact');
+$plannedStatus=\Brebo\Office\Project\OfficeProjectTrafficLight::assess([
+  'status'=>'active','plan_items'=>[['status'=>'planned']]
+]);
+checkGantt($plannedStatus['color']==='gray' && $plannedStatus['label']==='Nog niet beoordeeld','planned activities are not evidence of being on schedule');
+$explicitOnTrack=\Brebo\Office\Project\OfficeProjectTrafficLight::assess([
+  'status'=>'active','plan_items'=>[['status'=>'ontrack'],['status'=>'op schema']]
+]);
+checkGantt($explicitOnTrack['color']==='green' && $explicitOnTrack['label']==='Op schema','green requires explicit on-track assessment');
+$allDone=\Brebo\Office\Project\OfficeProjectTrafficLight::assess([
+  'status'=>'active','plan_items'=>[['status'=>'done'],['status'=>'gereed']]
+]);
+checkGantt($allDone['color']==='gray' && $allDone['label']==='Activiteiten afgerond','completed activities do not imply project was on schedule');
+$projectStatus=\Brebo\Office\Project\OfficeProjectTrafficLight::assess(['status'=>'op schema','plan_items'=>[]]);
+checkGantt($projectStatus['color']==='green','explicit project-level on-track status remains green');
 $interactive=OfficeProjectPortfolioGantt::renderCompact($projects,'/office-test',$open,null,false,'test-nonce');
 checkGantt(str_contains($interactive,'<script nonce="test-nonce">') && str_contains($interactive,"addEventListener('dblclick'"),'CSP protected row navigation');
-checkGantt(str_contains($interactive,'event.detail === 0') && str_contains($interactive,'event.preventDefault()'),'preserve keyboard links and select on mouse click');
+checkGantt(str_contains($interactive,'event.detail === 0') && str_contains($interactive,'event.preventDefault()'),'preserve keyboard row selection');
+checkGantt(str_contains($interactive,"event.target.closest('a,details,button,input,select,textarea')"),'normal project name and timeline links are not intercepted');
 echo "OVERALL_PLANNING_RENDER_TEST_OK\n";

@@ -107,22 +107,19 @@ final class OfficeProjectPortfolioGantt {
       'mode'=>$choice('mode',['planning','capacity'],'planning'),
       'scope'=>$choice('scope',['open','all','closed'],'open'),
       'filter'=>$choice('filter',['kritiek','all'],'all'),
-      'sort'=>$choice('sort',['name_asc','name_desc','newest','oldest','status','buildings'],'name_asc'),
-      'group'=>$choice('group',['none','status','buildings'],'none'),
       'q'=>is_string($query['q']??null)?mb_substr(trim($query['q']),0,120):''];
   }
 
   /** Portfolio-specific compact view; existing dashboard and legacy view unchanged. */
   public static function renderCompact(array $projects,string $base,array $window,?array $capacity=null,bool $demo=false,?string $nonce=null):string {
     require_once __DIR__.'/OfficeProjectTrafficLight.php';
-    require_once __DIR__.'/OfficeProjectPageStructure.php';
     require_once __DIR__.'/OfficeProjectPlanReader.php';
     $e=static fn($v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     $from=$window['from'];$today=$window['today'];$weeks=$window['weeks'];$days=$weeks*7;
     $end=$from->modify('+'.($days-1).' days');
     $todayDay=(int)$from->diff($today)->format('%r%a');
     $params=['view'=>'gantt','from'=>$from->format('Y-m-d'),'weeks'=>$weeks,'mode'=>$window['mode'],
-      'scope'=>$window['scope'],'filter'=>$window['filter'],'sort'=>$window['sort'],'group'=>$window['group'],'q'=>$window['q']];
+      'scope'=>$window['scope'],'filter'=>$window['filter'],'q'=>$window['q']];
     if($demo)$params['demo']='1';
     $url=static fn(array $change=[]):string=>$base.'/projecten?'.http_build_query(array_replace($params,$change));
     $link=static fn(string $label,array $change=[],bool $active=false):string=>
@@ -142,16 +139,12 @@ final class OfficeProjectPortfolioGantt {
       if($window['filter']==='kritiek'&&$assess($p)['color']!=='red')return false;
       return $window['q']===''||mb_stripos((string)($p['title']??'').' '.(string)($p['code']??''),$window['q'])!==false;
     }));
-    usort($visible,static function(array $a,array $b)use($window,$assess):int{
-      $name=strnatcasecmp((string)$a['title'],(string)$b['title']);$rank=['red'=>0,'orange'=>1,'green'=>2,'gray'=>3];
-      return match($window['sort']){
-        'name_desc'=>-$name,'newest'=>(int)$b['id']<=>(int)$a['id'],'oldest'=>(int)$a['id']<=>(int)$b['id'],
-        'status'=>($rank[$assess($a)['color']]<=>$rank[$assess($b)['color']])?:$name,
-        'buildings'=>((int)($b['building_count']??0)<=>(int)($a['building_count']??0))?:$name,default=>$name};
-    });
+    // A stable alphabetical order keeps the overview predictable without adding
+    // sort/group controls to an already dense project timeline.
+    usort($visible,static fn(array $a,array $b):int=>strnatcasecmp((string)$a['title'],(string)$b['title']));
     $html='<div class="overall-planning"><div class="overall-toolbar"><nav class="office-view-switch" aria-label="Informatie">'
       .$link('Planning',['mode'=>'planning'],$window['mode']==='planning')
-      .$link('Capaciteit',['mode'=>'capacity'],$window['mode']==='capacity').'</nav>'
+      .$link('Geplande uren',['mode'=>'capacity'],$window['mode']==='capacity').'</nav>'
       .'<nav class="office-view-switch" aria-label="Periode">'
       .$link('← Vorige',['from'=>$from->modify('-'.$days.' days')->format('Y-m-d')])
       .$link('Vandaag',['from'=>$today->modify('monday this week')->modify('-14 days')->format('Y-m-d')])
@@ -164,16 +157,10 @@ final class OfficeProjectPortfolioGantt {
       .$link('Afgesloten',['scope'=>'closed'],$window['scope']==='closed')
       .$link($window['filter']==='kritiek'?'Alle statussen':'Alleen kritiek',['filter'=>$window['filter']==='kritiek'?'all':'kritiek'],$window['filter']==='kritiek')
       .'</nav><form class="office-portfolio-filter-form" method="get" action="'.$e($base.'/projecten').'">';
-    foreach($params as$key=>$value)if(!in_array($key,['q','sort','group'],true))$html.='<input type="hidden" name="'.$e($key).'" value="'.$e($value).'">';
-    $html.='<label>Zoek project <input type="search" name="q" maxlength="120" value="'.$e($window['q']).'"></label>';
-    foreach(['sort'=>['name_asc'=>'Naam A-Z','name_desc'=>'Naam Z-A','newest'=>'Nieuwste eerst','oldest'=>'Oudste eerst','status'=>'Status','buildings'=>'Meeste gebouwen'],
-      'group'=>['none'=>'Geen','status'=>'Status','buildings'=>'Gebouwen']]as$key=>$options){
-      $html.='<label>'.($key==='sort'?'Sorteren':'Groeperen').' <select name="'.$key.'">';
-      foreach($options as$value=>$label)$html.='<option value="'.$value.'"'.($window[$key]===$value?' selected':'').'>'.$e($label).'</option>';
-      $html.='</select></label>';
-    }
-    $html.='<button type="submit">Toepassen</button></form></div><div class="overall-meta"><span>Klik om te selecteren · Dubbelklik of tik om te openen</span><strong>'.$e($from->format('d-m-Y').' – '.$end->format('d-m-Y')).'</strong><span>'.count($visible).' van '.count($projects).' toegankelijke projecten</span>'
-      .'<span class="overall-key overall-green">Op schema</span><span class="overall-key overall-red">Kritiek</span><span class="overall-key overall-orange">Aandacht</span><span class="overall-key overall-gray">Onbekend / afgesloten</span><span class="overall-key overall-today-key">Vandaag</span></div>';
+    foreach($params as$key=>$value)if($key!=='q')$html.='<input type="hidden" name="'.$e($key).'" value="'.$e($value).'">';
+    $html.='<label>Zoek project <input type="search" name="q" maxlength="120" value="'.$e($window['q']).'"></label>'
+      .'<button type="submit">Zoeken</button></form></div><div class="overall-meta"><span>Klik op projectnaam of balk om te openen · klik op de regel om te selecteren · dubbelklik op de regel om te openen</span><strong>'.$e($from->format('d-m-Y').' – '.$end->format('d-m-Y')).'</strong><span>'.count($visible).' van '.count($projects).' toegankelijke projecten</span>'
+      .'<span class="overall-key overall-green">Op schema</span><span class="overall-key overall-red">Kritiek</span><span class="overall-key overall-orange">Aandacht</span><span class="overall-key overall-gray">Nog niet beoordeeld / afgesloten</span><span class="overall-key overall-today-key">Vandaag</span></div>';
     $html.='<div class="overall-scroll" role="region" aria-label="Overallplanning projecten" tabindex="0"><table class="overall-grid overall-weeks-'.$weeks.'"><colgroup><col class="overall-project-col"><col class="overall-date-col">';
     for($i=0;$i<$weeks;$i++)$html.='<col>';
     $html.='</colgroup><thead><tr><th scope="col" class="overall-project">Project</th><th scope="col">Start / einde</th>';
@@ -182,22 +169,12 @@ final class OfficeProjectPortfolioGantt {
       $html.='<th scope="col"'.($current?' class="overall-current-week" aria-current="date"':'').' title="'.$e($week->format('d-m-Y')).'">W'.$e($week->format('W')).'<small>'.$e($week->format('o')).'</small></th>';
     }
     $html.='</tr></thead><tbody>';
-    $groups=[];
     foreach($visible as$project){
-      $group=match($window['group']){
-        'status'=>OfficeProjectPageStructure::statusLabel((string)($project['status']??'')),
-        'buildings'=>(int)($project['building_count']??0)>0?'Met gebouwen':'Zonder gebouwen',default=>''};
-      $groups[$group][]=$project;
-    }
-    if($window['group']!=='none')ksort($groups,SORT_NATURAL|SORT_FLAG_CASE);
-    foreach($groups as$group=>$rows){
-      if($group!=='')$html.='<tr class="overall-group"><th colspan="'.($weeks+2).'">'.$e($group).' ('.count($rows).')</th></tr>';
-      foreach($rows as$project){
         $light=$assess($project);$detail=$base.'/projecten/detail?id='.(int)$project['id'];
         $start=self::date($project['planned_start']??null);$finish=self::date($project['planned_end']??null);
         $valid=$start&&$finish&&$finish>=$start;
         $dateLabel=$valid?$start->format('d-m-Y').' / '.$finish->format('d-m-Y'):'Niet vastgesteld';
-        $html.='<tr class="overall-project-row" data-project-url="'.$e($detail).'" title="Dubbelklik om project te openen"><th scope="row" class="overall-project"><a class="overall-project-name" href="'.$e($detail).'">'.$e($project['title']).'</a>'
+        $html.='<tr class="overall-project-row" data-project-url="'.$e($detail).'" title="Dubbelklik om de projectregel te openen"><th scope="row" class="overall-project"><a class="overall-project-name" href="'.$e($detail).'">'.$e($project['title']).'</a>'
           .'<details class="overall-detail"><summary class="overall-key overall-'.$e($light['color']).'">'.$e($light['label']).'</summary><div>'
           .$e($light['reason']).'<br>'.$e(OfficeProjectPlanReader::laborLabel($project)).'<br><a href="'.$e($detail).'">Project openen →</a></div></details></th>'
           .'<td class="overall-dates">'.$e($dateLabel).'</td><td colspan="'.$weeks.'" class="overall-track">';
@@ -210,12 +187,11 @@ final class OfficeProjectPortfolioGantt {
         $html.='</svg>';
         if($right<=$left)$html.='<span class="overall-empty">'.($valid?'Buiten periode':'Planning nog niet beschikbaar').'</span>';
         $html.='</td></tr>';
-      }
     }
     if($visible===[])$html.='<tr><td colspan="'.($weeks+2).'">Geen projecten voor deze selectie.</td></tr>';
     $html.='</tbody>';
     if($window['mode']==='capacity'){
-      $html.='<tfoot><tr><th scope="row" class="overall-project">Ingeplande uren</th><td>Alle toegankelijke projecten</td>';
+      $html.='<tfoot><tr><th scope="row" class="overall-project">Geplande diensturen</th><td>Alle toegankelijke projecten</td>';
       for($i=0;$i<$weeks;$i++)$html.='<td>'.(isset($capacity[$i])&&is_int($capacity[$i])?$e(number_format($capacity[$i]/3600,1,',','.')):'—').'</td>';
       $html.='</tr></tfoot>';
     }
@@ -229,7 +205,7 @@ final class OfficeProjectPortfolioGantt {
   board.addEventListener('pointerdown', event => { pointer = event.pointerType; });
   function projectRow(event) {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.shiftKey ||
-        event.altKey || event.metaKey || event.target.closest('details,button,input,select,textarea')) return null;
+        event.altKey || event.metaKey || event.target.closest('a,details,button,input,select,textarea')) return null;
     return event.target.closest('tr.overall-project-row');
   }
   board.addEventListener('click', event => {
@@ -251,7 +227,8 @@ final class OfficeProjectPortfolioGantt {
 JS;
       $html.='</script>';
     }
-    if($window['mode']==='capacity')$html.='<p class="portfolio-gantt-note">Bruto geplande diensturen uit Inzet, voor alle toegankelijke projecten, onafhankelijk van de projectfilter. — = bron niet beschikbaar. Benodigde en beschikbare medewerkers zijn nog niet vastgesteld.</p>';
+    $html.='<p class="portfolio-gantt-note">Kleur toont alleen de vastgelegde planningsstatus of een geregistreerd knelpunt; geen voor- of achterstand ten opzichte van een vastgestelde basisplanning. Datums komen uit de geregistreerde projectplanning.</p>';
+    if($window['mode']==='capacity')$html.='<p class="portfolio-gantt-note">Geplande uren zijn de som van bruto geplande diensten uit Inzet voor alle toegankelijke projecten, onafhankelijk van de projectfilter. Dit is geen capaciteits- of bezettingsgraad: benodigde en beschikbare medewerkers zijn nog niet gekoppeld. — = bron niet beschikbaar.</p>';
     return $html.'</div>';
   }
 
