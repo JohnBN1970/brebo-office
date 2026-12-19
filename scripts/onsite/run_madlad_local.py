@@ -18,14 +18,20 @@ NUMBER_TOKEN = r"[+\-−]?(?:\d{1,3}(?:[ .,'’\u00a0\u202f]\d{3})+|\d+)(?:[.,]\
 NUMBER_RE = re.compile(rf"(?<!\d){NUMBER_TOKEN}(?!\d)")
 
 
+AREA_ASCII_EXPONENT_RE = re.compile(r"(?i)(?:(?<=\d)|(?<!\w))(?:mm|мм|cm|см|m|м)2(?!\w)")
+
+
 def number_signature(text):
-    return [re.sub(r"[ \u00a0\u202f]", "", match.group()) for match in NUMBER_RE.finditer(text)]
+    # The trailing ASCII 2 is a unit exponent in m2/cm2/mm2, not a second
+    # measurement value. Preserve it in measurement_signature instead.
+    normalized = AREA_ASCII_EXPONENT_RE.sub(lambda match: match.group()[:-1], text)
+    return [re.sub(r"[ \u00a0\u202f]", "", match.group()) for match in NUMBER_RE.finditer(normalized)]
 
 
 UNIT_RULES = [
-    ("mm2", r"mm(?:²|2)|мм(?:²|2)|millimeters?\s*(?:square|squared)|millimetres?\s*(?:square|squared)"),
-    ("cm2", r"cm(?:²|2)|см(?:²|2)|centimeters?\s*(?:square|squared)|centimetres?\s*(?:square|squared)"),
-    ("m2", r"m(?:²|2)|м(?:²|2)|meters?\s*(?:square|squared)|metres?\s*(?:square|squared)"),
+    ("mm2", r"mm(?:²|2)|мм(?:²|2)|square\s+millimeters?|square\s+millimetres?|millimeters?\s*(?:square|squared)|millimetres?\s*(?:square|squared)"),
+    ("cm2", r"cm(?:²|2)|см(?:²|2)|square\s+centimeters?|square\s+centimetres?|centimeters?\s*(?:square|squared)|centimetres?\s*(?:square|squared)"),
+    ("m2", r"m(?:²|2)|м(?:²|2)|square\s+meters?|square\s+metres?|meters?\s*(?:square|squared)|metres?\s*(?:square|squared)"),
     ("mm", r"mm|мм|millimeters?|millimetres?|milimeters?|milimetres?|milimetr(?:y|ů|ów|ow)?|milimet(?:er|ers|re|res|ro|ros|ri)|milimetro(?:s)?|milímetros?|milimetri|міліметр\w*|миллиметр\w*"),
     ("cm", r"cm|см|centimeters?|centimetres?|centymetr(?:y|ů|ów|ow)?|centimet(?:er|ers|re|res|ro|ros|ri)|centimetr(?:y|ů|ów|ow)?|centimetro(?:s)?|centímetros?|centimetri|santimet(?:er|re|ri|ro)?|сантиметр\w*"),
     ("kg", r"kg|кг|kilograms?|kilogram(?:y|ów|ow)?|кілограми|килограмм\w*"),
