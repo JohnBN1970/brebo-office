@@ -1,0 +1,59 @@
+import unittest
+
+from prepare_translation_benchmark import build_cases
+from run_madlad_local import number_signature
+from score_translation_benchmark import score
+
+
+LANGS = ("nl", "pl", "uk", "cs", "ro", "tr", "en")
+SOURCE = "https://huggingface.co/datasets/google/fleurs"
+REV = "70bb2e84b976b7e960aa89f1c648e09c59f894dd"
+
+
+def row(sid, lang, text):
+    return {"source": SOURCE, "license": "CC BY 4.0", "revision": REV,
+            "source_id": sid, "language": lang, "reference": text}
+
+
+class LocalTranslationTests(unittest.TestCase):
+    def test_builds_both_directions_for_all_languages(self):
+        rows = [row("1", lang, f"{lang} tekst 1200 mm") for lang in LANGS]
+        cases = build_cases(rows, 1)
+        self.assertEqual(len(cases), 12)
+        self.assertTrue(all(c["target_language"] == "nl" or c["source_language"] == "nl"
+                            for c in cases))
+        self.assertEqual(sum(c["source_language"] == "nl" for c in cases), 6)
+        self.assertEqual(sum(c["target_language"] == "nl" for c in cases), 6)
+
+    def test_incomplete_parallel_id_is_not_used(self):
+        rows = [row("1", lang, lang) for lang in LANGS[:-1]]
+        with self.assertRaises(ValueError):
+            build_cases(rows, 1)
+
+    def test_duplicate_language_is_rejected(self):
+        rows = [row("1", lang, lang) for lang in LANGS]
+        rows.append(row("1", "nl", "dubbel"))
+        with self.assertRaises(ValueError):
+            build_cases(rows, 1)
+
+    def test_numbers_are_preserved_exactly(self):
+        self.assertEqual(number_signature("maat 1200 x 1250, 3.5 mm"),
+                         ["1200", "1250", "3.5"])
+        self.assertNotEqual(number_signature("1200 mm"), number_signature("200 mm"))
+
+    def test_score_requires_complete_prediction_set(self):
+        manifest = [{"case_id": "1:pl>nl", "source_language": "pl",
+                     "target_language": "nl", "reference_text": "raam 1200 mm"}]
+        prediction = {"case_id": "1:pl>nl", "source_language": "pl",
+                      "target_language": "nl", "translation": "raam 1200 mm",
+                      "numbers_preserved": True}
+        result = score(manifest, {"1:pl>nl": prediction})
+        self.assertEqual(result["total_cases"], 1)
+        self.assertEqual(result["pairs"]["pl->nl"]["wer"], 0)
+        self.assertEqual(result["pairs"]["pl->nl"]["number_preservation_rate"], 1)
+        with self.assertRaises(ValueError):
+            score(manifest, {})
+
+
+if __name__ == "__main__":
+    unittest.main()
