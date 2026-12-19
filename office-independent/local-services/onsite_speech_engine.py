@@ -204,10 +204,8 @@ class ModelRegistry:
                         # subject to the existing human-review workflow.
                         reasons = [reason for reason in reasons
                                    if reason != "construction_or_measurement_term"]
-            # A second model may expose a disagreement, but it may never
-            # silently correct or approve a spoken measurement.
-            if transcript_reasons(primary["text"]):
-                reasons.extend(x for x in transcript_reasons(primary["text"]) if x not in reasons)
+            # Numeric content remains in reasons even when both models agree;
+            # only a non-numeric terminology flag may be cleared by agreement.
             unresolved = bool(reasons)
             return {
                 "status": "uncertain" if unresolved else "transcribed",
