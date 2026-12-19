@@ -26,7 +26,7 @@ final class OfficeCrmOpportunityProgress
           (SELECT q.version FROM office_calc_crm_drafts d JOIN office_quotation_budget_bindings b ON b.draft_id=d.id JOIN office_quotations q ON q.id=b.quotation_id AND q.version=b.quotation_version WHERE d.id=$latestDraft ORDER BY q.id DESC LIMIT 1) AS quotation_version
           FROM office_crm_opportunities o WHERE o.id IN ($marks)";
         $q=$db->prepare($sql);$q->execute($ids);$map=[];
-        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)$map[(int)$row['id']=self::resolve($row);
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)$map[(int)$row['id']]=self::resolve($row);
         foreach($items as &$item){
             $id=(int)($item['id']??0);
             if(isset($map[$id])){
