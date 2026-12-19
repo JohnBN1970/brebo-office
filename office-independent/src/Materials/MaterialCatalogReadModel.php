@@ -18,7 +18,7 @@ final class MaterialCatalogReadModel
         if($supplierArticleId<1||!$parsed||$parsed->format('Y-m-d')!==$date)throw new \InvalidArgumentException('Invalid article or price date');
         $sql='SELECT sa.id AS supplier_article_id,s.name AS supplier,sa.supplier_article_no AS article_code,
                 a.description,sa.use_unit AS unit,p.id AS price_id,p.catalog_import_id AS import_id,
-                p.net_price,p.valid_from
+                p.net_price,p.currency,p.valid_from,p.valid_until,r.reviewed_at
             FROM '.$this->table('brebo_supplier_article').' sa
             JOIN '.$this->table('brebo_supplier').' s ON s.id=sa.supplier_id
             JOIN '.$this->table('brebo_article').' a ON a.id=sa.article_id
@@ -39,6 +39,60 @@ final class MaterialCatalogReadModel
         $q->execute([$supplierArticleId,$date,$date,$date,$date]);
         $row=$q->fetch(PDO::FETCH_ASSOC);
         return is_array($row)?$row:null;
+    }
+
+    /** Exact import review receipt. Legacy installations without the hash column fail closed for evidence use. */
+    public function reviewReceipt(int $importId):?array
+    {
+        if($importId<1)return null;
+        try{
+            $q=$this->db->prepare('SELECT source_sha256,reviewed_at FROM '.$this->table('brebo_material_import_reviews').' WHERE catalog_import_id=?');
+            $q->execute([$importId]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        }catch(\PDOException){
+            return null;
+        }
+        if(!is_array($row)||!is_string($row['source_sha256']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['source_sha256'])
+            ||(!is_string($row['reviewed_at']??null)&&!is_int($row['reviewed_at']??null))||trim((string)$row['reviewed_at'])==='')return null;
+        return ['source_sha256'=>$row['source_sha256'],'reviewed_at'=>(string)$row['reviewed_at']];
+    }
+
+    /** Exact historical article price that is represented by exactly one row in the reviewed import receipt. */
+    public function reviewedPriceById(int $supplierArticleId,int $priceId,int $importId):?array
+    {
+        if($supplierArticleId<1||$priceId<1||$importId<1)return null;
+        $sql='SELECT sa.id AS supplier_article_id,s.name AS supplier,sa.supplier_article_no AS article_code,
+                a.description,sa.use_unit AS unit,p.id AS price_id,p.catalog_import_id AS import_id,
+                p.net_price,p.currency,p.valid_from,p.valid_until,r.source_sha256,r.reviewed_at,r.reviewed_rows_json
+            FROM '.$this->table('brebo_supplier_article').' sa
+            JOIN '.$this->table('brebo_supplier').' s ON s.id=sa.supplier_id
+            JOIN '.$this->table('brebo_article').' a ON a.id=sa.article_id
+            JOIN '.$this->table('brebo_article_price').' p ON p.supplier_article_id=sa.id
+            JOIN '.$this->table('brebo_catalog_import').' ci ON ci.id=p.catalog_import_id
+            JOIN '.$this->table('brebo_material_import_reviews').' r ON r.catalog_import_id=ci.id
+            WHERE sa.id=? AND p.id=? AND ci.id=? LIMIT 1';
+        try{$q=$this->db->prepare($sql);$q->execute([$supplierArticleId,$priceId,$importId]);$row=$q->fetch(PDO::FETCH_ASSOC);}catch(\PDOException){return null;}
+        if(!is_array($row)||($row['currency']??null)!=='EUR'||!is_string($row['unit']??null)||trim($row['unit'])===''
+            ||!is_string($row['net_price']??null)||!preg_match('/^[0-9]{1,15}(?:\\.[0-9]{1,4})?$/D',$row['net_price'])
+            ||bccomp($row['net_price'],'0',4)<=0||!is_string($row['valid_from']??null)
+            ||!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D',$row['valid_from'])
+            ||!is_string($row['source_sha256']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['source_sha256'])
+            ||(!is_string($row['reviewed_at']??null)&&!is_int($row['reviewed_at']??null))||trim((string)$row['reviewed_at'])==='')return null;
+        try{$reviewed=json_decode((string)$row['reviewed_rows_json'],true,512,JSON_THROW_ON_ERROR);}
+        catch(\JsonException){return null;}
+        if(!is_array($reviewed))return null;
+        $matches=array_values(array_filter($reviewed,static fn(mixed $item):bool=>is_array($item)
+            &&($item['article_code']??null)===$row['article_code']
+            &&($item['description']??null)===$row['description']
+            &&is_string($item['supplier']??null)&&mb_strtolower(trim($item['supplier']))===mb_strtolower(trim((string)$row['supplier']))
+            &&($item['price_date']??null)===$row['valid_from']&&($item['currency']??null)==='EUR'
+            &&($item['unit']??null)===$row['unit']&&is_string($item['net_price']??null)
+            &&preg_match('/^[0-9]{1,15}(?:\\.[0-9]{1,4})?$/D',$item['net_price'])===1
+            &&bccomp($item['net_price'],(string)$row['net_price'],4)===0));
+        if(count($matches)!==1)return null;
+        unset($row['reviewed_rows_json']);
+        $row['reviewed_at']=(string)$row['reviewed_at'];
+        $row['valid_until']=is_string($row['valid_until']??null)&&$row['valid_until']!==''?$row['valid_until']:null;
+        return $row;
     }
 
     /** Current reviewed linear stock attributes from the exact selected price receipt. */
@@ -77,7 +131,7 @@ final class MaterialCatalogReadModel
         $parsed=\DateTimeImmutable::createFromFormat('!Y-m-d',$date);
         if(!$parsed||$parsed->format('Y-m-d')!==$date)throw new \InvalidArgumentException('Invalid price date');
         $page=max(0,min(100000,$page));$search=mb_substr(trim($search),0,120);$values=[$date,$date,$date,$date];
-        $sql='SELECT sa.id AS supplier_article_id,s.name AS supplier,sa.supplier_article_no AS article_code,a.description,sa.use_unit AS unit,p.id AS price_id,p.net_price,p.valid_from,r.actor_id,r.reviewed_at
+        $sql='SELECT sa.id AS supplier_article_id,s.name AS supplier,sa.supplier_article_no AS article_code,a.description,sa.use_unit AS unit,p.id AS price_id,p.net_price,p.currency,p.valid_from,p.valid_until,ci.id AS import_id,r.actor_id,r.reviewed_at
             FROM '.$this->table('brebo_supplier_article').' sa
             JOIN '.$this->table('brebo_supplier').' s ON s.id=sa.supplier_id
             JOIN '.$this->table('brebo_article').' a ON a.id=sa.article_id
@@ -96,7 +150,11 @@ final class MaterialCatalogReadModel
         if($reviewedOnly)$sql.=' AND r.catalog_import_id IS NOT NULL AND p.net_price>0';
         if($supplierId!==null){$sql.=' AND sa.supplier_id=?';$values[]=$supplierId;}
         // LOCATE avoids wildcard interpretation of a literal article code or search term.
-        if($search!==''){$sql.=' AND (LOCATE(?,a.description)>0 OR LOCATE(?,sa.supplier_article_no)>0 OR LOCATE(?,s.name)>0)';array_push($values,$search,$search,$search);}
+        if($search!==''){
+            if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')$sql.=' AND (INSTR(a.description,?)>0 OR INSTR(sa.supplier_article_no,?)>0 OR INSTR(s.name,?)>0)';
+            else $sql.=' AND (LOCATE(?,a.description)>0 OR LOCATE(?,sa.supplier_article_no)>0 OR LOCATE(?,s.name)>0)';
+            array_push($values,$search,$search,$search);
+        }
         $sql.=' ORDER BY s.name,sa.supplier_article_no,sa.id LIMIT 51 OFFSET '.($page*50);
         $q=$this->db->prepare($sql);$q->execute($values);return $q->fetchAll(PDO::FETCH_ASSOC);
     }

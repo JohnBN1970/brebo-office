@@ -199,6 +199,8 @@ SQL);
             $ok($activated['status']==='external_confirmed'&&$activated['work_budget_line_count']===$result['work_budget_line_count']&&!(bool)$activated['customer_accepted'],'upload_creates_native_financial_revision_without_editor');
             $ok(count(glob($dir.'/confirmation-*.json'))===1,'exact_confirmation_private_retention');
             $view=OfficeCalcExternalHistoryStore::confirmedWorkbench($db,$activated['draft_id'],1,$right2,$uploads);
+            $ok($view!==null&&count($view['source_history'])===1
+                &&$view['source_history'][0]['status']==='external_confirmed','confirmed_source_history_visible');
             $ok($view!==null&&count($view['lines'])===count($candidate['pairs'])
                 &&$view['revision']['modified_origin']==='embedded_modified'
                 &&$view['revision']['modified_at_utc']==='2026-01-02T12:00:00.000000Z'
@@ -225,8 +227,11 @@ SQL);
             $reject(fn()=>OfficeCalcExternalHistoryStore::confirmedWorkbench($db,$activated['draft_id'],2,$right2),'workbench_unauthorized');
             $q2=OfficeCalculationQuotationDraft::create($db,2,$activated['draft_id'],$activated['version_no'],1);
             $ok($q2>0&&(int)$db->query('SELECT COUNT(*) FROM office_calc_crm_drafts WHERE opportunity_id=2')->fetchColumn()===1,'new_deal_existing_quote_path');
-            $reject(fn()=>$import($sale),'repeat_upload_cannot_replace_active_source');
-            $ok((int)$db->query('SELECT COUNT(*) FROM office_calc_crm_drafts WHERE opportunity_id=2')->fetchColumn()===1,'repeat_upload_no_duplicate_identity');
+            $repeat=$import($sale);
+            $ok($repeat['status']==='already_registered'&&$repeat['draft_id']===$activated['draft_id'],
+                'repeat_upload_after_quote_is_idempotent');
+            $ok((int)$db->query('SELECT COUNT(*) FROM office_calc_crm_drafts WHERE opportunity_id=2')->fetchColumn()===1,
+                'repeat_upload_no_duplicate_identity');
         } finally {$cleanup($root);}
     } finally {foreach($prior as $key=>$value)putenv($value===false?$key:$key.'='.$value);}
 }

@@ -129,6 +129,14 @@ try{
  $expect($result['status']===200&&str_contains($result['body'],'Materialen en prijsversies opgeslagen'),'reviewed trade length published via HTTP');
  $expect((string)$db->query('SELECT net_price FROM brebo_article_price ORDER BY id DESC LIMIT 1')->fetchColumn()==='4.5000','source price per length converted per metre');
  $ids=$db->query("SELECT sa.id,p.id AS price_id FROM brebo_supplier_article sa JOIN brebo_article_price p ON p.supplier_article_id=sa.id WHERE sa.supplier_article_no='H4000'")->fetch(PDO::FETCH_ASSOC);
+ require_once __DIR__.'/../src/Materials/MaterialCatalogReadModel.php';
+ $reviewReader=new \Brebo\Office\Materials\MaterialCatalogReadModel($db);
+ $reviewedImport=(int)$db->query("SELECT catalog_import_id FROM brebo_article_price WHERE id=".(int)$ids['price_id'])->fetchColumn();
+ $reviewedPrice=$reviewReader->reviewedPriceById((int)$ids['id'],(int)$ids['price_id'],$reviewedImport);
+ $expect(is_array($reviewedPrice)&&$reviewedPrice['net_price']==='4.5000'
+     &&$reviewedPrice['currency']==='EUR'&&$reviewedPrice['unit']==='m'
+     &&preg_match('/^[a-f0-9]{64}$/D',$reviewedPrice['source_sha256'])===1,
+     'exact reviewed material row and import hash resolve on canonical MariaDB');
  $details=$request($alice,[],'?'.http_build_query(['stock_article'=>$ids['id'],'stock_price'=>$ids['price_id']]));
  $expect($details['status']===200&&str_contains($details['body'],'4000 mm')&&str_contains($details['body'],'18.0000')&&str_contains($details['body'],'wood-44x69'),'reviewed stock variant can be read after persistence');
  $readOnly=$request($bob,[],'?'.http_build_query(['stock_article'=>$ids['id'],'stock_price'=>$ids['price_id']]));
