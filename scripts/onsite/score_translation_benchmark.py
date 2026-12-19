@@ -48,6 +48,7 @@ def score(manifest, predictions):
         ref_words = hyp_words = edits = 0
         chrf_scores = []
         number_checks = []
+        measurement_checks = []
         for row, prediction in items:
             ref = tokens(row["reference_text"])
             hyp = tokens(prediction["translation"])
@@ -56,11 +57,13 @@ def score(manifest, predictions):
             edits += distance(ref, hyp)
             chrf_scores.append(chrf(row["reference_text"], prediction["translation"]))
             number_checks.append(bool(prediction["numbers_preserved"]))
+            measurement_checks.append(bool(prediction.get("measurements_preserved", False)))
         reports[f"{pair[0]}->{pair[1]}"] = {
             "cases": len(items),
             "wer": edits / ref_words if ref_words else None,
             "chrf": sum(chrf_scores) / len(chrf_scores),
             "number_preservation_rate": sum(number_checks) / len(number_checks),
+            "measurement_preservation_rate": sum(measurement_checks) / len(measurement_checks),
         }
     return {"pairs": reports, "total_cases": len(manifest)}
 
