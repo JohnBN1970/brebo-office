@@ -69,7 +69,7 @@ final class OfficeMaintenanceAdvice
         try { $rule=self::rule($source); }
         catch (DomainException $e) { return null; }
         if ($rule===null || !self::matches($target[0],$target[1],$rule)) return null;
-        return array_intersect_key($rule,array_flip(['description','material','kind','cycle_years','unit','price_year']));
+        return array_intersect_key($rule,array_flip(['description','material','kind','cycle_years','unit','price_year','price_kind']));
     }
 
     /** The caller supplies only the server-validated selected source and current building dossier. */
@@ -87,7 +87,7 @@ final class OfficeMaintenanceAdvice
             'element_name'=>$element['name'],'condition'=>($element['condition_verified']??false)?$element['condition_score']:null,
             'risk'=>$defect['risk']??null,'technical_latest'=>$defect['latest_year']??null,
             'reference_year'=>null,'reference_basis'=>'','recommended_year'=>null,'cycle_due'=>null,
-            'unit_cost_cents'=>null,'price_year'=>$r['price_year'],'warnings'=>[],
+            'unit_cost_cents'=>null,'price_year'=>$r['price_year'],'price_kind'=>$r['price_kind']??null,'warnings'=>[],
             'source'=>['id'=>$source['id'],'revision'=>$source['revision'],'sha256'=>$source['sha256'],'reference'=>$source['source']]];
         if (($query['advice_preview']??null)!=='1') return $result;
         if (($query['advice_material_confirm']??null)!=='1') throw new DomainException('Bevestig eerst materiaal en toepasselijkheid van de bron.');
@@ -119,9 +119,11 @@ final class OfficeMaintenanceAdvice
         if ($result['condition']===null) $result['warnings'][]='Conditie is niet bevestigd; geen normscore afgeleid.';
         $priceKind=$r['price_kind']??null;
         if ($priceKind!==null) $result['warnings'][]='Herkomstsoort bronprijs: '.self::PRICE_KINDS[$priceKind].'.';
-        if ($priceKind!==null && $priceKind!=='estimate') {
+        if ($priceKind===null && $r['unit_cost_cents']!==null) {
+            $result['warnings'][]='Oude bronprijs heeft geen herkomstclassificatie en wordt daarom niet als onderhoudsraming overgenomen.';
+        } elseif ($priceKind!==null && $priceKind!=='estimate') {
             $result['warnings'][]='Historische prijs is bewijsmateriaal, geen vrijgegeven onderhoudsraming. Bepaal de raming afzonderlijk.';
-        } elseif ($r['unit_cost_cents']!==null&&$r['price_year']===$dossier['settings']['price_year']) {
+        } elseif ($priceKind==='estimate' && $r['unit_cost_cents']!==null && $r['price_year']===$dossier['settings']['price_year']) {
             $result['unit_cost_cents']=$r['unit_cost_cents'];
         } else $result['warnings'][]='Geen passende bronraming op het dossierprijspeil; bepaal de raming afzonderlijk.';
         $result['warnings'][]='Hoeveelheid, btw, factoren en definitieve maatregel blijven te bevestigen in het bestaande formulier.';
