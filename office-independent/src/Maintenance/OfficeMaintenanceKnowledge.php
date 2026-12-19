@@ -13,6 +13,8 @@ require_once __DIR__.'/OfficeMaintenanceAccess.php';
 require_once dirname(__DIR__). '/Project/OfficeNativeProjectAccess.php';
 require_once dirname(__DIR__).'/Materials/OfficeMaterialAccess.php';
 require_once dirname(__DIR__).'/Materials/MaterialCatalogReadModel.php';
+require_once dirname(__DIR__).'/Calculation/OfficeCalcApprovedReferenceReader.php';
+require_once dirname(__DIR__).'/Calculation/OfficeCalcApprovedRecipeLibrary.php';
 require_once dirname(__DIR__). '/Documents/OfficeAiKnowledgeAccess.php';
 require_once dirname(__DIR__). '/Documents/OfficeAiKnowledgeStore.php';
 require_once dirname(__DIR__). '/Documents/OfficeAiKnowledgeView.php';
@@ -167,9 +169,134 @@ final class OfficeMaintenanceKnowledge
         return $this->store->create((string)$actor,'project',(string)$project,$domain,$title,$content,$reference);
     }
 
+    private function calcReferenceReader():\Brebo\Office\Calculation\OfficeCalcApprovedReferenceReader
+    {
+        return new \Brebo\Office\Calculation\OfficeCalcApprovedReferenceReader($this->db);
+    }
+
+    /** Project-authorized approved quotations only; no target draft or CRM edit permission. */
+    public function calcSources(int $actor,int $building,int $project,string $domain,int $page=1,string $search=''):array
+    {
+        if($domain!=='construction')throw new DomainException('Calc-recepten horen bij het kennisgebied Materialen en bouwtechniek.');
+        $this->authorize($actor,$building,$project,$domain);
+        return $this->calcReferenceReader()->projectOptions($project,$actor,$page,$search);
+    }
+
+    /** Resolve one recipe from one exact, independently authorized project quotation. */
+    private function resolveCalcRecipeForProject(int $actor,int $project,string $selector,string $instance):array
+    {
+        $point=$this->calcReferenceReader()->readForProject($project,$actor,$selector);
+        $recipe=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::select($point,$instance);
+        return ['point'=>$point,'recipe'=>$recipe,'evidence'=>$this->calcRecipeEvidencePayload($point,$recipe)];
+    }
+
+    public function resolveCalcRecipe(int $actor,int $building,int $project,string $domain,string $selector,string $instance):array
+    {
+        if($domain!=='construction')throw new DomainException('Calc-recepten horen bij het kennisgebied Materialen en bouwtechniek.');
+        $this->authorize($actor,$building,$project,$domain);
+        return $this->resolveCalcRecipeForProject($actor,$project,$selector,$instance);
+    }
+
+    /** Store only recipe/norm structure and immutable provenance; no historical amounts or quantities. */
+    private function calcRecipeEvidencePayload(array $point,array $recipe):array
+    {
+        $reference=$point['reference']??null;
+        if(($point['verified']??false)!==true||!is_array($reference)
+            ||!is_string($point['selector']??null)||!is_string($reference['source_hash']??null)
+            ||!preg_match('/^[a-f0-9]{64}$/D',$reference['source_hash'])
+            ||!is_string($reference['snapshot_sha256']??null)||!preg_match('/^[a-f0-9]{64}$/D',$reference['snapshot_sha256'])
+            ||!is_string($recipe['recipe_snapshot_hash']??null)||!preg_match('/^[a-f0-9]{64}$/D',$recipe['recipe_snapshot_hash'])
+            ||!is_string($recipe['instance_id']??null)||!preg_match('/^[A-Za-z0-9_-]{1,32}$/D',$recipe['instance_id'])
+            ||!is_string($recipe['name']??null)||trim($recipe['name'])===''
+            ||!is_string($recipe['source_unit']??null)||trim($recipe['source_unit'])===''
+            ||!is_array($recipe['lines']??null)||$recipe['lines']===[])
+            throw new DomainException('De goedgekeurde Calc-receptbron is niet volledig herleidbaar.');
+        $lines=[];
+        foreach($recipe['lines'] as $line){
+            foreach(['key','description','cost_type','unit','basis','factor','norm_source','rate_code','loss_pct','package_size','price_basis'] as $field){
+                if(!is_string($line[$field]??null))throw new DomainException('Een receptregel mist norm-, eenheid- of meetbasisinformatie.');
+            }
+            $lines[]=['key'=>$line['key'],'description'=>$line['description'],'cost_type'=>$line['cost_type'],
+                'unit'=>$line['unit'],'basis'=>$line['basis'],'parent_line_key'=>$line['parent_line_key'],
+                'factor'=>$line['factor'],'norm_source'=>$line['norm_source'],'rate_code'=>$line['rate_code'],
+                'loss_pct'=>$line['loss_pct'],'package_size'=>$line['package_size'],'price_basis'=>$line['price_basis']];
+        }
+        return ['schema'=>'mjop_calc_recipe_evidence_v1','source_type'=>'approved_calc_recipe',
+            'project_id'=>(int)$reference['project_id'],'quotation_id'=>(int)$reference['quotation_id'],
+            'quotation_version'=>(int)$reference['quotation_version'],'selector'=>$point['selector'],
+            'quotation_snapshot_sha256'=>$reference['snapshot_sha256'],'quotation_source_sha256'=>$reference['source_hash'],
+            'currency'=>(string)$reference['currency'],'recipe_instance_id'=>$recipe['instance_id'],
+            'recipe_name'=>$recipe['name'],'recipe_source_unit'=>$recipe['source_unit'],
+            'recipe_snapshot_sha256'=>$recipe['recipe_snapshot_hash'],'lines'=>$lines];
+    }
+
+    public function createCalcRecipeEvidence(int $actor,int $building,int $project,string $domain,
+        string $selector,string $instance,string $expectedRecipeHash,string $expectedSourceHash):string
+    {
+        if($domain!=='construction'||!$this->canCreate($actor,$building,$project,$domain))
+            throw new DomainException('Calc-receptbewijs aanmaken is niet toegestaan in dit kennisgebied.');
+        if(!preg_match('/^[a-f0-9]{64}$/D',$expectedRecipeHash)||!preg_match('/^[a-f0-9]{64}$/D',$expectedSourceHash))
+            throw new DomainException('De geselecteerde Calc-receptrevisie ontbreekt.');
+        $resolved=$this->resolveCalcRecipe($actor,$building,$project,$domain,$selector,$instance);
+        $evidence=$resolved['evidence'];
+        if(!hash_equals($expectedRecipeHash,$evidence['recipe_snapshot_sha256'])
+            ||!hash_equals($expectedSourceHash,$evidence['quotation_source_sha256']))
+            throw new DomainException('De goedgekeurde Calc-bron is gewijzigd. Zoek de referentie opnieuw.');
+        $content=json_encode($evidence,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        $title=mb_substr('Calc-recept · '.$evidence['recipe_name'],0,180);
+        $source='office:calc-approved-recipe:project:'.$project.':quotation:'.$evidence['quotation_id']
+            .':version:'.$evidence['quotation_version'].':recipe:'.$instance
+            .':recipe-sha256:'.$evidence['recipe_snapshot_sha256'].':source-sha256:'.$evidence['quotation_source_sha256'];
+        return $this->store->create((string)$actor,'project',(string)$project,$domain,$title,$content,$source);
+    }
+
+    /** Approved recipe evidence is visible only while its exact project quotation and recipe still verify. */
+    private function verifiedCalcRecipeEvidenceForProject(array $row,int $actor,int $project,string $domain):?array
+    {
+        try{$e=json_decode((string)($row['content']??''),true,64,JSON_THROW_ON_ERROR);}catch(\JsonException){return null;}
+        if(!is_array($e)||($e['schema']??null)!=='mjop_calc_recipe_evidence_v1'
+            ||($e['source_type']??null)!=='approved_calc_recipe'||($e['project_id']??null)!==$project
+            ||!is_string($e['selector']??null)||!is_string($e['recipe_instance_id']??null)||$domain!=='construction')return null;
+        try{$fresh=$this->resolveCalcRecipeForProject($actor,$project,$e['selector'],$e['recipe_instance_id'])['evidence'];}
+        catch(\Throwable){return null;}
+        if(json_encode($fresh,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)!==json_encode($e,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE))return null;
+        $expected='office:calc-approved-recipe:project:'.$project.':quotation:'.$fresh['quotation_id']
+            .':version:'.$fresh['quotation_version'].':recipe:'.$fresh['recipe_instance_id']
+            .':recipe-sha256:'.$fresh['recipe_snapshot_sha256'].':source-sha256:'.$fresh['quotation_source_sha256'];
+        $reference=$row['source_reference']??$row['source']??null;
+        return is_string($reference)&&hash_equals($expected,$reference)?$e:null;
+    }
+
+    private function verifiedCalcRecipeEvidence(array $row,int $actor,int $building,int $project,string $domain):?array
+    {
+        try{$this->authorize($actor,$building,$project,$domain);}catch(\Throwable){return null;}
+        return $this->verifiedCalcRecipeEvidenceForProject($row,$actor,$project,$domain);
+    }
+
+    /** Shared knowledge readers use this at the storage boundary before exposing source content. */
+    public function isKnowledgeEvidenceReadable(string $actor,string $type,string $scope,string $domain,array $row):bool
+    {
+        if($type!=='project'||!preg_match('/^[1-9][0-9]{0,18}$/D',$scope)||(string)(int)$scope!==$scope)return false;
+        $raw=(string)($row['content']??'');
+        $reference=$row['source_reference']??$row['source']??'';
+        $reservedSource=is_string($reference)&&(str_starts_with($reference,'office:material-price:')
+            ||str_starts_with($reference,'office:calc-approved-recipe:'));
+        try{$content=json_decode($raw,true,64,JSON_THROW_ON_ERROR);}catch(\JsonException){return !$reservedSource;}
+        if(!is_array($content))return !$reservedSource;
+        if(!in_array(($content['schema']??null),['mjop_price_evidence_v1','mjop_calc_recipe_evidence_v1'],true))return !$reservedSource;
+        if(!is_string($row['content_sha256']??null)||!hash_equals($row['content_sha256'],hash('sha256',$raw)))return false;
+        if($domain!=='construction')return false;
+        if(($content['schema']??null)==='mjop_price_evidence_v1'){
+            try{return $this->verifiedPriceEvidence($row)!==null;}catch(\Throwable){return false;}
+        }
+        if(($content['schema']??null)==='mjop_calc_recipe_evidence_v1')
+            return $this->verifiedCalcRecipeEvidenceForProject($row,(int)$actor,(int)$scope,$domain)!==null;
+        return true;
+    }
+
     public function workspace(int $actor,int $building,array $query,?array $target=null): array
     {
-        $result=['enabled'=>self::enabled(),'projects'=>[],'project'=>null,'domain'=>'inspection','catalogue'=>[],'selected'=>null,'error'=>'','material_sources'=>[],'material_selected'=>null,'material_error'=>'','can_read_materials'=>false,'price_created'=>false];
+        $result=['enabled'=>self::enabled(),'projects'=>[],'project'=>null,'domain'=>'inspection','catalogue'=>[],'selected'=>null,'error'=>'','material_sources'=>[],'material_selected'=>null,'material_error'=>'','can_read_materials'=>false,'price_created'=>false,'calc_sources'=>[],'calc_reference_data'=>null,'calc_selected'=>null,'calc_error'=>'','calc_created'=>false,'can_read_calc'=>false];
         if (!$result['enabled']) return $result;
         $result['projects']=$this->projects($actor,$building);
         $project=$query['knowledge_project']??'';
@@ -177,13 +304,16 @@ final class OfficeMaintenanceKnowledge
         $token=$query['knowledge_source']??'';
         $materialSearch=$query['material_search']??'';$materialBrowse=$query['material_browse']??'';$materialToken=$query['material_source']??'';
         $priceCreated=$query['knowledge_price_created']??'';
+        $calcSearch=$query['calc_search']??'';$calcBrowse=$query['calc_browse']??'';$calcSelector=$query['calc_reference']??'';$calcInstance=$query['calc_recipe']??'';
+        $calcCreated=$query['knowledge_calc_created']??'';
         if (!is_string($project)||!is_string($domain)||!is_string($token)||!is_string($materialSearch)||!is_string($materialBrowse)
-            ||!is_string($materialToken)||!is_string($priceCreated)||!in_array($domain,self::DOMAINS,true)) {
+            ||!is_string($materialToken)||!is_string($priceCreated)||!is_string($calcSearch)||!is_string($calcBrowse)
+            ||!is_string($calcSelector)||!is_string($calcInstance)||!is_string($calcCreated)||!in_array($domain,self::DOMAINS,true)) {
             throw new DomainException('Ongeldige kennisselectie.');
         }
         $result['domain']=$domain;
         if ($project==='') {
-            if ($token!==''||$materialToken!=='') throw new DomainException('Kies eerst een project.');
+            if ($token!==''||$materialToken!==''||$calcSelector!==''||$calcInstance!=='') throw new DomainException('Kies eerst een project.');
             return $result;
         }
         if (!preg_match('/^[1-9][0-9]*$/D',$project) || !is_int($projectId=filter_var($project,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]))
@@ -201,6 +331,41 @@ final class OfficeMaintenanceKnowledge
         if($materialToken!==''){
             try{$result['material_selected']=$this->resolveMaterialPrice($actor,$building,$projectId,$domain,$materialToken);}
             catch(\Throwable){$result['material_error']='Materiaalprijs niet meer beschikbaar of gewijzigd. Zoek de bron opnieuw.';}
+        }
+        $result['calc_search']=$calcSearch;$result['calc_browse']=$calcBrowse==='1';$result['calc_created']=$calcCreated==='1';
+        $result['can_read_calc']=$domain==='construction'&&\Brebo\Office\Calculation\OfficeCalcApprovedReferenceReader::available()
+            &&getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled'&&getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
+            &&(new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db))->canRead($actor,$projectId);
+        if($domain==='construction'&&$result['can_read_calc']&&$calcBrowse==='1'){
+            try{$result['calc_sources']=$this->calcSources($actor,$building,$projectId,$domain,1,$calcSearch);}
+            catch(\Throwable){$result['calc_error']='Goedgekeurde calculatiereferenties zijn momenteel niet beschikbaar voor dit project.';}
+        }
+        if($calcSelector!==''||$calcInstance!==''){
+            try{
+                if($calcSelector==='')throw new DomainException('Kies eerst een exacte offerteversie.');
+                $point=$this->calcReferenceReader()->readForProject($projectId,$actor,$calcSelector);
+                $library=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::fromVerifiedReference($point);
+                $safeRecipes=[];
+                foreach($library['recipes'] as $candidate){
+                    $evidence=$this->calcRecipeEvidencePayload($point,$candidate);
+                    $safeRecipes[]=['instance_id'=>$candidate['instance_id'],'name'=>$candidate['name'],
+                        'source_unit'=>$candidate['source_unit'],'recipe_snapshot_hash'=>$candidate['recipe_snapshot_hash'],
+                        'reference_source_hash'=>$candidate['reference_source_hash'],'lines'=>$evidence['lines']];
+                }
+                $result['calc_reference_data']=['selector'=>$point['selector'],'label'=>$point['label'],
+                    'approval'=>$point['reference']['approval'],'currency'=>$point['reference']['currency'],
+                    'unavailable_count'=>$library['unavailable_count'],'recipes'=>$safeRecipes];
+                if($calcInstance!==''){
+                    $resolved=$this->resolveCalcRecipe($actor,$building,$projectId,$domain,$calcSelector,$calcInstance);
+                    $result['calc_selected']=[
+                        'point'=>['selector'=>$resolved['point']['selector'],'label'=>$resolved['point']['label'],
+                            'reference'=>array_intersect_key($resolved['point']['reference'],array_flip(['project_id','quotation_id','quotation_version','approval','currency','source_hash','snapshot_sha256']))],
+                        'recipe'=>['instance_id'=>$resolved['recipe']['instance_id'],'name'=>$resolved['recipe']['name'],
+                            'source_unit'=>$resolved['recipe']['source_unit'],'recipe_snapshot_hash'=>$resolved['recipe']['recipe_snapshot_hash'],
+                            'reference_source_hash'=>$resolved['recipe']['reference_source_hash'],'lines'=>$resolved['evidence']['lines']],
+                        'evidence'=>$resolved['evidence']];
+                }
+            }catch(\Throwable){$result['calc_error']='Deze goedgekeurde Calc-bron is niet meer toegankelijk of exact controleerbaar. Zoek de bron opnieuw.';}
         }
         if ($token!=='') {
             if (!preg_match('/^([a-f0-9]{32}):([1-9][0-9]{0,9}):([a-f0-9]{64})$/D',$token,$m)) throw new DomainException('Ongeldige kennisbron.');
@@ -246,11 +411,13 @@ final class OfficeMaintenanceKnowledge
         foreach($rows as $row){
             $decoded=json_decode((string)$row['content'],true);
             $e=is_array($decoded)&&($decoded['schema']??null)==='mjop_price_evidence_v1'?$this->verifiedPriceEvidence($row):null;
-            if(is_array($decoded)&&($decoded['schema']??null)==='mjop_price_evidence_v1'&&$e===null)continue;
+            $calcEvidence=is_array($decoded)&&($decoded['schema']??null)==='mjop_calc_recipe_evidence_v1'?$this->verifiedCalcRecipeEvidence($row,$actor,$building,$project,$domain):null;
+            if(is_array($decoded)&&in_array(($decoded['schema']??null),['mjop_price_evidence_v1','mjop_calc_recipe_evidence_v1'],true)&&$e===null&&$calcEvidence===null)continue;
             $item=['id'=>$row['knowledge_id'],'revision'=>(int)$row['revision'],'title'=>$row['title'],
                 'source'=>$row['source_reference'],'domain'=>$row['domain_code'],'sha256'=>$row['content_sha256']];
             if($e!==null)$item['price_evidence']=array_intersect_key($e,array_flip(['supplier','article_code','description','unit','currency','net_price','valid_from','price_id','import_id','price_kind']));
-            if($target!==null)$item['suggestion']=OfficeMaintenanceAdvice::suggestion($target,$row);
+            if($calcEvidence!==null)$item['calc_recipe_evidence']=array_intersect_key($calcEvidence,array_flip(['recipe_name','recipe_source_unit','quotation_id','quotation_version','currency','recipe_instance_id','lines']));
+            if($target!==null&&$e===null&&$calcEvidence===null)$item['suggestion']=OfficeMaintenanceAdvice::suggestion($target,$row);
             $result[]=$item;
         }
         return $result;
@@ -274,6 +441,9 @@ final class OfficeMaintenanceKnowledge
             $decoded=json_decode((string)$row['content'],true);
             if(is_array($decoded)&&($decoded['schema']??null)==='mjop_price_evidence_v1'&&$this->verifiedPriceEvidence($row)===null)
                 throw new DomainException('Dit prijsbewijs komt niet meer overeen met de exacte beoordeelde materiaalbron.');
+            if(is_array($decoded)&&($decoded['schema']??null)==='mjop_calc_recipe_evidence_v1'
+                &&$this->verifiedCalcRecipeEvidence($row,$actor,$building,$project,$domain)===null)
+                throw new DomainException('Dit Calc-receptbewijs komt niet meer overeen met de exacte goedgekeurde offertebron.');
             $hash=hash('sha256',$row['content']);
             if ($row['revision']!==$revisions[$row['id']][0] || !hash_equals($revisions[$row['id']][1],$hash)) {
                 throw new DomainException('Kennisbron gewijzigd; kies de actuele goedgekeurde revisie.');

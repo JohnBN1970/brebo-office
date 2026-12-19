@@ -96,7 +96,7 @@ try {
         } catch(InvalidArgumentException $e){http_response_code(400);exit('Ongeldig of onvolledig beoordelingsformulier.');}
         catch(RuntimeException $e){
             if(in_array($e->getMessage(),['knowledge_access_denied','knowledge_csrf_denied'],true)){http_response_code(403);exit('Kennisactie niet toegestaan.');}
-            if(in_array($e->getMessage(),['knowledge_approval_denied','knowledge_approval_conflict','knowledge_revision_conflict','knowledge_withdrawal_conflict'],true)){http_response_code(409);exit('De bron of revisie is gewijzigd, of de actie is niet mogelijk. Open de bron opnieuw.');}
+            if(in_array($e->getMessage(),['knowledge_approval_denied','knowledge_approval_conflict','knowledge_revision_conflict','knowledge_withdrawal_conflict','knowledge_source_unavailable'],true)){http_response_code(409);exit('De bron of revisie is gewijzigd, of de actie is niet mogelijk. Open de bron opnieuw.');}
             if($action==='withdraw'&&$e->getMessage()==='knowledge_withdrawal_reason_required'){
                 // Only a valid, authorized withdrawal envelope reaches this case.
                 // Recheck identity below before restoring input; never rebase stale actions.
