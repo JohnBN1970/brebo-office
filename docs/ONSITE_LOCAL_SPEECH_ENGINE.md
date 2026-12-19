@@ -1,4 +1,4 @@
-# OnSite local Whisper engine — Office-test pilot
+# OnSite local Whisper engine — Office-test pilot (fully-local target)
 
 ## Decision and measured baseline
 
@@ -26,7 +26,7 @@ The 3-thread/beam-1 Turbo run was about 64% faster than the earlier full-set Tur
 
 ## Cost boundary
 
-Local transcription has no per-request API charge once the model is hosted. In this first adapter, translation still uses the existing text-translation provider. The separate MADLAD translation benchmark (#2666) must pass quality, number-preservation, latency and construction terminology checks before that cost can be removed. Server, storage, operations and capacity costs remain.
+Local transcription has no per-request API charge once the model is hosted. Final operating policy is fully local: audio, transcript, translation and inference remain on the BREBO VPS. No paid transcription or translation API and no cloud fallback are permitted in the employee route. Until the local MADLAD runtime is installed and accepted, a Whisper transcript is retained only as an uncertain human-review item; the worker must not forward it to an external translation provider. Model downloads may occur only during an explicitly approved administrator installation. Server, storage, operations and capacity costs remain.
 
 ## Install and smoke test
 
@@ -42,7 +42,7 @@ sudo bash office-independent/deployment/vps/install_onsite_local_speech_engine.s
 
 The installer copies the already-tested model artifacts into a durable read-only model directory, creates a separate venv from the benchmark's exact package lock, provisions a dedicated no-login service UID, writes a new root-only HMAC env file, installs and starts the private service, waits for the Unix socket, and submits only the manifest-listed synthetic uk-clean.wav smoke recording. If that first smoke needs repeating, the install script has a --smoke-only mode that reuses the existing key and installation. It does not enable the service at boot, change the existing worker environment, enable local employee routing, change privacy flags, or activate production.
 
-After the local socket smoke passes, the separate provision_onsite_local_speech_worker_secret.sh can copy the HMAC key into the existing worker env atomically while explicitly leaving OFFICE_TEST_ONSITE_LOCAL_SPEECH_ENABLED=disabled; it does not restart the worker. The existing non-root language worker keeps its three-job batch and has a 660-second systemd timeout, enough for three worst-case 90-second local transcription plus 90-second text-translation calls, with bounded overhead. The PHP worker's local path remains disabled unless that flag is separately and explicitly enabled after construction-specific human acceptance and privacy/policy review. If explicitly enabled but the socket is unavailable, the job fails closed; it does not fall back to paid speech transcription. During this phase, successful local transcripts are still translated by the existing provider.
+After the local socket smoke passes, the separate provision_onsite_local_speech_worker_secret.sh can copy the HMAC key into the existing worker env atomically while explicitly leaving OFFICE_TEST_ONSITE_LOCAL_SPEECH_ENABLED=disabled; it does not restart the worker. The existing non-root language worker keeps its three-job batch and has a 660-second systemd timeout. The local Whisper route remains disabled until construction-specific human acceptance and privacy/policy review. If a local Whisper test route is explicitly enabled before MADLAD is ready, it returns an uncertain transcript for human review and never calls the external text-translation provider. The final employee route requires both accepted local models and fails closed on either model's unavailability; it has no paid API or cloud fallback.
 
 ## Release gates still open
 
@@ -52,6 +52,6 @@ After the local socket smoke passes, the separate provision_onsite_local_speech_
 4. Native M4A conversion and end-to-end OnSite acceptance.
 5. Burst/concurrency tests for realistic employee peaks and queue latency.
 6. Independent privacy/policy approval before any employee audio is processed.
-7. Local translation benchmark (#2666) before removing the remaining translation API dependency.
+7. Local translation benchmark (#2666), permanent MADLAD runtime, private local transport and end-to-end no-network acceptance before enabling the employee route.
 
 No production activation is included.
