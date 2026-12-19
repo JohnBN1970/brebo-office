@@ -135,6 +135,40 @@ $expect($projectLibrary['unavailable_count']===0&&count($projectLibrary['recipes
     &&$projectLibrary['recipes'][0]['name']==='FICTIEF herbruikbaar recept'
     &&$projectLibrary['recipes'][0]['source_unit']==='st',
     'Existing recipe parser reconstructs the approved source recipe without a target calculation draft.');
+$calcKnowledge=new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db);
+$calcRecipe=$projectLibrary['recipes'][0];
+$beforeQuote=$db->query('SELECT * FROM office_quotation_versions ORDER BY quotation_id,version')->fetchAll(PDO::FETCH_ASSOC);
+$calcEvidenceId=$calcKnowledge->createCalcRecipeEvidence(12,1,901,'construction','approved:'.$q4.':1','fixture',
+    $calcRecipe['recipe_snapshot_hash'],$calcRecipe['reference_source_hash']);
+$calcEvidenceRow=$db->query("SELECT status,content,source_reference,content_sha256 FROM office_ai_knowledge_revisions WHERE knowledge_id='".$calcEvidenceId."'")->fetch(PDO::FETCH_ASSOC);
+$calcEvidence=json_decode($calcEvidenceRow['content'],true,64,JSON_THROW_ON_ERROR);
+$expect($calcEvidenceRow['status']==='draft'&&$calcEvidence['schema']==='mjop_calc_recipe_evidence_v1'
+    &&$calcEvidence['source_type']==='approved_calc_recipe'&&$calcEvidence['project_id']===901
+    &&$calcEvidence['recipe_snapshot_sha256']===$calcRecipe['recipe_snapshot_hash']
+    &&$calcEvidence['quotation_source_sha256']===$calcRecipe['reference_source_hash']
+    &&!str_contains($calcEvidenceRow['content'],'historical_direct_cost')
+    &&!str_contains($calcEvidenceRow['content'],'unit_cost')
+    &&!str_contains($calcEvidenceRow['content'],'quantity'),
+    'MJOP stores only exact approved recipe norms/structure; historical quantities and prices are excluded.');
+$expect($beforeQuote===$db->query('SELECT * FROM office_quotation_versions ORDER BY quotation_id,version')->fetchAll(PDO::FETCH_ASSOC),
+    'Creating Calc knowledge evidence never mutates quotation snapshots.');
+$db->exec("UPDATE office_ai_knowledge_revisions SET status='approved',approved_by='9',approved_at='2026-12-19' WHERE knowledge_id='".$calcEvidenceId."'");
+$calcCatalogue=$calcKnowledge->catalogue(12,1,901,'construction');
+$calcCatalogueRows=array_values(array_filter($calcCatalogue,static fn(array $row):bool=>$row['id']===$calcEvidenceId));
+$expect(count($calcCatalogueRows)===1&&isset($calcCatalogueRows[0]['calc_recipe_evidence'])
+    &&!isset($calcCatalogueRows[0]['suggestion']),
+    'Approved Calc recipe evidence is visible as knowledge, never as an MJOP advice suggestion.');
+$calcKnowledgeToken=$calcEvidenceId.':1:'.hash('sha256',$calcEvidenceRow['content']);
+$calcWorkspace=$calcKnowledge->workspace(12,1,['knowledge_project'=>'901','knowledge_domain'=>'construction',
+    'calc_browse'=>'1','calc_reference'=>'approved:'.$q4.':1','calc_recipe'=>'fixture','knowledge_source'=>$calcKnowledgeToken]);
+$expect(($calcWorkspace['calc_reference_data']['selector']??null)==='approved:'.$q4.':1'
+    &&($calcWorkspace['calc_selected']['recipe']['instance_id']??null)==='fixture'
+    &&($calcWorkspace['selected']['id']??null)===$calcEvidenceId,
+    'MJOP workspace can browse, resolve and reopen exact approved Calc recipe evidence by knowledge revision/hash.');
+$reject(fn()=>$calcKnowledge->createCalcRecipeEvidence(7,1,901,'construction','approved:'.$q4.':1','fixture',
+    $calcRecipe['recipe_snapshot_hash'],$calcRecipe['reference_source_hash']),
+    'Project read access alone cannot create Calc knowledge evidence without project manage and knowledge-create permission.');
+
 $reject(fn()=>$projectReader->projectOptions(901,10),'Project source list rejects an operator without project membership.');
 $reject(fn()=>$projectReader->readForProject(901,10,'approved:'.$q4.':1'),'Project source read rejects an operator without project membership.');
 $reject(fn()=>$projectReader->readForProject(902,7,'approved:'.$q4.':1'),'Project source read rejects another project.');
