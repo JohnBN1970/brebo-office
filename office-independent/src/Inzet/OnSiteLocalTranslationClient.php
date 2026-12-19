@@ -14,8 +14,18 @@ final class OnSiteLocalTranslationClient
     private const MAX_REQUEST=32768;
     private const MAX_RESPONSE=32768;
 
+    public static function enabled(): bool
+    {
+        if(!OnSiteEmployeeLanguageClient::automaticEnabled()
+            ||getenv('OFFICE_TEST_ONSITE_LOCAL_TRANSLATION_ENABLED')!=='enabled')return false;
+        return is_readable(self::SECRET)
+            &&file_exists(self::SOCKET)&&@filetype(self::SOCKET)==='socket'
+            &&is_writable(self::SOCKET);
+    }
+
     public function translate(string $text,string $target,?string $source=null): array
     {
+        if(!self::enabled())throw new RuntimeException('local_translation_disabled');
         if(trim($text)===''||strlen($text)>12000)throw new InvalidArgumentException('local_translation_text_invalid');
         if(!in_array($target,['nl','pl','uk','cs','ro','tr','en'],true)
             ||($source!==null&&!in_array($source,['nl','pl','uk','cs','ro','tr','en'],true))
