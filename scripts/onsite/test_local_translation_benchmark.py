@@ -49,6 +49,8 @@ class LocalTranslationTests(unittest.TestCase):
         self.assertNotEqual(number_signature("1200 mm"), number_signature("200 mm"))
         self.assertEqual(number_signature("1200mm"), ["1200"])
         self.assertNotEqual(number_signature("1200mm"), number_signature("200mm"))
+        self.assertEqual(number_signature("-3.5 mm"), ["-3.5"])
+        self.assertNotEqual(number_signature("-3.5 mm"), number_signature("3.5 mm"))
         self.assertEqual(number_signature("3,5mm"), ["3,5"])
         self.assertEqual(number_signature("1 200 x 1\u00a0250 mm"), ["1200", "1250"])
         self.assertEqual(number_signature("1.200,5 mm"), ["1.200,5"])
@@ -66,6 +68,13 @@ class LocalTranslationTests(unittest.TestCase):
         self.assertEqual(measurement_signature("1200 milimetrů"), [("1200", "mm")])
         self.assertEqual(measurement_signature("1200 centimetrů"), [("1200", "cm")])
         self.assertEqual(measurement_signature("1200 santimetre"), [("1200", "cm")])
+        self.assertEqual(measurement_signature("1200 мм"), [("1200", "mm")])
+        self.assertEqual(measurement_signature("1200 мм²"), [("1200", "mm2")])
+        self.assertNotEqual(measurement_signature("1200 мм"),
+                            measurement_signature("1200 мм²"))
+        self.assertEqual(measurement_signature("-3.5 mm"), [("-3.5", "mm")])
+        self.assertNotEqual(measurement_signature("-3.5 mm"),
+                            measurement_signature("3.5 mm"))
         self.assertNotEqual(measurement_signature("1200 mm"),
                             measurement_signature("1200 cm"))
         self.assertNotEqual(measurement_signature("3.5 cm"),
