@@ -16,7 +16,9 @@ final class OfficeAiKnowledgeSourceValidator
     public function __invoke(string $actor,string $type,string $scope,string $domain,array $row):bool
     {
         if($type!=='project'||!preg_match('/^[1-9][0-9]{0,18}$/D',$scope))return false;
-        try{$content=json_decode((string)($row['content']??''),true,64,JSON_THROW_ON_ERROR);}
+        $raw=(string)($row['content']??'');
+        if(!is_string($row['content_sha256']??null)||!hash_equals($row['content_sha256'],hash('sha256',$raw)))return false;
+        try{$content=json_decode($raw,true,64,JSON_THROW_ON_ERROR);}
         catch(\JsonException){return true;}
         if(!is_array($content)||!in_array(($content['schema']??null),[
             'mjop_price_evidence_v1','mjop_calc_recipe_evidence_v1'
