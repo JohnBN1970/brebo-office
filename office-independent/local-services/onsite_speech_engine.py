@@ -178,11 +178,17 @@ class ModelRegistry:
             need_second = bool(reasons) or primary["language_probability"] < self.confidence_threshold
             secondary = None
             if need_second:
-                model = self._large()
-                if model is None:
+                try:
+                    model = self._large()
+                    if model is not None:
+                        secondary = self._transcribe(model, pcm, 5)
+                except Exception:
+                    # Keep the primary transcript as a reviewable proposal.
+                    # A failed second pass must never promote it to trusted text.
+                    secondary = None
+                if secondary is None:
                     reasons.append("second_model_unavailable")
                 else:
-                    secondary = self._transcribe(model, pcm, 5)
                     if secondary["language"] != primary["language"]:
                         reasons.append("model_language_disagreement")
                     if normalized_transcript(secondary["text"]) != normalized_transcript(primary["text"]):
