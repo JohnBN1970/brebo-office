@@ -20,6 +20,27 @@ final class OfficeCalcProjectLaborTotal
         return false;
     }
 
+    /** Roll up each canonical line once per ancestor; use the existing labor
+     * inclusion, effective quantity and completeness rules at every level. */
+    public static function byHeading(array $lines, array $headings): array
+    {
+        $known = array_column($headings, null, 'id');
+        $buckets = [0 => []];
+        foreach ($known as $id => $heading) $buckets[(int)$id] = [];
+        foreach ($lines as $line) {
+            $id = (int)($line['heading_id'] ?? 0);
+            if (!isset($known[$id])) {
+                $buckets[0][] = $line;
+                continue;
+            }
+            $path = array_unique(array_map('intval', array_merge($known[$id]['ancestor_ids'] ?? [], [$id])));
+            foreach ($path as $ancestor) {
+                if ($ancestor > 0 && isset($known[$ancestor])) $buckets[$ancestor][] = $line;
+            }
+        }
+        return array_map(static fn(array $bucket): array => self::summarize($bucket), $buckets);
+    }
+
     public static function summarize(array $lines): array
     {
         $hours='0.0000';

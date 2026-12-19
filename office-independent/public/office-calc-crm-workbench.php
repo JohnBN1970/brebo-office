@@ -126,34 +126,37 @@ try {
             echo '<section class="panel"><h2>Bevestigde WpCalc-calculatie (alleen lezen)</h2><p>Financiële bron vastgelegd. De bronindeling wordt alleen getoond ter inzage; geen native herberekening. Geen klantakkoord of project.</p>';
             echo '<p>Bronrevisie: '.$e($external['revision']['modified_at_utc']).' · '.$e($external['revision']['modified_origin']==='embedded_modified'?'Interne WpCalc-datum (Nederlandse tijd)':'Bevestigde externe datum').'</p>';
             echo '<dl><dt>Directe kosten</dt><dd>€ '.$e($money($summary['direct_cost_ex_vat'])).'</dd><dt>Arbeidsuren</dt><dd>'.$e($quantity($external['hours'])).'</dd><dt>Verkoop excl. btw</dt><dd>€ '.$e($money($summary['sales_price_ex_vat'])).'</dd><dt>Btw</dt><dd>€ '.$e($money($summary['vat_amount'])).'</dd><dt>Verkoop incl. btw</dt><dd>€ '.$e($money($summary['sale_incl_vat'])).'</dd></dl></section>';
-            echo '<section class="panel"><h2>'.($external['structure']===null?'Financiële calculatieregels':'Calculatieregels').'</h2><div class="table-wrap"><table><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Norm</th><th>Uren</th><th>Arbeid/eh</th><th>Materiaal/eh</th><th>Materieel/eh</th><th>Onderaanneming/eh</th><th>Overig/eh</th><th>Direct totaal</th></tr></thead><tbody>';
-            if($external['structure']===null)echo '<tr><td colspan="11">Bronindeling niet beschikbaar voor deze sessie. Alleen bevestigde prijsregels worden getoond.</td></tr>';
+            echo '<section class="panel"><h2>'.($external['structure']===null?'Financiële calculatieregels':'Calculatieregels').'</h2><div class="table-wrap"><table><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Norm</th><th>Uren</th><th>Uurtarief</th><th>Arbeid/eh</th><th>Materiaal/eh</th><th>Materieel/eh</th><th>Onderaanneming/eh</th><th>Overig/eh</th><th>Direct totaal</th></tr></thead><tbody>';
+            if($external['structure']===null)echo '<tr><td colspan="12">Bronindeling niet beschikbaar voor deze sessie. Alleen bevestigde prijsregels worden getoond.</td></tr>';
             $display=$external['structure']??array_map(static fn(array $row):array=>['kind'=>'priced_leaf','financial'=>$row,'memo'=>''],$external['lines']);
             foreach($display as $item){
                 $kind=$item['kind'];$row=$item['financial'];
                 if($kind==='group_candidate'||$kind==='paragraph_candidate'){
                     $chapter=$kind==='group_candidate';$code=$chapter?$item['group']:$item['group'].'.'.$item['paragraph'];
-                    echo '<tr class="calc-external-'.($chapter?'chapter':'paragraph').'"><th colspan="11" scope="row">'.$e(($chapter?'Hoofdstuk ':'Paragraaf ').$code.' · '.$item['description']).'</th></tr>';
+                    echo '<tr class="calc-external-'.($chapter?'chapter':'paragraph').'"><th colspan="12" scope="row">'.$e(($chapter?'Hoofdstuk ':'Paragraaf ').$code.' · '.$item['description']).' <small> · '.$e($quantity($item['hours'])).' uur'.($item['hours_complete']?'':' bekend · onvolledig').'</small></th></tr>';
                 } elseif($kind==='nonfinancial_leaf_candidate'){
                     $label='Tekstregel';
                     if($item['source_code']!=='')$label.=' · broncode '.$item['source_code'];
-                    echo '<tr class="calc-external-text"><td colspan="11"><small>'.$e($label).'</small><div>'.$e($item['description']).'</div></td></tr>';
+                    echo '<tr class="calc-external-text"><td colspan="12"><small>'.$e($label).'</small><div>'.$e($item['description']).'</div></td></tr>';
                 }
                 if($row===null){
-                    if($item['memo']!=='')echo '<tr class="calc-external-text"><td colspan="11"><small>Memo</small><div>'.$e($item['memo']).'</div></td></tr>';
+                    if($item['memo']!=='')echo '<tr class="calc-external-text"><td colspan="12"><small>Memo</small><div>'.$e($item['memo']).'</div></td></tr>';
                     continue;
                 }
                 $unit='0.0000';foreach(['labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $key)$unit=bcadd($unit,(string)$row[$key],4);
-                echo '<tr>';foreach(['description','quantity','unit','calc_labor_norm','calc_labor_hours','labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $key){
+                echo '<tr>';foreach(['description','quantity','unit','calc_labor_norm','calc_labor_hours','calc_labor_hourly_rate','labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $key){
                     $value=$row[$key]??null;
                     if(in_array($key,['quantity','calc_labor_norm','calc_labor_hours'],true))$value=$quantity($value);
-                    elseif(str_ends_with($key,'_unit_cost'))$value=$money($value);
+                    elseif($key==='calc_labor_hourly_rate'||str_ends_with($key,'_unit_cost'))$value=$money($value);
                     echo '<td>'.$e($value??'—').'</td>';
                 }
                 echo '<td>'.$e($money(bcmul((string)$row['quantity'],$unit,8))).'</td></tr>';
-                if($item['memo']!=='')echo '<tr class="calc-external-text"><td colspan="11"><small>Memo</small><div>'.$e($item['memo']).'</div></td></tr>';
+                if($item['memo']!=='')echo '<tr class="calc-external-text"><td colspan="12"><small>Memo</small><div>'.$e($item['memo']).'</div></td></tr>';
             }
-            echo '</tbody></table></div></section></main></body></html>';exit;
+            echo '</tbody></table></div></section>';
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalTailView.php';
+            echo \Brebo\Office\Calculation\OfficeCalcExternalTailView::render($external['tail']);
+            echo '</main></body></html>';exit;
         }
     }
     $lines=$repo->list($draft,$actor,$rights);
@@ -957,6 +960,8 @@ $displayQuantity=static function($value):string {
 $gridEntries=[];
 $gridStructured=getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled'
     && getenv('OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED')==='enabled' && $calcHeadingWarning==='' && $calcHeadings!==[];
+$headingLabor=$gridStructured?\Brebo\Office\Calculation\OfficeCalcProjectLaborTotal::byHeading($lines,$calcHeadings):[];
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalDisplayNumber.php';
 if($gridStructured){
     $byHeading=[];$knownHeadings=array_column($calcHeadings,null,'id');
     foreach($lines as $gridLine){
@@ -987,6 +992,10 @@ foreach($gridEntries as $gridEntry) {
         $node=$gridEntry['heading'];$key=(int)$node['id'];$depth=(int)($node['depth']??0);
         $path=implode(' ',array_map('intval',$node['ancestor_ids']??[]));
         echo '<tr class="calc-heading-row calc-heading-depth-'.$depth.'" data-calc-heading-path="'.$h($path).'"><th colspan="16" scope="row"><button type="button" class="calc-heading-toggle" data-calc-heading-toggle="'.$key.'" aria-expanded="true" aria-label="Paragraaf in- of uitklappen">▾</button> <strong>'.$h(str_repeat('› ', $depth).trim($node['heading_code'].' '.$node['title'])).'</strong>';
+        if(isset($headingLabor[$key])){
+            $hoursText=\Brebo\Office\Calculation\OfficeCalcExternalDisplayNumber::quantity($headingLabor[$key]['hours']);
+            echo ' <small> · '.$h($hoursText).' uur'.($headingLabor[$key]['complete']?'':' bekend · onvolledig').'</small>';
+        }
         if($collaborationEnabled&&$key>0&&$depth<3)echo ' <button type="button" class="calc-grid-action" data-calc-add-paragraph="'.$key.'">+ Paragraaf</button>';
         if($collaborationEnabled&&$edit===null&&$key>0&&$depth>0&&($node['is_leaf']??false))echo ' <button type="button" class="calc-grid-action" data-calc-add-line="'.$key.'">+ Regel</button>';
         if($collaborationEnabled&&$key>0){

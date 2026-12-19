@@ -65,6 +65,19 @@ foreach([
     if(\Brebo\Office\Calculation\OfficeCalcExternalDisplayNumber::$method($raw)!==$expected)
         throw new RuntimeException('External Calc number display regression: '.$method);
 }
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalTailView.php';
+$tailHtml=\Brebo\Office\Calculation\OfficeCalcExternalTailView::render([
+    ['itemtype'=>'32','volgnr'=>'0','loon'=>'4.48e2','materiaal'=>'__OFFICE_NULL_REVIEW__','totaal'=>'448.0000'],
+    ['itemtype'=>'1','volgnr'=>'1','percentage'=>'1e-1','subtotaal'=>'44.8'],
+    ['itemtype'=>'8','percentage'=>'0.02','bedrag'=>'492.80','subtotaal'=>'9.856'],
+    ['itemtype'=>'64','totaal'=>'502.656'],
+]);
+foreach(['Staartblad · originele bron','448,00','10%','2%','492,80','9,86','502,66','—'] as $required)
+    if(!str_contains($tailHtml,$required))throw new RuntimeException('Source tail display missing: '.$required);
+if(str_contains($tailHtml,'<form')||str_contains($tailHtml,'__OFFICE_NULL_REVIEW__'))throw new RuntimeException('Source tail must be read-only and hide null sentinel');
+foreach(['OfficeCalcExternalTailView::render','calc_labor_hourly_rate','hours_complete'] as $required)
+    if(!str_contains($externalView,$required))throw new RuntimeException('Source tail/hours view wiring missing: '.$required);
+if(!str_contains($source,'OfficeCalcProjectLaborTotal::byHeading'))throw new RuntimeException('Native heading hours wiring missing');
 foreach(['$money($summary[','$quantity($external[','$quantity($value)','$money($value)','$money(bcmul('] as $contract)
     if(!str_contains($externalView,$contract))throw new RuntimeException('External Calc number display wiring missing: '.$contract);
 if(!str_contains($source,'colspan="21"')||!str_contains($source,'<th>Btw</th><th>Controle</th>'))throw new RuntimeException('Empty grid column count mismatch');
