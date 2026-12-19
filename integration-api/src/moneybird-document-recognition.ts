@@ -135,7 +135,24 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
     if (!Array.isArray(raw)) throw new MoneybirdResponseError(502, "Invalid Moneybird typeless document response.");
     const matches = raw.map(value => this.parseDocument(value)).filter(document => document.reference === reference);
     if (matches.length > 1) throw new MoneybirdResponseError(409, "Multiple Moneybird documents use the same source reference.");
-    return matches[0] ?? null;
+    if (matches[0]) return matches[0];
+
+    // Classification moves a document out of the typeless collection. Search
+    // the two supported incoming-document collections by the immutable source
+    // reference before considering a new provider write.
+    const classified: MoneybirdTypelessDocument[] = [];
+    for (const collection of ["purchase_invoices", "receipts"] as const) {
+      const typedUrl = `${this.base}/documents/${collection}.json?filter=${encodeURIComponent(`reference:${reference}`)}&per_page=100&page=1`;
+      const typedResponse = await moneybirdFetch(typedUrl, this.env, { method: "GET", signal: AbortSignal.timeout(10000) });
+      const typedRaw: unknown = await typedResponse.json();
+      if (!Array.isArray(typedRaw)) throw new MoneybirdResponseError(502, "Invalid Moneybird classified document response.");
+      classified.push(...typedRaw.map(value => this.parseDocument(value)).filter(document => document.reference === reference));
+    }
+    if (classified.length > 1) throw new MoneybirdResponseError(409, "Multiple classified Moneybird documents use the same source reference.");
+    if (classified[0]) {
+      throw new MoneybirdResponseError(409, "Source already exists as a classified Moneybird document; no duplicate was created.");
+    }
+    return null;
   }
 
   private async getDocument(id: string): Promise<MoneybirdTypelessDocument> {
