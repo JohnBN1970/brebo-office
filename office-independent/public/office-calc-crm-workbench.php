@@ -121,9 +121,16 @@ try {
                 $externalCsrf=bin2hex(random_bytes(32));
                 if(!setcookie('office_project_csrf',$externalCsrf,['path'=>'/office-test','secure'=>true,'httponly'=>true,'samesite'=>'Strict']))$deny(503);
             }
-            $externalState=$collaboration->state($draft);
-            $externalExpectedRevision=$collaboration->token($externalState);
+            $externalExpectedRevision='';
+            if($collaboration===null){
+                if($method==='POST')$deny(403,'COLLABORATION_REQUIRED');
+                $externalActionError='Native revisiebeheer is op deze omgeving niet vrijgegeven.';
+            }else{
+                $externalState=$collaboration->state($draft);
+                $externalExpectedRevision=$collaboration->token($externalState);
+            }
             if($method==='POST'){
+                if($collaboration===null)$deny(403,'COLLABORATION_REQUIRED');
                 if(!is_string($_POST['csrf']??null)||!hash_equals($externalCsrf,$_POST['csrf']))$deny(403,'CSRF_MISMATCH');
                 if(($_POST['action']??null)!=='promote_external_revision')$deny(409,'EXTERNAL_READ_ONLY');
                 $selectedVersion=filter_var($_POST['source_version_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -157,7 +164,7 @@ try {
             foreach(($external['source_history']??[]) as $source){
                 $label=$source['status']==='external_confirmed'?'Bevestigde bronbasis':'Historische bronrevisie · niet actief';
                 echo '<tr><td>Revisie '.$e($source['version_no']).'</td><td>'.$e($source['modified_at_utc']).'</td><td>'.$e($label).'</td><td><code>'.$e(substr((string)$source['source_sha256'],0,12)).'</code></td><td>';
-                if(!empty($source['can_promote'])){
+                if(!empty($source['can_promote'])&&$collaboration!==null){
                     echo '<form method="post" action="'.$workbenchUrl.'?draft_id='.$draft.'"><input type="hidden" name="action" value="promote_external_revision">'
                         .'<input type="hidden" name="draft_id" value="'.$draft.'"><input type="hidden" name="csrf" value="'.$e($externalCsrf).'">'
                         .'<input type="hidden" name="source_version_id" value="'.(int)$source['version_id'].'">'
