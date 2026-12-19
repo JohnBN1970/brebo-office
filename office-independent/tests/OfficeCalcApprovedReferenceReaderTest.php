@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/../src/Calculation/OfficeCalcDraftComparison.php';
 require_once __DIR__.'/../src/Calculation/OfficeCalcApprovedRecipeLibrary.php';
+require_once __DIR__.'/../src/Maintenance/OfficeMaintenanceKnowledge.php';
 require_once __DIR__.'/../src/Quotation/OfficeCalculationQuotationDraft.php';
 use Brebo\Office\Calculation\{OfficeCalcApprovedReferenceReader,OfficeCalcDraftComparison,OfficeCalcDraftCollaboration};
 use Brebo\Office\Quotation\OfficeCalculationQuotationDraft;
@@ -23,14 +24,20 @@ foreach ([
     'office_quotation_budget_bindings(quotation_id INTEGER,quotation_version INTEGER,opportunity_id INTEGER,draft_id INTEGER,calculation_version INTEGER,cost_json TEXT,cost_sha256 TEXT,PRIMARY KEY(quotation_id,quotation_version))',
     'office_order_number_series(id INTEGER PRIMARY KEY,calculation_id INTEGER)',
     'office_order_quotation_numbers(quotation_id INTEGER,quotation_version INTEGER,series_id INTEGER,offer_revision INTEGER,calculation_version INTEGER,snapshot_sha256 TEXT,PRIMARY KEY(quotation_id,quotation_version))',
-    'office_projects(id INTEGER PRIMARY KEY)',
+    'office_projects(id INTEGER PRIMARY KEY,code TEXT,title TEXT)',
     'office_project_memberships(project_id INTEGER,operator_id INTEGER,permission TEXT)',
+    'office_buildings(id INTEGER PRIMARY KEY,building_name TEXT,street_address TEXT,postal_code TEXT,city TEXT,active INTEGER)',
+    'office_project_buildings(project_id INTEGER,building_id INTEGER)',
+    'office_module_permissions(operator_id INTEGER,module TEXT,permission TEXT)',
+    'office_ai_knowledge_revisions(knowledge_id TEXT,revision INTEGER,scope_type TEXT,scope_id TEXT,domain_code TEXT,title TEXT,content TEXT,source_reference TEXT,content_sha256 TEXT,authored_by TEXT,status TEXT DEFAULT \'draft\',approved_by TEXT,approved_at TEXT,PRIMARY KEY(knowledge_id,revision))',
     'office_calc_crm_acceptance_transfers(id INTEGER PRIMARY KEY,office_project_id INTEGER,crm_opportunity_id INTEGER,calculation_id INTEGER)',
 ] as $table) $db->exec('CREATE TABLE '.$table);
 foreach (['OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED','OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED',
     'OFFICE_QUOTATIONS_SCHEMA_VERIFIED','OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED','OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED','OFFICE_CALC_CRM_SCHEMA_VERIFIED'] as $flag) putenv($flag.'=enabled');
 putenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED=disabled');
-$db->exec("INSERT INTO office_operator_accounts VALUES(7,'Target owner',1,1),(8,'Reference owner',1,1),(9,'Independent reviewer',1,1),(10,'Outsider',1,1),(11,'Inactive',0,1);
+putenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED=enabled');
+putenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED=enabled');
+$db->exec("INSERT INTO office_operator_accounts VALUES(7,'Target owner',1,1),(8,'Reference owner',1,1),(9,'Independent reviewer',1,1),(10,'Outsider',1,1),(11,'Inactive',0,1),(12,'MJOP author',1,0);
     INSERT INTO office_crm_opportunities VALUES(11,1,'proposal','open',1,NULL,'Actuele calculatie','EUR'),(12,1,'proposal','open',1,NULL,'Referentie <script>alert(1)</script>','EUR'),(13,1,'proposal','open',2,NULL,'Verborgen dossier','EUR'),(14,1,'proposal','open',1,NULL,'Gegund referentieproject','EUR');
     INSERT INTO office_calc_crm_drafts VALUES(1,11,1,NULL,7,101),(2,12,1,NULL,8,102),(3,13,1,NULL,10,103),(4,14,1,NULL,8,104);
     INSERT INTO office_calc_crm_draft_collaborators VALUES(2,7,8),(2,9,8),(3,9,10),(4,9,8);
@@ -75,7 +82,9 @@ foreach ([2=>8,3=>10,4=>8] as $source=>$owner) {
     OfficeCalculationQuotationDraft::approve($db,10+$source,$quotes[$source],1,9);
     $db->beginTransaction();OfficeOrderNumbers::reserveQuotation($db,$quotes[$source],1,10+$source);$db->commit();
 }
-$db->exec("INSERT INTO office_projects VALUES(901);INSERT INTO office_project_memberships VALUES(901,7,'read');
+$db->exec("INSERT INTO office_projects VALUES(901,'P-901','Fictief project');INSERT INTO office_project_memberships VALUES(901,7,'read'),(901,12,'manage');
+    INSERT INTO office_buildings VALUES(1,'Fictief gebouw','','','',1);INSERT INTO office_project_buildings VALUES(901,1);
+    INSERT INTO office_module_permissions VALUES(12,'ai_knowledge','read'),(12,'ai_knowledge','create');
     INSERT INTO office_calc_crm_acceptance_transfers VALUES(1,901,14,104);
     UPDATE office_calc_crm_drafts SET project_id=901 WHERE id=4;
     UPDATE office_crm_opportunities SET stage='won',status='closed' WHERE id=14");
