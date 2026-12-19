@@ -110,7 +110,7 @@ final class OfficeProjectPlanReader {
     $items=$project['plan_items']??[];
     if(!is_array($items)||$items===[])return ['available'=>false,'color'=>'gray','reason'=>'Geen native WBS-activiteiten'];
     if((int)($project['planning_draft_count']??0)>0)return ['available'=>false,'color'=>'gray','reason'=>'WBS bevat conceptactiviteiten'];
-    $weightTotal=0;$actualTotal=0.0;$plannedTotal=0.0;$fresh=true;$overdue=false;$latest=null;
+    $weightTotal=0;$actualTotal=0.0;$plannedTotal=0.0;$fresh=true;$overdue=false;$allDone=true;$latest=null;
     foreach($items as $item) {
       $status=(string)($item['status']??'');
       if($status==='cancelled')continue;
@@ -121,6 +121,7 @@ final class OfficeProjectPlanReader {
       $status=(string)($item['status']??'');
       if($status==='cancelled')continue;
       if(!in_array($status,['planned','ready','in_progress','done'],true))return ['available'=>false,'color'=>'gray','reason'=>'Niet alle werkpakketten zijn vastgesteld'];
+      if($status!=='done')$allDone=false;
       $start=self::dateTime($item['starts_at']??null);
       $end=self::dateTime($item['ends_at']??null);
       $minutes=filter_var($item['planned_minutes']??null,FILTER_VALIDATE_INT);
@@ -149,8 +150,9 @@ final class OfficeProjectPlanReader {
     $actual=round($actualTotal/$weightTotal,1);
     $planned=round($plannedTotal/$weightTotal,1);
     $delta=round($actual-$planned,1);
-    $color=$overdue?'purple':(!$fresh?'gray':($delta>1.0?'darkgreen':($delta< -1.0?'purple':'green')));
-    $reason=$overdue?'Einddatum aantoonbaar verstreken':(!$fresh?'Voortgangsregistratie niet van vandaag':($delta>1.0?'Voor op lineaire kalenderreferentie':($delta< -1.0?'Achter op lineaire kalenderreferentie':'Op lineaire kalenderreferentie')));
+    $ahead=$delta>1.0||($allDone&&$delta>0.0);
+    $color=$overdue?'purple':(!$fresh?'gray':($ahead?'darkgreen':($delta< -1.0?'purple':'green')));
+    $reason=$overdue?'Einddatum aantoonbaar verstreken':(!$fresh?'Voortgangsregistratie niet van vandaag':($ahead?'Voor op lineaire kalenderreferentie':($delta< -1.0?'Achter op lineaire kalenderreferentie':'Op lineaire kalenderreferentie')));
     return ['available'=>true,'actual_percent'=>$actual,'planned_percent'=>$planned,'delta_percent_points'=>$delta,
       'observed_at'=>$latest?->format('Y-m-d H:i:s'),'color'=>$color,'reason'=>$reason,
       'comparison'=>'lineaire kalenderreferentie; geen resource-loaded baseline'];
