@@ -121,7 +121,9 @@ final class OnSiteLocalSpeechClient
             ||!is_string($transcription['source_text']??null)
             ||!is_array($transcription['detected_languages']??null)
             ||($translation['human_review_required']??null)!==true
+            ||($translation['source_text']??null)!==$transcription['source_text']
             ||!in_array($translation['status']??null,['translated','uncertain','unsupported'],true)
+            ||(($translation['status']??null)==='translated'&&!is_string($translation['translated_text']??null))
             ||strcasecmp((string)($translation['target_language']??''),$target)!==0)
             throw new RuntimeException('local_speech_translation_contract_invalid');
         $status=$transcription['status']==='uncertain'?'uncertain':$translation['status'];
