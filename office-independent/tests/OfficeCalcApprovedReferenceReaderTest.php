@@ -340,8 +340,12 @@ foreach([
     'brebo_catalog_import(id INTEGER PRIMARY KEY,status TEXT)',
     'brebo_article_price(id INTEGER PRIMARY KEY,supplier_article_id INTEGER,catalog_import_id INTEGER,currency TEXT,quantity_from NUMERIC,valid_from TEXT,valid_until TEXT,net_price TEXT)',
     'brebo_material_import_reviews(catalog_import_id INTEGER PRIMARY KEY,actor_id TEXT,reviewed_at INTEGER)'
-] as $schema)$db->exec('CREATE TABLE '.$schema);
-$db->exec("INSERT INTO office_buildings VALUES(4,'FICTIEF nieuw blok',1);
+] as $schema){
+    $table=explode('(',$schema,2)[0];
+    $exists=$db->prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");$exists->execute([$table]);
+    if($exists->fetchColumn()===false)$db->exec('CREATE TABLE '.$schema);
+}
+$db->exec("INSERT INTO office_buildings(id,building_name,active) VALUES(4,'FICTIEF nieuw blok',1);
     INSERT INTO office_housing_types VALUES(401,4,'B','FICTIEF nieuw type B'),(402,4,'C','FICTIEF type C');
     INSERT INTO office_crm_deal_buildings VALUES(11,4);
     INSERT INTO office_building_register_grants VALUES(4,7);
