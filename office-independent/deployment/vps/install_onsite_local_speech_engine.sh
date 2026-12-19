@@ -16,7 +16,7 @@ if [[ "$MODE" == smoke && $# != 2 ]]; then
   exit 2
 fi
 [[ "$(id -u)" -eq 0 ]] || { echo "Run as root"; exit 2; }
-for bin in realpath sha256sum find cp install python3 systemctl systemd-run openssl journalctl useradd getent id; do
+for bin in realpath sha256sum find cp install python3 systemctl systemd-run openssl journalctl useradd getent id stat mktemp; do
   command -v "$bin" >/dev/null || { echo "Missing required command: $bin"; exit 2; }
 done
 
@@ -85,6 +85,12 @@ id -Gn "$SERVICE_USER" | tr ' ' '\n' | grep -Fxq "$GROUP" || {
 [[ -x "$SOURCE_VENV/bin/python" && -x "$SOURCE_VENV/bin/pip" ]] || {
   echo "Existing benchmark venv is incomplete"; exit 2;
 }
+[[ "$(stat -c '%u' "$SOURCE_VENV")" == "0" ]] || {
+  echo "Benchmark venv must be owned by root"; exit 2;
+}
+[[ -z "$(find "$SOURCE_VENV" -xdev -perm /022 -print -quit)" ]] || {
+  echo "Benchmark venv must not be group/world writable"; exit 2;
+}
 [[ -s "$TURBO/model.bin" && -s "$LARGE/model.bin" && -s "$FIXTURES/manifest.json" ]] || {
   echo "Model files or synthetic manifest are missing"; exit 2;
 }
@@ -108,6 +114,12 @@ for path, repo in zip(sys.argv[1:], expected, strict=True):
         raise SystemExit("Model source or immutable revision mismatch")
 PY
 for source in "$TURBO" "$LARGE"; do
+  [[ "$(stat -c '%u' "$source")" == "0" ]] || {
+    echo "Model directories must be owned by root"; exit 2;
+  }
+  [[ -z "$(find "$source" -xdev -perm /022 -print -quit)" ]] || {
+    echo "Model directories must not be group/world writable"; exit 2;
+  }
   [[ -z "$(find "$source" -type l -print -quit)" ]] || {
     echo "Model directory contains a symlink; refusing copy"; exit 2;
   }
@@ -132,14 +144,18 @@ PY
 
 PYTHON_BIN="$("$SOURCE_VENV/bin/python" -c 'import sys; print(sys._base_executable)')"
 [[ -x "$PYTHON_BIN" ]] || { echo "Cannot resolve benchmark Python interpreter"; exit 2; }
-"$SOURCE_VENV/bin/pip" freeze --all > /tmp/onsite-local-speech-requirements.lock
+LOCK_FILE="$(mktemp /run/onsite-local-speech-requirements.XXXXXX)"
+trap 'rm -f -- "$LOCK_FILE"' EXIT
+chown root:root "$LOCK_FILE"
+chmod 0600 "$LOCK_FILE"
+"$SOURCE_VENV/bin/pip" freeze --all > "$LOCK_FILE"
 if grep -Eq '(^-e | @ file:| @ https?:)' /tmp/onsite-local-speech-requirements.lock; then
   echo "Benchmark venv contains non-reproducible editable or direct-URL packages"; exit 2;
 fi
-grep -Fxq 'faster-whisper==1.2.1' /tmp/onsite-local-speech-requirements.lock || {
+grep -Fxq 'faster-whisper==1.2.1' "$LOCK_FILE" || {
   echo "Benchmark environment is not faster-whisper 1.2.1"; exit 2;
 }
-grep -Eq '^ctranslate2==' /tmp/onsite-local-speech-requirements.lock || {
+grep -Eq '^ctranslate2==' "$LOCK_FILE" || {
   echo "CTranslate2 version is missing from benchmark lock"; exit 2;
 }
 
@@ -147,13 +163,33 @@ install -d -o root -g root -m 0755 "$APP"
 install -d -o root -g "$GROUP" -m 0750 "$MODELS/turbo" "$MODELS/large-v3"
 cp -a "$TURBO/." "$MODELS/turbo/"
 cp -a "$LARGE/." "$MODELS/large-v3/"
+# Re-verify the copied immutable artifacts, closing the source-to-copy race.
+[[ "$(sha256sum "$MODELS/turbo/model.bin" | awk '{print $1}')" == \
+   "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da" ]] || {
+  echo "Copied Turbo model hash mismatch"; exit 2;
+}
+[[ "$(sha256sum "$MODELS/large-v3/model.bin" | awk '{print $1}')" == \
+   "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1" ]] || {
+  echo "Copied Large V3 model hash mismatch"; exit 2;
+}
+python3 - "$MODELS/turbo/model-source.json" "$MODELS/large-v3/model-source.json" <<'PY'
+import json
+import re
+import sys
+expected = ("dropbox-dash/faster-whisper-large-v3-turbo", "Systran/faster-whisper-large-v3")
+for path, repo in zip(sys.argv[1:], expected, strict=True):
+    with open(path, encoding="utf-8") as stream:
+        metadata = json.load(stream)
+    if metadata.get("repo") != repo or not re.fullmatch(r"[a-f0-9]{40}", str(metadata.get("revision", ""))):
+        raise SystemExit("Copied model source or immutable revision mismatch")
+PY
 chown -R root:"$GROUP" "$DATA"
 find "$DATA" -type d -exec chmod 0750 {} +
 find "$DATA" -type f -exec chmod 0640 {} +
 
 install -m 0644 "$SCRIPT_DIR/../../local-services/onsite_speech_engine.py" "$APP/onsite_speech_engine.py"
 install -m 0644 "$SCRIPT_DIR/../../local-services/onsite_speech_socket_smoke.py" "$APP/onsite_speech_socket_smoke.py"
-install -m 0644 /tmp/onsite-local-speech-requirements.lock "$APP/requirements.lock"
+install -m 0644 "$LOCK_FILE" "$APP/requirements.lock"
 "$PYTHON_BIN" -m venv "$APP/venv"
 "$APP/venv/bin/pip" install --no-input --disable-pip-version-check -r "$APP/requirements.lock"
 # The installer runs with umask 077. Explicitly grant only the dedicated
