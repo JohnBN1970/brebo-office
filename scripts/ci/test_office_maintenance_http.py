@@ -336,6 +336,49 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                     "knowledge_domain":"inspection","knowledge_rule":rule}
             demand(request(query={"tab":"inspection"},data=post)[0]==403,"Creation without knowledge grant")
             db.execute("INSERT INTO office_module_permissions VALUES (1,'ai_knowledge','create')")
+            db.execute("INSERT INTO office_module_permissions VALUES (1,'materials','read')")
+            db.commit()
+            material_query = {"tab":"inspection","knowledge_project":"1","knowledge_domain":"construction",
+                              "material_browse":"1","material_search":"EPDM"}
+            status, _, page = request(query=material_query, accept="text/html")
+            demand(status==200 and b"Beoordeelde materiaalprijs als prijsbewijs toevoegen" in page
+                   and b"CI Leverancier" in page and b"EPDM-1" in page and b"12.34" in page,
+                   "Reviewed material price source picker missing or unauthorized")
+            material_token = "1:1:1:" + material_hash
+            selected_material_query = {**material_query,"material_source":material_token}
+            status, _, page = request(query=selected_material_query, accept="text/html")
+            demand(status==200 and b"Geselecteerd prijsbewijs" in page and b"Prijsbewijs als concept opslaan" in page
+                   and b"geen onderhoudsraming" in page,
+                   "Selected material price evidence is not clearly distinguished from an estimate")
+            material_post = {**controls(),"action":"save_material_price_evidence","knowledge_project":"1",
+                             "knowledge_domain":"construction","material_source_token":material_token}
+            status, _, body = request(query={"tab":"inspection"},data=material_post)
+            demand(status==200,"Material price evidence creation failed: "+repr(body[:200]))
+            material_evidence_id = json.loads(body)["knowledge_id"]
+            material_evidence = db.execute("SELECT status,content,source_reference,content_sha256 FROM office_ai_knowledge_revisions WHERE knowledge_id=?",
+                                           (material_evidence_id,)).fetchone()
+            material_content = json.loads(material_evidence[1])
+            demand(material_evidence[0]=="draft" and material_content["schema"]=="mjop_price_evidence_v1"
+                   and material_content["price_kind"]=="cost" and material_content["net_price"]=="12.34"
+                   and material_content["source_sha256"]==material_hash and material_content["price_id"]==1
+                   and material_evidence[2].endswith(material_hash)
+                   and material_evidence[3]==sha256(material_evidence[1].encode()).hexdigest(),
+                   "Material price source hash, revision, or cost classification not persisted")
+            db.execute("UPDATE office_ai_knowledge_revisions SET status='approved',approved_by='9',approved_at='2026-12-19' WHERE knowledge_id=?",
+                       (material_evidence_id,))
+            db.commit()
+            status, _, page = request(query=material_query, accept="text/html")
+            demand(status==200 and b"Materiaalprijs" in page and b"Voorstel bekijken" not in page,
+                   "Approved material cost evidence was exposed as an MJOP advice rule")
+            db.execute("INSERT INTO brebo_article_price VALUES (2,1,1,'13.00','EUR',1,'2026-12-19',NULL)")
+            db.commit()
+            status, _, body = request(query={"tab":"inspection"},data=material_post)
+            demand(status==422,"Replaced material price ID was accepted as current evidence")
+            db.execute("DELETE FROM office_module_permissions WHERE operator_id=1 AND module='materials' AND permission='read'")
+            db.commit()
+            status, _, body = request(query={"tab":"inspection"},data={**material_post,"material_source_token":"1:2:1:"+material_hash})
+            demand(status!=200,"Material evidence write bypassed materials.read")
+
             db.commit()
             status, _, body = request(query=knowledge_query, accept="text/html")
             demand(status==200 and b"Kennisregel als concept opslaan" in body, "Authorized creation form absent")
