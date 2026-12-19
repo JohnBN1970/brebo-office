@@ -56,6 +56,30 @@ SQL;
 
     public function __construct(private readonly PDO $db) {}
 
+    /** Serialize identical source hashes across Deals without adding a second registry. */
+    private array $sourceLocks=[];
+
+    private function acquireSourceLock(string $sourceSha):void
+    {
+        if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql')return;
+        // MySQL/MariaDB lock names are limited to 64 bytes. A 252-bit
+        // derived key avoids collisions with other Office advisory locks.
+        $name='c'.substr(hash('sha256',$sourceSha),0,63);
+        $q=$this->db->prepare('SELECT GET_LOCK(?,10)');
+        $q->execute([$name]);
+        if((int)$q->fetchColumn()!==1)throw new DomainException('Deze bron wordt al verwerkt. Probeer het opnieuw.');
+        $this->sourceLocks[$name]=true;
+    }
+
+    private function releaseSourceLocks():void
+    {
+        if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'){$this->sourceLocks=[];return;}
+        foreach(array_keys($this->sourceLocks) as $name){
+            try{$q=$this->db->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$name]);}
+            finally{unset($this->sourceLocks[$name]);}
+        }
+    }
+
     private static function sha(mixed $value): bool
     {
         return is_string($value)&&preg_match('/^[a-f0-9]{64}$/D',$value)===1;
@@ -423,6 +447,8 @@ SQL;
             $this->db->commit();return $result;
         } catch (\Throwable $e) {
             if($this->db->inTransaction())$this->db->rollBack();throw $e;
+        } finally {
+            $this->releaseSourceLocks();
         }
     }
 
@@ -612,6 +638,9 @@ SQL;
             self::require(($revision['calculation_id']??null)===$native
                 &&($revision['source_sha256']??null)===$checked['source_sha256'],
                 'Revisie hoort niet bij deze broncalculatie.');
+            // Keep the lock until the outer upload transaction commits, so two
+            // concurrent Deals cannot both pass the global duplicate check.
+            $this->acquireSourceLock($checked['source_sha256']);
             // The same exact .calc bytes may belong to only one canonical Office
             // calculation. A second Deal must link to that calculation instead
             // of silently creating a duplicate identity.
@@ -649,7 +678,7 @@ SQL;
                     'Bestaande bronrevisie gebruikt een andere mappingversie; handmatige beoordeling vereist.');
                 $this->verifyStored((int)$already['version_id'],$native,$c,$checked,
                     json_decode($commercialJson,true,32,JSON_THROW_ON_ERROR),(string)$already['status']);
-                if (!$joined) $this->db->commit();
+                if (!$joined) {$this->db->commit();$this->releaseSourceLocks();}
                 return ['status'=>'already_registered','version_id'=>(int)$already['version_id'],
                     'active_version_changed'=>false,'approved_for_execution'=>false]
                     +($structured?['structure_archive_only'=>true,'source_record_count'=>$inventory['record_count']]:[]);
@@ -694,12 +723,13 @@ SQL;
                 'native_priced_row_count'=>count($c['pairs']),'source_manifest_sha256'=>$r['source_manifest_sha256']];
             $audit->record($draft,$actor,'revision_saved',$structured
                 ?'Historische bronstructuur gearchiveerd; alleen financiële projectie':'Historische externe calculatieversie toegevoegd',$before,$after);
-            if (!$joined) $this->db->commit();
+            if (!$joined) {$this->db->commit();$this->releaseSourceLocks();}
             return ['status'=>'historical_revision_stored','version_id'=>$version,'version_no'=>$number,
                 'active_version_changed'=>false,'approved_for_execution'=>false]
                 +($structured?['structure_archive_only'=>true,'source_record_count'=>$inventory['record_count']]:[]);
         } catch (\Throwable $e) {
             if (!$joined && $this->db->inTransaction()) $this->db->rollBack();
+            if(!$joined)$this->releaseSourceLocks();
             throw $e;
         }
     }
