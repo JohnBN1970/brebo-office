@@ -30,7 +30,6 @@ final class OfficeCalculationQuotationDraft
                 JOIN office_crm_opportunities o ON o.id=d.opportunity_id
                 JOIN calculations c ON c.office_calculation_id=d.calculation_id
                 JOIN calculation_versions v ON v.calculation_id=c.id AND v.version_no=? AND v.status<>\'external_history\'
-                JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
                 WHERE d.id=? AND d.opportunity_id=? AND d.project_id IS NULL AND c.office_project_id IS NULL AND o.status=\'open\'
                   AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=a.id))'.$lock);
             $q->execute([$versionNo, $actor, $draftId, $dealId]);
@@ -442,14 +441,25 @@ final class OfficeCalculationQuotationDraft
     }
 
     /** Read-only progress check: verify current cost and commercial source without changing the quote. */
-    public static function sourceIsCurrentForProgress(PDO $db,int $dealId,int $quotationId,int $version,int $actor): bool
+    public static function sourceIsCurrentForProgress(PDO $db,int $dealId,int $quotationId,int $version,int $actor): ?bool
     {
-        if(min($dealId,$quotationId,$version,$actor)<1) return false;
+        if(min($dealId,$quotationId,$version)<1) return false;
+        if($actor<1) return null;
         $ownsTransaction=!$db->inTransaction();
         try {
             // Commercial snapshotForVersion deliberately requires a source transaction.
             // Own a read-only transaction for board/detail reads; never commit caller work.
             if($ownsTransaction) $db->beginTransaction();
+            // The freshness badge is advisory for users who may read CRM but do not edit this Calc.
+            // Keep the existing Calc write permissions intact; distinguish no access from stale content.
+            $access=$db->prepare("SELECT 1 FROM office_operator_accounts a
+                JOIN office_quotation_budget_bindings b ON b.opportunity_id=? AND b.quotation_id=? AND b.quotation_version=?
+                JOIN office_calc_crm_drafts d ON d.id=b.draft_id
+                WHERE a.id=? AND a.active=1 AND a.can_edit_crm=1
+                  AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=a.id))
+                LIMIT 1");
+            $access->execute([$dealId,$quotationId,$version,$actor]);
+            if(!$access->fetchColumn()) return null;
             $q=$db->prepare("SELECT v.snapshot_json,v.snapshot_sha256,b.cost_json,b.cost_sha256,
                     cv.id AS native_version_id,cv.status AS version_status
                 FROM office_quotations q
@@ -462,9 +472,8 @@ final class OfficeCalculationQuotationDraft
                 JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.version_no=b.calculation_version AND cv.status<>'external_history'
                 JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
                 WHERE q.id=? AND q.opportunity_id=? AND q.version=?
-                  AND q.status IN ('draft','approved','sent','accepted','rejected','withdrawn')
-                  AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=a.id))");
-            $q->execute([$actor,$quotationId,$dealId,$version]);
+                  AND q.status IN ('draft','approved','sent','accepted','rejected','withdrawn')");
+            $q->execute([$quotationId,$dealId,$version]);
             $rows=$q->fetchAll(PDO::FETCH_ASSOC);
             if(count($rows)!==1) return false;
             $row=$rows[0];
