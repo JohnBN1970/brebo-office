@@ -126,4 +126,5 @@ jobs:
           python3 -m unittest discover -s office-independent/tests -p 'test_onsite_local_speech_engine.py'
           python3 -m py_compile office-independent/local-services/onsite_speech_engine.py office-independent/local-services/onsite_speech_socket_smoke.py
           bash -n office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          bash -n office-independent/deployment/vps/provision_onsite_local_speech_worker_secret.sh
           test -s office-independent/deployment/vps/brebo-office-test-onsite-local-speech.service
