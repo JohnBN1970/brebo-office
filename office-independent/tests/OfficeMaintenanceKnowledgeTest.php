@@ -12,6 +12,12 @@ foreach ([
  'CREATE TABLE office_project_memberships(project_id INTEGER,operator_id INTEGER,permission TEXT)',
  'CREATE TABLE office_module_permissions(operator_id INTEGER,module TEXT,permission TEXT)',
  'CREATE TABLE office_ai_knowledge_revisions(knowledge_id TEXT,revision INTEGER,scope_type TEXT,scope_id TEXT,domain_code TEXT,title TEXT,content TEXT,source_reference TEXT,content_sha256 TEXT,authored_by TEXT,status TEXT DEFAULT \'draft\',approved_by TEXT,approved_at TEXT,PRIMARY KEY(knowledge_id,revision))'
+ ,'CREATE TABLE brebo_supplier(id INTEGER PRIMARY KEY,name TEXT,active INTEGER)'
+ ,'CREATE TABLE brebo_article(id INTEGER PRIMARY KEY,description TEXT,active INTEGER)'
+ ,'CREATE TABLE brebo_supplier_article(id INTEGER PRIMARY KEY,supplier_id INTEGER,article_id INTEGER,supplier_article_no TEXT,use_unit TEXT,active INTEGER)'
+ ,'CREATE TABLE brebo_catalog_import(id INTEGER PRIMARY KEY,status TEXT)'
+ ,'CREATE TABLE brebo_material_import_reviews(catalog_import_id INTEGER PRIMARY KEY,source_sha256 TEXT,reviewed_at TEXT,actor_id TEXT,reviewed_rows_json TEXT)'
+ ,'CREATE TABLE brebo_article_price(id INTEGER PRIMARY KEY,supplier_article_id INTEGER,catalog_import_id INTEGER,net_price TEXT,currency TEXT,quantity_from INTEGER,valid_from TEXT,valid_until TEXT)'
 ] as $sql) $db->exec($sql);
 $db->exec("INSERT INTO office_buildings VALUES(1,'CI A','','','',1),(2,'CI B','','','',1),(3,'CI inactive','','','',0)");
 $db->exec("INSERT INTO office_operator_accounts VALUES(1,1,1),(2,1,0),(3,0,1)");
@@ -19,6 +25,16 @@ $db->exec("INSERT INTO office_projects VALUES(10,'P10','CI inspectie'),(20,'P20'
 $db->exec("INSERT INTO office_project_buildings VALUES(10,1),(20,2),(30,1),(10,3)");
 $db->exec("INSERT INTO office_project_memberships VALUES(10,1,'read'),(20,1,'read'),(10,2,'read'),(10,3,'manage')");
 $db->exec("INSERT INTO office_module_permissions VALUES(1,'ai_knowledge','read'),(3,'ai_knowledge','read')");
+$db->exec("INSERT INTO office_module_permissions VALUES(1,'materials','read')");
+$db->exec("INSERT INTO brebo_supplier VALUES(1,'CI Leverancier',1)");
+$db->exec("INSERT INTO brebo_article VALUES(1,'CI EPDM-materiaal',1)");
+$db->exec("INSERT INTO brebo_supplier_article VALUES(1,1,1,'EPDM-1','m2',1)");
+$db->exec("INSERT INTO brebo_catalog_import VALUES(1,'actief')");
+$materialHash=str_repeat('a',64);
+$review=$db->prepare('INSERT INTO brebo_material_import_reviews VALUES(?,?,?,?,?)');
+$review->execute([1,$materialHash,'2026-12-19 00:00:00','9','[]']);
+$db->exec("INSERT INTO brebo_article_price VALUES(1,1,1,'12.34','EUR',1,'2026-01-01',NULL)");
+
 putenv('OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED');
 putenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED=enabled');
 putenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED=enabled');
@@ -53,6 +69,29 @@ foreach([['price_year'=>''],['cycle_years'=>''],['price_kind'=>''],['price_kind'
     catch(InvalidArgumentException $e){$check(true,'Invalid rule rejected');}
 }
 $check($service->workspace(1,1,['knowledge_project'=>'10'])['can_create']===true,'Create right exposed only for authorized project.');
+$materials=$service->materialSources(1,1,10,'construction','EPDM');
+$check(count($materials)===1 && $materials[0]['unit']==='m2' && $materials[0]['net_price']==='12.34'
+    && $materials[0]['valid_from']==='2026-01-01','Only current reviewed EUR material price with exact unit and source receipt is offered.');
+$priceToken=$materials[0]['token'];
+$priceDraftId=$service->createMaterialPriceEvidence(1,1,10,'construction',$priceToken);
+$priceDraft=$db->query("SELECT * FROM office_ai_knowledge_revisions WHERE knowledge_id='".$priceDraftId."'")->fetch(PDO::FETCH_ASSOC);
+$priceContent=json_decode($priceDraft['content'],true);
+$check($priceDraft['status']==='draft' && $priceContent['schema']==='mjop_price_evidence_v1'
+    && $priceContent['price_kind']==='cost' && $priceContent['net_price']==='12.34'
+    && $priceContent['source_sha256']===$materialHash && $priceContent['price_id']===1,
+    'Material source saved as immutable project price evidence, never as maintenance estimate.');
+$check(OfficeMaintenanceAdvice::rule($priceDraft)===null,'Material price evidence cannot become an MJOP maintenance advice rule.');
+$check(count($service->catalogue(1,1,10,'construction'))===1
+    && $service->catalogue(1,1,10,'construction')[0]['id']===$construction,
+    'Unapproved material price evidence is excluded from approved knowledge catalogue.');
+$reject(fn()=>$service->createMaterialPriceEvidence(1,1,10,'inspection',$priceToken),'Material price evidence restricted to construction knowledge.');
+$db->exec("DELETE FROM office_module_permissions WHERE operator_id=1 AND module='materials' AND permission='read'");
+$reject(fn()=>$service->materialSources(1,1,10,'construction','EPDM'),'Materials read grant required for source listing.');
+$reject(fn()=>$service->createMaterialPriceEvidence(1,1,10,'construction',$priceToken),'Materials read grant required at evidence creation.');
+$db->exec("INSERT INTO office_module_permissions VALUES(1,'materials','read')");
+$db->exec("INSERT INTO brebo_article_price VALUES(2,1,1,'13.00','EUR',1,'2026-12-19',NULL)");
+$reject(fn()=>$service->createMaterialPriceEvidence(1,1,10,'construction',$priceToken),'Replaced material price ID is rejected as stale.');
+
 
 $check($service->catalogue(1,1,10,'construction')[0]['id']===$construction,'Construction domain available separately.');
 $projects=$service->projects(1,1);
