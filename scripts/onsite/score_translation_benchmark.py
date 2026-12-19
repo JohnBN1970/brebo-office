@@ -5,6 +5,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from run_madlad_local import measurement_signature, number_signature
 from score_fleurs_benchmark import distance, tokens
 
 
@@ -56,8 +57,16 @@ def score(manifest, predictions):
             hyp_words += len(hyp)
             edits += distance(ref, hyp)
             chrf_scores.append(chrf(row["reference_text"], prediction["translation"]))
-            number_checks.append(bool(prediction["numbers_preserved"]))
-            measurement_checks.append(bool(prediction.get("measurements_preserved", False)))
+            if not isinstance(prediction.get("translation"), str):
+                raise ValueError(f"Invalid translation text for {case_id}")
+            expected_numbers = number_signature(row["source_text"]) == number_signature(prediction["translation"])
+            expected_measurements = measurement_signature(row["source_text"]) == measurement_signature(prediction["translation"])
+            if prediction.get("numbers_preserved") is not expected_numbers:
+                raise ValueError(f"Number-preservation flag mismatch for {case_id}")
+            if prediction.get("measurements_preserved") is not expected_measurements:
+                raise ValueError(f"Measurement-preservation flag mismatch for {case_id}")
+            number_checks.append(expected_numbers)
+            measurement_checks.append(expected_measurements)
         reports[f"{pair[0]}->{pair[1]}"] = {
             "cases": len(items),
             "wer": edits / ref_words if ref_words else None,
