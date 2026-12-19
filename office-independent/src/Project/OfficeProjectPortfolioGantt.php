@@ -257,12 +257,14 @@ final class OfficeProjectPortfolioGantt {
         $lineClass = !$weekly && $i % 12 === 0 ? 'overall-year-line' : ($weekly ? 'overall-week-line' : 'overall-month-line');
         $html .= '<line class="'.$lineClass.'" x1="'.($i*100).'" x2="'.($i*100).'" y1="0" y2="32"/>';
       }
+      $outsidePeriod = false;
       if ($valid) {
         $startDateForPosition = new \DateTimeImmutable($startDate->format('Y-m-d'), $from->getTimezone());
-        $finishExclusive = new \DateTimeImmutable($finishDate->format('Y-m-d'), $from->getTimezone())->modify('+1 day');
+        $finishExclusive = (new \DateTimeImmutable($finishDate->format('Y-m-d'), $from->getTimezone()))->modify('+1 day');
         $left = max(0.0, min((float)$periodCount, $positionForDate($startDateForPosition)));
         $right = max(0.0, min((float)$periodCount, $positionForDate($finishExclusive)));
-        if ($right > $left) {
+        $outsidePeriod = $right <= $left;
+        if (!$outsidePeriod) {
           $html .= '<a class="overall-bar overall-'.$e($light['color']).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$light['label']).'"><title>'.$e($dateLabel.' · '.$light['reason']).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round(($right-$left)*100,3).'" height="14"/></a>';
         }
       }
@@ -271,8 +273,7 @@ final class OfficeProjectPortfolioGantt {
       }
       $html .= '</svg>';
       if (!$valid) $html .= '<span class="overall-empty">Planning nog niet beschikbaar</span>';
-      elseif ($todayPosition < 0 && $positionForDate(new \DateTimeImmutable($finishDate->format('Y-m-d'), $from->getTimezone())) < 0) $html .= '<span class="overall-empty">Buiten periode</span>';
-      elseif ($todayPosition >= $periodCount && $positionForDate(new \DateTimeImmutable($startDate->format('Y-m-d'), $from->getTimezone())) >= $periodCount) $html .= '<span class="overall-empty">Buiten periode</span>';
+      elseif ($outsidePeriod) $html .= '<span class="overall-empty">Buiten periode</span>';
       $html .= '</td></tr>';
     }
     if ($visible === []) $html .= '<tr><td colspan="'.($periodCount+2).'">Geen projecten voor deze selectie.</td></tr>';
