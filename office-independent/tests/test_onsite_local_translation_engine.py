@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "local-services"))
 
 from onsite_translation_engine import (
-    RequestServer, measurement_signature, number_signature, negation_signature
+    RequestServer, measurement_signature, number_signature, negation_signature, negation_signature
 )
 
 
@@ -103,6 +103,11 @@ class LocalTranslationServiceTests(unittest.TestCase):
         self.assertEqual(negation_signature("niet plaatsen"), ["niet"])
         self.assertEqual(negation_signature("do not install"), ["not"])
         self.assertNotEqual(negation_signature("niet plaatsen"), negation_signature("wel plaatsen"))
+
+    def test_negation_preservation_is_required(self):
+        self.assertEqual(negation_signature("niet plaatsen"), ["niet"])
+        self.assertEqual(negation_signature("do not install"), ["not"])
+        self.assertNotEqual(negation_signature("geen kit gebruiken"), negation_signature("kit gebruiken"))
 
     def test_private_secret_file_is_required(self):
         os.chmod(self.secret_path, 0o644)
