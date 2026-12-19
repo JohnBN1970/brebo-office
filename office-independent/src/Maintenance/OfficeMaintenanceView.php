@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace Brebo\Office\Maintenance;
+require_once __DIR__.'/OfficeMaintenanceAdvice.php';
 require_once __DIR__.'/OfficeMaintenanceReport.php';
 require_once __DIR__.'/OfficeMaintenanceYearMatrix.php';
 require_once __DIR__.'/OfficeMaintenanceTwinqExport.php';
@@ -320,7 +321,10 @@ final class OfficeMaintenanceView
         $f.='</select></label><label class="mjop-field"><span>Cyclus in jaren (0 = eenmalig)</span><input required type="number" min="0" max="100" step="1" name="knowledge_rule[cycle_years]" value="'.$value('cycle_years').'"></label>';
         $f.='<label class="mjop-field"><span>Referentiedatum cyclus</span><select required name="knowledge_rule[cycle_basis]"><option value="">Kies</option><option value="maintenance"'.$selected('cycle_basis','maintenance').'>Laatste onderhoud</option><option value="installation"'.$selected('cycle_basis','installation').'>Plaatsing of vervanging</option></select></label>';
         $f.='<label class="mjop-field"><span>Bouwjaar toegestaan als terugval?</span><select required name="knowledge_rule[building_year_fallback]"><option value="">Kies</option><option value="0"'.$selected('building_year_fallback','0').'>Nee</option><option value="1"'.$selected('building_year_fallback','1').'>Ja, mits gecontroleerd</option></select></label>';
-        $f.='<label class="mjop-field"><span>Bronraming excl. btw (optioneel)</span><input name="knowledge_rule[unit_cost_euros]" inputmode="decimal" maxlength="14" value="'.$value('unit_cost_euros').'"></label><label class="mjop-field"><span>Prijspeil bron (bij raming)</span><input type="number" name="knowledge_rule[price_year]" min="1900" max="2260" value="'.$value('price_year').'"></label></div><div class="mjop-form-actions"><button class="mjop-button" type="submit" name="action" value="save_knowledge_rule">Kennisregel als concept opslaan</button></div><input type="hidden" name="form_complete" value="1"></form></details>';
+        $f.='<label class="mjop-field"><span>Herkomstsoort bronprijs</span><select name="knowledge_rule[price_kind]"><option value="">Kies bij een prijs</option>';
+        foreach(\Brebo\Office\Maintenance\OfficeMaintenanceAdvice::PRICE_KINDS as $option=>$label)$f.='<option value="'.self::h($option).'"'.$selected('price_kind',$option).'>'.self::h($label).'</option>';
+        $f.='</select></label>';
+        $f.='<label class="mjop-field"><span>Bronprijs excl. btw (optioneel)</span><input name="knowledge_rule[unit_cost_euros]" inputmode="decimal" maxlength="14" value="'.$value('unit_cost_euros').'"></label><label class="mjop-field"><span>Prijspeil bron (bij raming)</span><input type="number" name="knowledge_rule[price_year]" min="1900" max="2260" value="'.$value('price_year').'"></label></div><div class="mjop-form-actions"><button class="mjop-button" type="submit" name="action" value="save_knowledge_rule">Kennisregel als concept opslaan</button></div><input type="hidden" name="form_complete" value="1"></form></details>';
         return $f;
     }
 
@@ -351,7 +355,8 @@ final class OfficeMaintenanceView
                 foreach ($suggestions as $row) {
                     $s=$row['suggestion'];
                     $cycle=$s['cycle_years']===0?'Eenmalig':($s['cycle_years']===1?'Jaarlijks':'Elke '.$s['cycle_years'].' jaar');
-                    $price=$s['price_year']===null?'Geen bronraming':'Prijspeil '.$s['price_year'];
+                    $priceKind=$s['price_kind']??null;
+                    $price=$s['price_year']===null?'Geen bronprijs':match($priceKind){'estimate'=>'Onderhoudsraming · prijspeil '.$s['price_year'],'cost'=>'Historische kostprijs · '.$s['price_year'],'offer'=>'Historische offerteprijs · '.$s['price_year'],'actual'=>'Werkelijke kosten · '.$s['price_year'],default=>'Oude bronprijs niet geclassificeerd'};
                     $token=$row['id'].':'.$row['revision'].':'.$row['sha256'];
                     $url=self::url($c,['tab'=>'inspection','edit'=>$c['edit'],'knowledge_project'=>$k['project'],'knowledge_domain'=>$k['domain'],'knowledge_source'=>$token]);
                     $h.='<article><h4>'.self::h($s['description']).'</h4><p>'.self::h(implode(' · ',[ucfirst($s['kind']),$s['material'],$s['unit'],$cycle,$price])).'</p>'
@@ -398,7 +403,7 @@ final class OfficeMaintenanceView
             $f.='<h3>Concept – nog niet opgeslagen</h3>'.OfficeMaintenanceReport::table(['Advies','Uitkomst'],[
                 ['Voorgesteld uitvoeringsjaar',$a['recommended_year']??'Onbekend'],['Cyclusdatum',$a['cycle_due']??'Onbekend'],
                 ['Technisch uiterlijk jaar',$a['technical_latest']??'Niet vastgelegd'],['Bevestigde conditie',$a['condition']??'Onbekend'],
-                ['Eenheidsraming excl. btw',$a['unit_cost_cents']!==null?number_format($a['unit_cost_cents']/100,0,',','.').' euro / '.$a['unit']:'Nog te bepalen'],['Prijspeil bron',$a['price_year']??'Onbekend']]);
+                ['Eenheidsraming excl. btw',$a['unit_cost_cents']!==null?number_format($a['unit_cost_cents']/100,0,',','.').' euro / '.$a['unit']:'Nog te bepalen'],['Prijssoort bron',isset($a['price_kind'])&&isset(OfficeMaintenanceAdvice::PRICE_KINDS[$a['price_kind']])?OfficeMaintenanceAdvice::PRICE_KINDS[$a['price_kind']]:($a['price_year']!==null?'Niet geclassificeerd':'Niet vastgelegd')],['Prijspeil bron',$a['price_year']??'Onbekend']]);
             $f.='<ul>';foreach($a['warnings'] as $warning)$f.='<li>'.self::h($warning).'</li>';$f.='</ul><p class="mjop-note">Neem uitsluitend gecontroleerde waarden over in het bestaande maatregelformulier. Bron-ID '.self::h($s['id']).' · SHA-256 '.self::h($s['sha256']).'.</p>';
         }
         return self::panel('Onderhoudsadvies',$f);
