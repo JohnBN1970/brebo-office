@@ -71,6 +71,22 @@ TURBO="$(realpath -e -- "$1")"
 LARGE="$(realpath -e -- "$2")"
 SOURCE_VENV="$(realpath -e -- "$3")"
 FIXTURES="$(realpath -e -- "$4")"
+# Prevent path replacement races: every ancestor must be root-owned. A
+# root-owned sticky directory such as /tmp is allowed; its sticky bit prevents
+# an unprivileged user from replacing the root-owned venv directory entry.
+ancestor="$SOURCE_VENV"
+while :; do
+  [[ -d "$ancestor" && "$(stat -c '%u' "$ancestor")" == "0" ]] || {
+    echo "Benchmark venv path ancestors must be root-owned directories"; exit 2;
+  }
+  ancestor_mode="$(stat -c '%a' "$ancestor")"
+  ancestor_mode_value=$((8#$ancestor_mode))
+  if (( ancestor_mode_value & 0022 )) && ! (( ancestor_mode_value & 01000 )); then
+    echo "Benchmark venv path has a group/world-writable non-sticky ancestor: $ancestor"; exit 2;
+  fi
+  [[ "$ancestor" == "/" ]] && break
+  ancestor="$(dirname -- "$ancestor")"
+done
 if ! id "$SERVICE_USER" >/dev/null 2>&1; then
   useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --gid "$GROUP" "$SERVICE_USER"
 fi
