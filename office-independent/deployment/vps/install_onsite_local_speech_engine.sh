@@ -94,7 +94,7 @@ install -m 0644 /tmp/onsite-local-speech-requirements.lock "$APP/requirements.lo
 "$APP/venv/bin/python" -c 'from importlib.metadata import version; import ctranslate2, numpy; assert version("faster-whisper") == "1.2.1"'
 
 SECRET="$(openssl rand -hex 32)"
-install -d -o root -g root -m 0700 /etc/brebo
+if [[ ! -d /etc/brebo ]]; then install -d -o root -g root -m 0700 /etc/brebo; fi
 {
   printf 'ONSITE_LOCAL_SPEECH_HMAC_SECRET=%s\n' "$SECRET"
   printf 'ONSITE_LOCAL_SPEECH_CPU_THREADS=3\n'
