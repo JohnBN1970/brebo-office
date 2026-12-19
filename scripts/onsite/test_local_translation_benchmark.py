@@ -112,7 +112,8 @@ class LocalTranslationTests(unittest.TestCase):
                      "reference_text": "raam 1200 mm"}]
         prediction = {"case_id": "1:pl>nl", "source_language": "pl",
                       "target_language": "nl", "translation": "raam 1200 cm",
-                      "numbers_preserved": True, "measurements_preserved": False}
+                      "numbers_preserved": True, "measurements_preserved": False,
+                      "negations_preserved": True}
         result = score(manifest, {"1:pl>nl": prediction})
         self.assertEqual(result["pairs"]["pl->nl"]["number_preservation_rate"], 1)
         self.assertEqual(result["pairs"]["pl->nl"]["measurement_preservation_rate"], 0)
@@ -120,13 +121,30 @@ class LocalTranslationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             score(manifest, {"1:pl>nl": forged})
 
+    def test_score_reports_negation_mismatch_and_rejects_missing_or_incorrect_flag(self):
+        manifest = [{"case_id": "1:en>nl", "source_language": "en",
+                     "target_language": "nl", "source_text": "do not install 1200 mm",
+                     "reference_text": "niet monteren 1200 mm"}]
+        prediction = {"case_id": "1:en>nl", "source_language": "en",
+                      "target_language": "nl", "translation": "monteren 1200 mm",
+                      "numbers_preserved": True, "measurements_preserved": True,
+                      "negations_preserved": False}
+        result = score(manifest, {"1:en>nl": prediction})
+        self.assertEqual(result["pairs"]["en->nl"]["negation_preservation_rate"], 0)
+        self.assertEqual(result["pairs"]["en->nl"]["measurement_preservation_rate"], 1)
+        for invalid in (dict(prediction, negations_preserved=True),
+                        {k: v for k, v in prediction.items() if k != "negations_preserved"}):
+            with self.assertRaisesRegex(ValueError, "Negation-preservation flag mismatch"):
+                score(manifest, {"1:en>nl": invalid})
+
     def test_score_requires_complete_prediction_set(self):
         manifest = [{"case_id": "1:pl>nl", "source_language": "pl",
                      "target_language": "nl", "source_text": "okno 1200 mm",
                      "reference_text": "raam 1200 mm"}]
         prediction = {"case_id": "1:pl>nl", "source_language": "pl",
                       "target_language": "nl", "translation": "raam 1200 mm",
-                      "numbers_preserved": True, "measurements_preserved": True}
+                      "numbers_preserved": True, "measurements_preserved": True,
+                      "negations_preserved": True}
         result = score(manifest, {"1:pl>nl": prediction})
         self.assertEqual(result["total_cases"], 1)
         self.assertEqual(result["pairs"]["pl->nl"]["wer"], 0)
