@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import argparse
 import base64
+import binascii
 import hashlib
 import hmac
 import http.server
-import io
 import json
 import logging
 import math
@@ -25,7 +25,6 @@ import threading
 import time
 import unicodedata
 import uuid
-import wave
 from pathlib import Path
 
 MAX_BODY_BYTES = 1_300_000
@@ -58,7 +57,7 @@ def decode_pcm_wav(encoded: str) -> bytes:
         raise RequestError(422, "invalid_audio")
     try:
         raw = base64.b64decode(encoded, validate=True)
-    except (ValueError, base64.binascii.Error):
+    except (ValueError, binascii.Error):
         raise RequestError(422, "invalid_audio") from None
     if base64.b64encode(raw).decode("ascii") != encoded or not 44 <= len(raw) <= MAX_AUDIO_BYTES:
         raise RequestError(422, "invalid_audio")
