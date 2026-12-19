@@ -280,7 +280,7 @@ final class OfficeMaintenanceKnowledge
         try{$content=json_decode((string)($row['content']??''),true,64,JSON_THROW_ON_ERROR);}catch(\JsonException){return true;}
         if(!is_array($content))return true;
         if(($content['schema']??null)==='mjop_price_evidence_v1'){
-            try{return $this->verifiedPriceEvidence($row)!==null;}catch(\\Throwable){return false;}
+            try{return $this->verifiedPriceEvidence($row)!==null;}catch(\Throwable){return false;}
         }
         if(($content['schema']??null)==='mjop_calc_recipe_evidence_v1')
             return $this->verifiedCalcRecipeEvidenceForProject($row,(int)$actor,(int)$scope,$domain)!==null;
