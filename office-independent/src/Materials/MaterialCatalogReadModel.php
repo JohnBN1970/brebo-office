@@ -18,7 +18,7 @@ final class MaterialCatalogReadModel
         if($supplierArticleId<1||!$parsed||$parsed->format('Y-m-d')!==$date)throw new \InvalidArgumentException('Invalid article or price date');
         $sql='SELECT sa.id AS supplier_article_id,s.name AS supplier,sa.supplier_article_no AS article_code,
                 a.description,sa.use_unit AS unit,p.id AS price_id,p.catalog_import_id AS import_id,
-                p.net_price,p.currency,p.valid_from,p.valid_until,r.source_sha256,r.reviewed_at
+                p.net_price,p.currency,p.valid_from,p.valid_until,r.reviewed_at
             FROM '.$this->table('brebo_supplier_article').' sa
             JOIN '.$this->table('brebo_supplier').' s ON s.id=sa.supplier_id
             JOIN '.$this->table('brebo_article').' a ON a.id=sa.article_id
@@ -39,6 +39,21 @@ final class MaterialCatalogReadModel
         $q->execute([$supplierArticleId,$date,$date,$date,$date]);
         $row=$q->fetch(PDO::FETCH_ASSOC);
         return is_array($row)?$row:null;
+    }
+
+    /** Exact import review receipt. Legacy installations without the hash column fail closed for evidence use. */
+    public function reviewReceipt(int $importId):?array
+    {
+        if($importId<1)return null;
+        try{
+            $q=$this->db->prepare('SELECT source_sha256,reviewed_at FROM '.$this->table('brebo_material_import_reviews').' WHERE catalog_import_id=?');
+            $q->execute([$importId]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        }catch(\\PDOException){
+            return null;
+        }
+        if(!is_array($row)||!is_string($row['source_sha256']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['source_sha256'])
+            ||(!is_string($row['reviewed_at']??null)&&!is_int($row['reviewed_at']??null))||trim((string)$row['reviewed_at'])==='')return null;
+        return ['source_sha256'=>$row['source_sha256'],'reviewed_at'=>(string)$row['reviewed_at']];
     }
 
     /** Current reviewed linear stock attributes from the exact selected price receipt. */
@@ -77,7 +92,7 @@ final class MaterialCatalogReadModel
         $parsed=\DateTimeImmutable::createFromFormat('!Y-m-d',$date);
         if(!$parsed||$parsed->format('Y-m-d')!==$date)throw new \InvalidArgumentException('Invalid price date');
         $page=max(0,min(100000,$page));$search=mb_substr(trim($search),0,120);$values=[$date,$date,$date,$date];
-        $sql='SELECT sa.id AS supplier_article_id,s.name AS supplier,sa.supplier_article_no AS article_code,a.description,sa.use_unit AS unit,p.id AS price_id,p.net_price,p.currency,p.valid_from,p.valid_until,ci.id AS import_id,r.source_sha256,r.actor_id,r.reviewed_at
+        $sql='SELECT sa.id AS supplier_article_id,s.name AS supplier,sa.supplier_article_no AS article_code,a.description,sa.use_unit AS unit,p.id AS price_id,p.net_price,p.currency,p.valid_from,p.valid_until,ci.id AS import_id,r.actor_id,r.reviewed_at
             FROM '.$this->table('brebo_supplier_article').' sa
             JOIN '.$this->table('brebo_supplier').' s ON s.id=sa.supplier_id
             JOIN '.$this->table('brebo_article').' a ON a.id=sa.article_id
