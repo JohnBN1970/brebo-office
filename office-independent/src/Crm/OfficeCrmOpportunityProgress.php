@@ -20,10 +20,11 @@ final class OfficeCrmOpportunityProgress
           (SELECT MAX(cv.version_no) FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.status<>'external_history' WHERE d.id=$latestDraft) AS calc_revision,
           (SELECT cv.status FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.status<>'external_history' WHERE d.id=$latestDraft ORDER BY cv.version_no DESC,cv.id DESC LIMIT 1) AS calc_version_status,
           (SELECT c.status FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id WHERE d.id=$latestDraft LIMIT 1) AS calc_status,
-          (SELECT q.id FROM office_calc_crm_drafts d JOIN office_quotation_budget_bindings b ON b.draft_id=d.id JOIN office_quotations q ON q.id=b.quotation_id AND q.version=b.quotation_version WHERE d.id=$latestDraft ORDER BY q.id DESC LIMIT 1) AS quotation_id,
-          (SELECT q.status FROM office_calc_crm_drafts d JOIN office_quotation_budget_bindings b ON b.draft_id=d.id JOIN office_quotations q ON q.id=b.quotation_id AND q.version=b.quotation_version WHERE d.id=$latestDraft ORDER BY q.id DESC LIMIT 1) AS quotation_status,
-          (SELECT b.calculation_version FROM office_calc_crm_drafts d JOIN office_quotation_budget_bindings b ON b.draft_id=d.id JOIN office_quotations q ON q.id=b.quotation_id AND q.version=b.quotation_version WHERE d.id=$latestDraft ORDER BY q.id DESC LIMIT 1) AS quotation_calculation_version,
-          (SELECT q.version FROM office_calc_crm_drafts d JOIN office_quotation_budget_bindings b ON b.draft_id=d.id JOIN office_quotations q ON q.id=b.quotation_id AND q.version=b.quotation_version WHERE d.id=$latestDraft ORDER BY q.id DESC LIMIT 1) AS quotation_version
+          (SELECT q.id FROM office_calc_crm_drafts d JOIN office_quotation_budget_bindings b ON b.draft_id=d.id JOIN office_quotations q ON q.id=b.quotation_id AND q.version=b.quotation_version WHERE d.id=$latestDraft ORDER BY (b.calculation_version=(SELECT MAX(cv2.version_no) FROM office_calc_crm_drafts d3 JOIN calculations c3 ON c3.office_calculation_id=d3.calculation_id JOIN calculation_versions cv2 ON cv2.calculation_id=c3.id AND cv2.status<>'external_history' WHERE d3.id=$latestDraft)) DESC,q.id DESC LIMIT 1) AS quotation_id,
+          (SELECT q.status FROM office_calc_crm_drafts d JOIN office_quotation_budget_bindings b ON b.draft_id=d.id JOIN office_quotations q ON q.id=b.quotation_id AND q.version=b.quotation_version WHERE d.id=$latestDraft ORDER BY (b.calculation_version=(SELECT MAX(cv2.version_no) FROM office_calc_crm_drafts d3 JOIN calculations c3 ON c3.office_calculation_id=d3.calculation_id JOIN calculation_versions cv2 ON cv2.calculation_id=c3.id AND cv2.status<>'external_history' WHERE d3.id=$latestDraft)) DESC,q.id DESC LIMIT 1) AS quotation_status,
+          (SELECT b.calculation_version FROM office_calc_crm_drafts d JOIN office_quotation_budget_bindings b ON b.draft_id=d.id JOIN office_quotations q ON q.id=b.quotation_id AND q.version=b.quotation_version WHERE d.id=$latestDraft ORDER BY (b.calculation_version=(SELECT MAX(cv2.version_no) FROM office_calc_crm_drafts d3 JOIN calculations c3 ON c3.office_calculation_id=d3.calculation_id JOIN calculation_versions cv2 ON cv2.calculation_id=c3.id AND cv2.status<>'external_history' WHERE d3.id=$latestDraft)) DESC,q.id DESC LIMIT 1) AS quotation_calculation_version,
+          (SELECT q.version FROM office_calc_crm_drafts d JOIN office_quotation_budget_bindings b ON b.draft_id=d.id JOIN office_quotations q ON q.id=b.quotation_id AND q.version=b.quotation_version WHERE d.id=$latestDraft ORDER BY (b.calculation_version=(SELECT MAX(cv2.version_no) FROM office_calc_crm_drafts d3 JOIN calculations c3 ON c3.office_calculation_id=d3.calculation_id JOIN calculation_versions cv2 ON cv2.calculation_id=c3.id AND cv2.status<>'external_history' WHERE d3.id=$latestDraft)) DESC,q.id DESC LIMIT 1) AS quotation_version,
+          EXISTS(SELECT 1 FROM office_calc_crm_drafts ds JOIN office_quotations qs ON qs.opportunity_id=ds.opportunity_id JOIN office_issued_quotation_deliveries sent ON sent.quotation_id=qs.id WHERE ds.opportunity_id=o.id) AS quotation_ever_sent
           FROM office_crm_opportunities o WHERE o.id IN ($marks)";
         $q=$db->prepare($sql);$q->execute($ids);$map=[];
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)$map[(int)$row['id']]=self::resolve($row);
@@ -49,21 +50,53 @@ final class OfficeCrmOpportunityProgress
         if(in_array($stored,['onhold','won','lost'],true)){
             return ['stage'=>$stored,'status'=>match($stored){'onhold'=>'On hold — handmatige opvolging','won'=>'Gegund — projectoverdracht','lost'=>'Verloren — afgesloten'},'automatic'=>false,'calc_draft_id'=>null,'quotation_id'=>null,'calc_revision'=>null];
         }
-        $draft=$row['calc_draft_id']??null;$revision=isset($row['calc_revision'])?(int)$row['calc_revision']:null;
-        $quotation=$row['quotation_id']??null;$quoteRevision=isset($row['quotation_calculation_version'])?(int)$row['quotation_calculation_version']:null;
-        if($quotation!==null&&$revision!==null&&$quoteRevision===$revision){
-            $status=(string)($row['quotation_status']??'draft');
-            return ['stage'=>$status==='sent'?'negotiation':'proposal','status'=>match($status){
-                'draft'=>'Offerteconcept · versie '.(int)($row['quotation_version']??1),
-                'review'=>'Offerte ter goedkeuring','approved'=>'Offerte goedgekeurd · klaar voor uitgifte',
-                'sent'=>'Offerte verzonden · onderhandeling','accepted'=>'Offerte geaccepteerd · projectoverdracht vereist',
-                'rejected'=>'Offerte afgewezen · herziening nodig','withdrawn'=>'Offerte ingetrokken',
-                default=>'Offerte · status '.$status
-            },'automatic'=>true,'calc_draft_id'=>$draft,'quotation_id'=>$quotation,'calc_revision'=>$revision];
+        $rank=['prospect'=>0,'opportunity'=>1,'proposal'=>2,'negotiation'=>3];
+        $storedRank=$rank[$stored]??0;
+        $draft=$row['calc_draft_id']??null;
+        $revision=isset($row['calc_revision'])?(int)$row['calc_revision']:null;
+        $quotation=$row['quotation_id']??null;
+        $quoteRevision=isset($row['quotation_calculation_version'])?(int)$row['quotation_calculation_version']:null;
+        $quoteStatus=(string)($row['quotation_status']??'draft');
+        $everSent=!empty($row['quotation_ever_sent']) || $quoteStatus==='sent' || $stored==='negotiation';
+        $quoteCurrent=$quotation!==null && $revision!==null && $quoteRevision===$revision;
+        $artifactRank=$quotation!==null?2:($draft!==null?1:0);
+        if($everSent)$artifactRank=3;
+        $effectiveRank=max($storedRank,$artifactRank);
+        $stage=array_search($effectiveRank,$rank,true);
+        if(!is_string($stage))$stage='prospect';
+
+        if($everSent){
+            if($quotation===null){
+                $label='Onderhandeling · eerder verzonden offerte; actuele versie controleren';
+            } elseif(!$quoteCurrent){
+                $label='Onderhandeling · calculatie/offerte gewijzigd; herziening vereist';
+            } elseif($quoteStatus==='sent'){
+                $label='Offerte verzonden · onderhandeling';
+            } else {
+                $label='Onderhandeling · herziening '.$quoteStatus.' · versie '.(int)($row['quotation_version']??1);
+            }
+            return ['stage'=>'negotiation','status'=>$label,'automatic'=>true,
+                'calc_draft_id'=>$draft,'quotation_id'=>$quotation,'calc_revision'=>$revision];
+        }
+        if($effectiveRank>=2){
+            if(!$quoteCurrent){
+                $label='Offertefase · calculatie gewijzigd; offerte herzien';
+            } else {
+                $label=match($quoteStatus){
+                    'draft'=>'Offerteconcept · versie '.(int)($row['quotation_version']??1),
+                    'review'=>'Offerte ter goedkeuring',
+                    'approved'=>'Offerte goedgekeurd · klaar voor uitgifte',
+                    'accepted'=>'Offerte geaccepteerd · projectoverdracht vereist',
+                    'rejected'=>'Offerte afgewezen · herziening nodig',
+                    'withdrawn'=>'Offerte ingetrokken',
+                    default=>'Offerte · status '.$quoteStatus
+                };
+            }
+            return ['stage'=>'proposal','status'=>$label,'automatic'=>true,
+                'calc_draft_id'=>$draft,'quotation_id'=>$quotation,'calc_revision'=>$revision];
         }
         if($draft!==null){
-            if($quotation!==null)$label='Calculatie gewijzigd · offerte sluit niet meer aan';
-            elseif($revision===null)$label='Calculatie aangemaakt · nog geen revisie';
+            if($revision===null)$label='Calculatie aangemaakt · nog geen revisie';
             else{$s=(string)($row['calc_version_status']??$row['calc_status']??'draft');$label=match($s){
                 'draft'=>'Calculatieconcept · revisie '.sprintf('%02d',$revision),
                 'in_progress'=>'Calculatie in bewerking · revisie '.sprintf('%02d',$revision),
@@ -76,4 +109,4 @@ final class OfficeCrmOpportunityProgress
         }
         return ['stage'=>'prospect','status'=>'Intake · calculatie nog niet gestart','automatic'=>true,'calc_draft_id'=>null,'quotation_id'=>null,'calc_revision'=>null];
     }
-}
+}}
