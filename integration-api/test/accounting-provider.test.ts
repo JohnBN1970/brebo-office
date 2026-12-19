@@ -98,9 +98,9 @@ describe("provider-neutral accounting snapshot route", () => {
     const response = await router.fetch(await signedRequest("/v1/accounting/provider/snapshot"), {
       ...env, AI: { toMarkdown: vi.fn() }, BREBO_SHARED_SECRET: secret, MONEYBIRD_ADMINISTRATION_ID: "999",
       MONEYBIRD_ACCESS_TOKEN: "private-token", MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED: "disabled",
-    } as Env);
+    } as Parameters<typeof router.fetch>[1]);
     expect(response.status).toBe(503);
-    expect((await response.json()).error.code).toBe("accounting_provider_read_disabled");
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("accounting_provider_read_disabled");
     expect(fetchMock).not.toHaveBeenCalled();
   });
   it("returns a normalized, read-only snapshot when explicitly enabled", async () => {
@@ -108,7 +108,7 @@ describe("provider-neutral accounting snapshot route", () => {
     const response = await router.fetch(await signedRequest("/v1/accounting/provider/snapshot"), {
       ...env, AI: { toMarkdown: vi.fn() }, BREBO_SHARED_SECRET: secret, MONEYBIRD_ADMINISTRATION_ID: "999",
       MONEYBIRD_ACCESS_TOKEN: "private-token", MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED: "enabled",
-    } as Env);
+    } as Parameters<typeof router.fetch>[1]);
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store, private");
     const result = await response.json();
