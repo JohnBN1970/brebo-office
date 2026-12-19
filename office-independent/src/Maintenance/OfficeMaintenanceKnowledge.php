@@ -105,7 +105,7 @@ final class OfficeMaintenanceKnowledge
             'description'=>(string)$row['description'],'unit'=>(string)$row['unit'],'currency'=>'EUR',
             'net_price'=>(string)$row['net_price'],'valid_from'=>(string)$row['valid_from'],
             'valid_until'=>is_string($row['valid_until']??null)&&$row['valid_until']!==''?$row['valid_until']:null,
-            'source_sha256'=>$receipt['source_sha256'],'reviewed_at'=>$receipt['reviewed_at']];
+            'source_sha256'=>$row['source_sha256'],'reviewed_at'=>$row['reviewed_at']];
     }
 
     /** @return list<array<string,mixed>> Only currently valid, reviewed EUR source rows with a complete receipt. */
