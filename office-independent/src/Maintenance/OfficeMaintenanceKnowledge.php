@@ -169,7 +169,7 @@ final class OfficeMaintenanceKnowledge
         }
         $result['domain']=$domain;
         if ($project==='') {
-            if ($token!=='') throw new DomainException('Kies eerst een project.');
+            if ($token!==''||$materialToken!=='') throw new DomainException('Kies eerst een project.');
             return $result;
         }
         if (!preg_match('/^[1-9][0-9]*$/D',$project) || !is_int($projectId=filter_var($project,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]))
