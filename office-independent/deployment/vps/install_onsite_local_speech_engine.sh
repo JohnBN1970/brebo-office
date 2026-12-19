@@ -156,6 +156,11 @@ install -m 0644 "$SCRIPT_DIR/../../local-services/onsite_speech_socket_smoke.py"
 install -m 0644 /tmp/onsite-local-speech-requirements.lock "$APP/requirements.lock"
 "$PYTHON_BIN" -m venv "$APP/venv"
 "$APP/venv/bin/pip" install --no-input --disable-pip-version-check -r "$APP/requirements.lock"
+# The installer runs with umask 077. Explicitly grant only the dedicated
+# speech group traversal/read access to the venv; keep the secret env root-only.
+chown -R root:"$GROUP" "$APP/venv"
+find "$APP/venv" -type d -exec chmod 0750 {} +
+find "$APP/venv" -type f -exec chmod u=rwX,g=rX,o= {} +
 "$APP/venv/bin/python" -c 'from importlib.metadata import version; import ctranslate2, numpy; assert version("faster-whisper") == "1.2.1"'
 
 SECRET="$(openssl rand -hex 32)"
