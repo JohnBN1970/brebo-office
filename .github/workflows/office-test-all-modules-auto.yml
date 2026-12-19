@@ -713,7 +713,7 @@ jobs:
     name: Office-test deployment and acceptance
     environment: office-test
     needs: validate
-    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
+    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -827,7 +827,7 @@ jobs:
   vps_deploy:
     name: Office-test VPS release
     needs: validate
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
     environment: office-test-vps
     runs-on: ubuntu-latest
     timeout-minutes: 15
