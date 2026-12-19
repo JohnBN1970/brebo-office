@@ -49,6 +49,13 @@ try{OnSiteLocalSpeechClient::translatedResult($invalidLanguages,$translation,'nl
 catch(RuntimeException){$rejected=true;}
 if(!$rejected)throw new RuntimeException('invalid_detected_languages_rejected');
 
+$emptyLanguages=$transcription;
+$emptyLanguages['detected_languages']=[];
+$rejected=false;
+try{OnSiteLocalSpeechClient::translatedResult($emptyLanguages,$translation,'nl');}
+catch(RuntimeException){$rejected=true;}
+if(!$rejected)throw new RuntimeException('empty_detected_languages_rejected');
+
 $wrongTarget=$translation;
 $wrongTarget['target_language']='pl';
 $rejected=false;
