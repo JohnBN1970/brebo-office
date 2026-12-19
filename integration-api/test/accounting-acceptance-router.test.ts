@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import acceptance from "../src/accounting-acceptance-router";
 
 describe("isolated accounting acceptance worker boundary", () => {
