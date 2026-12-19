@@ -173,7 +173,7 @@ SQL);
                     'source_records'=>[array_merge($base,['rectype'=>'8','omschrijving'=>'FICTIEF groep']),array_merge($base,['rectype'=>'4','omschrijving'=>'FICTIEF paragraaf']),
                         array_merge($base,['rectype'=>'0','volgnr'=>'1','tabs'=>'0','aantal'=>'2','prijs'=>'3','kosteneh'=>'23','norm'=>'0.5','minuten'=>'30','omschrijving'=>$candidate['pairs'][0]['row']['description'],'eenheid'=>'st']),
                         array_merge($base,['rectype'=>'16']),
-                        array_merge($base,['rectype'=>'0','volgnr'=>'0','tabs'=>'0','omschrijving'=>'FICTIEF tekst A','stuurcode'=>'/','memotekst'=>'FICTIEF memo']),
+                        array_merge($base,['rectype'=>'0','volgnr'=>'0','tabs'=>'0','omschrijving'=>'FICTIEF tekst A','eenheid'=>'bron-eenheid','stuurcode'=>'/','memotekst'=>'FICTIEF memo']),
                         array_merge($base,['rectype'=>'0','volgnr'=>'2','tabs'=>'0','omschrijving'=>'FICTIEF tekst B','stuurcode'=>chr(92)])],
                     'structure_semantics_verified'=>false,'canonical_import_performed'=>false,'import_approved'=>false];
             }
@@ -256,7 +256,9 @@ SQL);
             $notes=array_values(array_filter($nativeList,static fn(array $line):bool=>$line['rule_type']==='note'));
             $ok(count($nativeList)===3&&count($notes)===2
                 &&($notes[0]['external_source']['memo']??null)==='FICTIEF memo'
-                &&($notes[0]['external_source']['source_code']??null)==='/',
+                &&($notes[0]['external_source']['source_code']??null)==='/'
+                &&($notes[0]['external_source']['source_unit']??null)==='bron-eenheid'
+                &&($notes[0]['external_source']['source_quantity']??null)==='0',
                 'native_revision_preserves_note_text_memo_and_source_code');
             $q=$db->prepare('SELECT calculation_version FROM office_quotation_budget_bindings WHERE quotation_id=?');
             $q->execute([$q2]);$ok((int)$q->fetchColumn()===$activated['version_no'],'existing_quote_remains_bound_to_original_source_revision');
