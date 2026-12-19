@@ -1,0 +1,57 @@
+# OnSite local Whisper engine — Office-test pilot
+
+## Decision and measured baseline
+
+The local CPU benchmark used the existing synthetic set (14 recordings) and 70 human FLEURS recordings in seven languages. It is a general-language benchmark, not construction-site acceptance.
+
+| Model/configuration | Human FLEURS WER | Language detection | Wall time | Median | Peak RSS |
+|---|---:|---:|---:|---:|---:|
+| Turbo, beam 5, 1 CPU thread, earlier pilot | 8.63% | 70/70 | 1,447.71 s | 20.60 s | 1.68 GB |
+| Turbo, beam 1, 3 CPU threads | 8.85% | 70/70 | 517.64 s | 7.29 s | 1.68 GB |
+| Large V3, beam 5, 1 CPU thread | 7.68% | 70/70 | 1,685.99 s | 24.04 s | 3.11 GB |
+
+The 3-thread/beam-1 Turbo run was about 64% faster than the earlier full-set Turbo baseline, with three additional word edits across 1,368 reference words (+0.22 percentage points WER). This is promising for a local first pass, not a production SLA. FLEURS does not validate construction terminology, spoken dimensions, site noise, mobile M4A conversion, or concurrent employee load.
+
+## Runtime design
+
+- A persistent Python faster-whisper 1.2.1 process loads Large V3 Turbo once at startup.
+- It listens only on a private Unix-domain socket; no TCP listener or public port.
+- The PHP Office-test language worker can call it only when the separate local-speech flag is explicitly enabled and the existing organizational privacy/automatic-processing gates are already satisfied.
+- Each request is HMAC-authenticated with a dedicated 32-byte key, UUID replay protection, strict PCM WAV validation, body limits and a bounded queue.
+- Turbo runs first with beam 1. Large V3 is loaded lazily for low language probability, unsupported language, or construction/measurement content.
+- Any number, measurement term, empty result or model disagreement remains uncertain and requires human review. The second model never silently edits a number.
+- No audio or transcript is written to disk or logged. The service has no DB, document-root, provider-key or external-network access.
+- The local service is capped at 3 CPU cores, 6 GiB memory, low CPU weight and one inference at a time. Large V3 is lazy-loaded; both model weights are read-only.
+- The installer validates the exact tested model.bin SHA-256 values and reuses the benchmark venv's exact package lock.
+
+## Cost boundary
+
+Local transcription has no per-request API charge once the model is hosted. In this first adapter, translation still uses the existing text-translation provider. The separate MADLAD translation benchmark (#2666) must pass quality, number-preservation, latency and construction terminology checks before that cost can be removed. Server, storage, operations and capacity costs remain.
+
+## Install and smoke test
+
+After this PR is integrated and the matching Office-test release is deployed, a VPS administrator can run the installer as root:
+
+\`\`\`bash
+sudo bash office-independent/deployment/vps/install_onsite_local_speech_engine.sh \\
+  /var/tmp/onsite-whisper.PHtH5t/run/models/turbo \\
+  /var/tmp/onsite-whisper.PHtH5t/run/models/large-v3 \\
+  /var/tmp/onsite-whisper.PHtH5t/run/venv \\
+  /var/tmp/onsite-speech.vdpONS/results
+\`\`\`
+
+The installer copies the already-tested model artifacts into a durable read-only model directory, creates a separate venv from the benchmark's exact package lock, writes a new root-only HMAC env file, installs and starts the private service, and submits only the manifest-listed synthetic uk-clean.wav smoke recording. It does not enable the service at boot, change the existing worker environment, enable local employee routing, change privacy flags, or activate production.
+
+The PHP worker's local path remains disabled unless OFFICE_TEST_ONSITE_LOCAL_SPEECH_ENABLED=enabled is separately and explicitly provisioned after the local socket smoke test, construction-specific human acceptance and privacy/policy review. If explicitly enabled but the socket is unavailable, the job fails closed; it does not fall back to paid speech transcription. During this phase, successful local transcripts are still translated by the existing provider.
+
+## Release gates still open
+
+1. PR/source checks and central integration slot.
+2. Office-test VPS release and synthetic Unix-socket smoke.
+3. Human construction recordings with known language and independently checked dimensions, units, terminology and background noise.
+4. Native M4A conversion and end-to-end OnSite acceptance.
+5. Burst/concurrency tests for realistic employee peaks and queue latency.
+6. Independent privacy/policy approval before any employee audio is processed.
+7. Local translation benchmark (#2666) before removing the remaining translation API dependency.
+
+No production activation is included.
