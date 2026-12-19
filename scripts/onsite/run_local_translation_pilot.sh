@@ -27,6 +27,10 @@ mkdir -- "$OUT"
 # the dedicated output directory and expose only this copy to the sandbox.
 cp -- "$FLEURS/manifest.json" "$OUT/fleurs-source-manifest.json"
 chmod 0600 "$OUT/fleurs-source-manifest.json"
+install -d -m 0500 "$OUT/scripts"
+for script in prepare_translation_benchmark.py run_madlad_local.py score_translation_benchmark.py; do
+  install -m 0400 "$SCRIPTS/$script" "$OUT/scripts/$script"
+done
 echo "TRANSLATION_PILOT_DIR=$OUT"
 
 systemd-run --wait --pipe --collect \
@@ -39,7 +43,7 @@ systemd-run --wait --pipe --collect \
   /bin/bash -s -- "$SCRIPTS" "$OUT" <<'RUN'
 set -euo pipefail
 umask 077
-SCRIPTS="$1"; OUT="$2"; FLEURS_MANIFEST="$OUT/fleurs-source-manifest.json"
+SCRIPTS="$OUT/scripts"; OUT="$2"; FLEURS_MANIFEST="$OUT/fleurs-source-manifest.json"
 mkdir -p "$OUT/tmp" "$OUT/cache" "$OUT/pip-cache"
 export TMPDIR="$OUT/tmp" XDG_CACHE_HOME="$OUT/cache" PIP_CACHE_DIR="$OUT/pip-cache"
 export HF_HOME="$OUT/hf-cache" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1
