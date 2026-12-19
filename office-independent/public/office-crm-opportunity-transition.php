@@ -129,7 +129,12 @@ if ($method==='POST') {
             $rights=static fn(PDO $db,int $reviewer,int $opportunity):bool=>$reviewer===$actor&&$opportunity===$id;
             $result=(new \Brebo\Office\Calculation\OfficeCalcExternalHistoryStore($db))->importConfirmedUpload($id,$revision,$actor,
                 $_POST['job_id'],$_POST['review_sha256'],trim($_POST['source_modified_utc']),trim(str_replace(',','.',$_POST['source_sale_ex_vat'])),$rights,$uploads);
-            $_SESSION['quotation_number_notice']='Originele financiële bron bevestigd. Offerte- en klantacceptatie blijven afzonderlijke stappen.';
+            $_SESSION['quotation_number_notice']=match($result['status']??'') {
+                'external_confirmed'=>'Eerste financiële bron bevestigd. Offerte- en klantacceptatie blijven afzonderlijke stappen.',
+                'historical_revision_stored'=>'Nieuwe .calc-bron als revisie aan dezelfde calculatie toegevoegd. De actieve calculatie is niet gewijzigd.',
+                'already_registered'=>'Deze .calc-bron was al bekend. Er is geen dubbele calculatie of revisie aangemaakt.',
+                default=>'De bron is verwerkt in de bestaande calculatiehistorie.'
+            };
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             header('Location: /office-test/calculatie/samenwerken?draft_id='.$result['draft_id'],true,303);exit;
         } catch (Throwable $e) {
