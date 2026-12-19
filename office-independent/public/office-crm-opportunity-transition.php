@@ -60,8 +60,8 @@ if (getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
         $resume=(string)($item['workflow_resume_stage']??'prospect');
         $next=array_values(array_intersect([$resume,'lost'],\Brebo\Office\Crm\OfficeCrmFunnel::NEXT['onhold']));
     } elseif (!empty($item['workflow_auto_stage'])) {
-        $next=array_values(array_intersect(['onhold','lost'],$next));
-        if (!$next) $next=['onhold','lost'];
+        $next=array_values(array_intersect(['onhold','won','lost'],$next));
+        if (!$next) $next=['onhold','won','lost'];
     }
 }
 $directEnabled=\Brebo\Office\Intake\OfficeMount::isTest()
