@@ -36,12 +36,12 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
     if (!/^\d+$/.test(env.MONEYBIRD_ADMINISTRATION_ID) || !env.MONEYBIRD_ACCESS_TOKEN.trim()) {
       throw new MoneybirdResponseError(503, "Moneybird document provider is not configured.");
     }
-    this.base = \`https://moneybird.com/api/v2/\${encodeURIComponent(env.MONEYBIRD_ADMINISTRATION_ID)}\`;
+    this.base = `https://moneybird.com/api/v2/${encodeURIComponent(env.MONEYBIRD_ADMINISTRATION_ID)}`;
   }
 
   async submit(input: DocumentRecognitionSubmission): Promise<DocumentRecognitionSubmissionResult> {
     await this.validateInput(input);
-    const reference = \`CCDOC-\${input.source_sha256}\`;
+    const reference = `CCDOC-${input.source_sha256}`;
     const existing = await this.findByReference(reference);
     let document: MoneybirdTypelessDocument;
     let duplicate = false;
@@ -59,7 +59,7 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
       }
       duplicate = true;
     } else {
-      const created = await moneybirdFetch(\`\${this.base}/documents/typeless_documents.json\`, this.env, {
+      const created = await moneybirdFetch(`${this.base}/documents/typeless_documents.json`, this.env, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ typeless_document: { reference } }),
@@ -74,14 +74,14 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
 
     const extension = input.content_type === "application/pdf" ? "pdf" : input.content_type === "image/jpeg" ? "jpg" : "png";
     const originalName = input.filename.replace(/[^A-Za-z0-9._ -]/g, "_").replace(/^\.+/, "").slice(0, 100);
-    const filename = \`cc-\${input.source_sha256.slice(0, 12)}-\${originalName || \`document.\${extension}\`}\`;
+    const filename = `cc-${input.source_sha256.slice(0, 12)}-${originalName || `document.${extension}`}`;
     const fileBuffer = input.bytes.buffer.slice(
       input.bytes.byteOffset,
       input.bytes.byteOffset + input.bytes.byteLength,
     ) as ArrayBuffer;
     const form = new FormData();
     form.set("file", new Blob([fileBuffer], { type: input.content_type }), filename);
-    await moneybirdFetch(\`\${this.base}/documents/typeless_documents/\${encodeURIComponent(document.id)}/attachments.json\`, this.env, {
+    await moneybirdFetch(`${this.base}/documents/typeless_documents/${encodeURIComponent(document.id)}/attachments.json`, this.env, {
       method: "POST",
       body: form,
       signal: AbortSignal.timeout(15000),
@@ -103,7 +103,7 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
     const documents: MoneybirdTypelessDocument[] = [];
     for (let page = 1; page <= 10; page++) {
       const filter = "period:this_year,state:new,attachment:with";
-      const url = \`\${this.base}/documents/typeless_documents.json?filter=\${encodeURIComponent(filter)}&per_page=100&page=\${page}\`;
+      const url = `${this.base}/documents/typeless_documents.json?filter=${encodeURIComponent(filter)}&per_page=100&page=${page}`;
       const response = await moneybirdFetch(url, this.env, { method: "GET", signal: AbortSignal.timeout(10000) });
       const raw: unknown = await response.json();
       if (!Array.isArray(raw)) throw new MoneybirdResponseError(502, "Invalid Moneybird typeless document response.");
@@ -125,8 +125,8 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
   }
 
   private async findByReference(reference: string): Promise<MoneybirdTypelessDocument | null> {
-    const filter = \`period:this_year,reference:\${reference}\`;
-    const url = \`\${this.base}/documents/typeless_documents.json?filter=\${encodeURIComponent(filter)}&per_page=100&page=1\`;
+    const filter = `period:this_year,reference:${reference}`;
+    const url = `${this.base}/documents/typeless_documents.json?filter=${encodeURIComponent(filter)}&per_page=100&page=1`;
     const response = await moneybirdFetch(url, this.env, { method: "GET", signal: AbortSignal.timeout(10000) });
     const raw: unknown = await response.json();
     if (!Array.isArray(raw)) throw new MoneybirdResponseError(502, "Invalid Moneybird typeless document response.");
@@ -136,7 +136,7 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
   }
 
   private async getDocument(id: string): Promise<MoneybirdTypelessDocument> {
-    const response = await moneybirdFetch(\`\${this.base}/documents/typeless_documents/\${encodeURIComponent(id)}.json\`, this.env, {
+    const response = await moneybirdFetch(`${this.base}/documents/typeless_documents/${encodeURIComponent(id)}.json`, this.env, {
       method: "GET",
       signal: AbortSignal.timeout(10000),
     });

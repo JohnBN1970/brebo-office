@@ -22,7 +22,7 @@ describe("Moneybird document-recognition adapter", () => {
       .mockResolvedValueOnce(Response.json({ id: "44" }))
       .mockResolvedValueOnce(Response.json({
         id: "123", reference, date: "2026-12-19", state: "new",
-        attachments: [{ id: "44", filename: \`cc-\${input.source_sha256.slice(0, 12)}-synthetic-invoice.pdf\`, content_type: "application/pdf", size: input.bytes.byteLength }],
+        attachments: [{ id: "44", filename: `cc-${input.source_sha256.slice(0, 12)}-synthetic-invoice.pdf`, content_type: "application/pdf", size: input.bytes.byteLength }],
       }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -47,7 +47,7 @@ describe("Moneybird document-recognition adapter", () => {
     const file = form.get("file") as File;
     expect(file.type).toBe("application/pdf");
     expect(file.size).toBe(input.bytes.byteLength);
-    expect(file.name).toBe(\`cc-\${input.source_sha256.slice(0, 12)}-synthetic-invoice.pdf\`);
+    expect(file.name).toBe(`cc-${input.source_sha256.slice(0, 12)}-synthetic-invoice.pdf`);
     for (const [, init] of fetchMock.mock.calls) {
       const headers = (init as RequestInit).headers as Record<string, string>;
       expect(headers.Authorization).toBe("Bearer private-token");
@@ -76,7 +76,7 @@ describe("Moneybird document-recognition adapter", () => {
       .mockResolvedValueOnce(Response.json({ id: "44" }))
       .mockResolvedValueOnce(Response.json({
         id: "123", reference, state: "new",
-        attachments: [{ id: "44", filename: \`cc-\${input.source_sha256.slice(0, 12)}-synthetic-invoice.pdf\`, content_type: "application/pdf", size: input.bytes.byteLength }],
+        attachments: [{ id: "44", filename: `cc-${input.source_sha256.slice(0, 12)}-synthetic-invoice.pdf`, content_type: "application/pdf", size: input.bytes.byteLength }],
       }));
     vi.stubGlobal("fetch", fetchMock);
     const result = await new MoneybirdDocumentRecognitionProvider(env).submit(input);
