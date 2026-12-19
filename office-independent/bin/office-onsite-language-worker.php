@@ -41,7 +41,7 @@ try{
             ];
         }
         if($kind==='text'){
-            return $localTranslation->translate($value,$target,null);
+            return $localTranslation->translate($value,$target,null)+['detected_languages'=>[],'human_review_required'=>true,'source_text'=>$value,'target_language'=>$target];
         }
         if($kind==='speech'){
             if(!OnSiteLocalSpeechClient::enabled()){
