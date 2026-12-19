@@ -95,14 +95,10 @@ final class OfficeMaintenanceKnowledge
         if(!preg_match('/^([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):([a-f0-9]{64})$/D',$token,$m))
             throw new DomainException('Ongeldige materiaalprijsbron.');
         $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->db);
-        $row=$reader->currentArticle((int)$m[1],gmdate('Y-m-d'));
-        $receipt=is_array($row)?$reader->reviewReceipt((int)$row['import_id']):null;
-        if(!is_array($row)||!is_array($receipt)||(int)$row['price_id']!==(int)$m[2]||(int)$row['import_id']!==(int)$m[3]
-            ||!hash_equals($m[4],$receipt['source_sha256'])
-            ||($row['currency']??null)!=='EUR'||!is_string($row['unit']??null)||trim($row['unit'])===''
-            ||!is_string($row['valid_from']??null)||!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$row['valid_from'])
-            ||!is_string($row['net_price']??null)||!preg_match('/^[0-9]{1,15}(?:\.[0-9]{1,4})?$/D',$row['net_price'])
-            ||bccomp($row['net_price'],'0',4)<=0)
+        $row=$reader->reviewedPriceById((int)$m[1],(int)$m[2],(int)$m[3]);
+        $current=$reader->currentArticle((int)$m[1],gmdate('Y-m-d'));
+        if(!is_array($row)||!is_array($current)||(int)$current['price_id']!==(int)$m[2]
+            ||(int)$current['import_id']!==(int)$m[3]||!hash_equals($m[4],$row['source_sha256']))
             throw new DomainException('Materiaalprijs is gewijzigd, verlopen of niet volledig beoordeeld. Zoek de bron opnieuw.');
         return ['token'=>$token,'supplier_article_id'=>(int)$row['supplier_article_id'],'price_id'=>(int)$row['price_id'],
             'import_id'=>(int)$row['import_id'],'supplier'=>(string)$row['supplier'],'article_code'=>(string)$row['article_code'],
@@ -121,14 +117,10 @@ final class OfficeMaintenanceKnowledge
         $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->db);
         $rows=$reader->search($search,null,gmdate('Y-m-d'),0,true);
         $result=[];
-        foreach($rows as $row){
-            $receipt=$reader->reviewReceipt((int)($row['import_id']??0));
-            if(!is_array($receipt)||($row['currency']??null)!=='EUR'||!is_string($row['unit']??null)||trim($row['unit'])===''
-                ||(int)($row['import_id']??0)<1
-                ||!is_string($row['valid_from']??null)||!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$row['valid_from'])
-                ||!is_string($row['net_price']??null)||!preg_match('/^[0-9]{1,15}(?:\.[0-9]{1,4})?$/D',$row['net_price'])
-                ||bccomp($row['net_price'],'0',4)<=0)continue;
-            $token=(int)$row['supplier_article_id'].':'.(int)$row['price_id'].':'.(int)$row['import_id'].':'.$receipt['source_sha256'];
+        foreach($rows as $candidate){
+            $row=$reader->reviewedPriceById((int)$candidate['supplier_article_id'],(int)$candidate['price_id'],(int)$candidate['import_id']);
+            if(!is_array($row))continue;
+            $token=(int)$row['supplier_article_id'].':'.(int)$row['price_id'].':'.(int)$row['import_id'].':'.$row['source_sha256'];
             $result[]=['token'=>$token,'supplier'=>(string)$row['supplier'],'article_code'=>(string)$row['article_code'],
                 'description'=>(string)$row['description'],'unit'=>(string)$row['unit'],'currency'=>'EUR',
                 'net_price'=>(string)$row['net_price'],'valid_from'=>(string)$row['valid_from'],
