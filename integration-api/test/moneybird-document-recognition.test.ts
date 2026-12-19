@@ -109,6 +109,17 @@ describe("Moneybird document-recognition adapter", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("fails explicitly instead of silently truncating more than 1,000 pending documents", async () => {
+    const page = Array.from({ length: 100 }, (_, index) => ({
+      id: String(index + 1), reference: null, date: null, state: "new", attachments: [],
+    }));
+    const fetchMock = vi.fn().mockImplementation(async () => Response.json(page));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(new MoneybirdDocumentRecognitionProvider(env).listPending())
+      .rejects.toThrow(/exceeds the 1,000-document safety limit/);
+    expect(fetchMock).toHaveBeenCalledTimes(10);
+  });
+
   it("lists only safe metadata for pending typeless documents", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json([{
       id: "123", reference: "CCDOC-" + "a".repeat(64), date: "2026-12-19", state: "new",
