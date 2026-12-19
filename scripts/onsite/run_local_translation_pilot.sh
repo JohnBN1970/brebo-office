@@ -76,7 +76,7 @@ print(f"MODEL_READY={repo}@{revision}", flush=True)
 PY
 
 "$PY" "$SCRIPTS/prepare_translation_benchmark.py" \
-  "$FLEURS/manifest.json" "$OUT/translation-manifest.json" --source-ids 3
+  "$FLEURS/manifest.json" "$OUT/translation-manifest.json" --source-ids 10
 
 HF_HUB_OFFLINE=1 "$PY" "$SCRIPTS/run_madlad_local.py" \
   "$OUT/translation-manifest.json" "$MODEL" "$OUT/predictions.jsonl" \
