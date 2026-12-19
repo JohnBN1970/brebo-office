@@ -20,6 +20,20 @@ final class OfficeIssuedQuotationPdf
 {
     public function __construct(private PDO $db,private OfficePrivateFileStorage $storage) {}
 
+    /** Render a current authorized draft without assigning an O-number or persisting a PDF. */
+    public static function previewDraft(PDO $db,int $deal,int $quotation,int $version,int $actor): string
+    {
+        require_once __DIR__.'/OfficeCalculationQuotationDraft.php';
+        $source=OfficeCalculationQuotationDraft::previewSource($db,$deal,$quotation,$version,$actor);
+        return self::render([
+            'snapshot'=>$source['snapshot'],
+            'deal_id'=>$deal,
+            'calculation_version'=>$source['calculation_version'],
+            'quotation_version'=>$version,
+            'document_number'=>'CONCEPT-DEAL-'.$deal,
+        ]);
+    }
+
     /** Caller owns the transaction and authorizes the exact source before issue. */
     public function issue(int $deal,int $quotation,int $version): array
     {
