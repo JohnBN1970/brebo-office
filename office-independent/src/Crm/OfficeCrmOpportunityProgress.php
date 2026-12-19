@@ -15,7 +15,7 @@ final class OfficeCrmOpportunityProgress
         if(!$ids)return $items;
         $marks=implode(',',array_fill(0,count($ids),'?'));
         $latestDraft="(SELECT d2.id FROM office_calc_crm_drafts d2 WHERE d2.opportunity_id=o.id AND d2.project_id IS NULL ORDER BY d2.id DESC LIMIT 1)";
-        $sql="SELECT o.id,
+        $sql="SELECT o.id,o.stage AS stored_stage,o.status AS deal_status,
           $latestDraft AS calc_draft_id,
           (SELECT MAX(cv.version_no) FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.status<>'external_history' WHERE d.id=$latestDraft) AS calc_revision,
           (SELECT cv.status FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.status<>'external_history' WHERE d.id=$latestDraft ORDER BY cv.version_no DESC,cv.id DESC LIMIT 1) AS calc_version_status,
