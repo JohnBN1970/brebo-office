@@ -50,18 +50,18 @@ if ($buildingReady) {
     $missing=array_diff($linked,array_map('intval',array_column($choices,'id')));
 }
 $storedStage=(string)$item['stage'];
-$next=$item['status']==='open' ? (\Brebo\\Office\\Crm\\OfficeCrmFunnel::NEXT[$storedStage]??[]) : [];
+$next=$item['status']==='open' ? (\Brebo\Office\Crm\OfficeCrmFunnel::NEXT[$storedStage]??[]) : [];
 if (getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
     && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
     require_once dirname(__DIR__).'/src/Crm/OfficeCrmOpportunityProgress.php';
-    $enriched=\Brebo\\Office\\Crm\\OfficeCrmOpportunityProgress::enrich($db,[$item],(int)$operator->operatorId);
+    $enriched=\Brebo\Office\Crm\OfficeCrmOpportunityProgress::enrich($db,[$item],(int)$operator->operatorId);
     $item=$enriched[0]??$item;
     if ($storedStage==='onhold') {
         $resume=$item['workflow_resume_stage']??null;
-        $next=is_string($resume)?array_values(array_intersect([$resume,'lost'],\Brebo\\Office\\Crm\\OfficeCrmFunnel::NEXT['onhold'])):[];
+        $next=is_string($resume)?array_values(array_intersect([$resume,'lost'],\Brebo\Office\Crm\OfficeCrmFunnel::NEXT['onhold'])):[];
     } elseif (!empty($item['workflow_auto_stage'])) {
         $effective=(string)$item['stage'];
-        $next=array_values(array_intersect(['onhold','won','lost'],\Brebo\\Office\\Crm\\OfficeCrmFunnel::NEXT[$effective]??[]));
+        $next=array_values(array_intersect(['onhold','won','lost'],\Brebo\Office\Crm\OfficeCrmFunnel::NEXT[$effective]??[]));
     }
 }
 if (getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')!=='enabled') $next=array_values(array_diff($next,['onhold']));
