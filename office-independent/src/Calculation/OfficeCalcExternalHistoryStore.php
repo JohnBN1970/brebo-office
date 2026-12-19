@@ -56,18 +56,18 @@ SQL;
 
     public function __construct(private readonly PDO $db) {}
 
-    /** Serialize identical source hashes across Deals without adding a second registry. */
+    /** Serialize the global source-hash check without a second registry table. */
     private array $sourceLocks=[];
 
-    private function acquireSourceLock(string $sourceSha):void
+    private function acquireSourceLock():void
     {
         if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql')return;
-        // MySQL/MariaDB lock names are limited to 64 bytes. A 252-bit
-        // derived key avoids collisions with other Office advisory locks.
-        $name='c'.substr(hash('sha256',$sourceSha),0,63);
+        // One short critical section avoids cross-Deal races and InnoDB
+        // gap-lock deadlocks on the existing source table (no global hash index).
+        $name='brebo_office_calc_source_registry';
         $q=$this->db->prepare('SELECT GET_LOCK(?,10)');
         $q->execute([$name]);
-        if((int)$q->fetchColumn()!==1)throw new DomainException('Deze bron wordt al verwerkt. Probeer het opnieuw.');
+        if((int)$q->fetchColumn()!==1)throw new DomainException('De bronregistratie is bezet. Probeer het opnieuw.');
         $this->sourceLocks[$name]=true;
     }
 
@@ -645,7 +645,7 @@ SQL;
                 'Revisie hoort niet bij deze broncalculatie.');
             // Keep the lock until the outer upload transaction commits, so two
             // concurrent Deals cannot both pass the global duplicate check.
-            $this->acquireSourceLock($checked['source_sha256']);
+            $this->acquireSourceLock();
             // The same exact .calc bytes may belong to only one canonical Office
             // calculation. A second Deal must link to that calculation instead
             // of silently creating a duplicate identity.
