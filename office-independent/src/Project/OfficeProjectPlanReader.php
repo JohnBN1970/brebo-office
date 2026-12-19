@@ -135,7 +135,7 @@ final class OfficeProjectPlanReader {
       $observed=self::dateTime($evidence['observed_at']);
       if(!$observed||$observed>$now||($status==='done')!==($evidence['progress_percent']===100))
         return ['available'=>false,'color'=>$overdue?'purple':'gray','reason'=>'Voortgangsbewijs ongeldig of niet actueel'];
-      if($observed->format('Y-m-d')!==$now->format('Y-m-d'))$fresh=false;
+      if($status!=='done'&&$observed->format('Y-m-d')!==$now->format('Y-m-d'))$fresh=false;
       if($latest===null||$observed>$latest)$latest=$observed;
       if($status==='done'&&$observed>$end)$overdue=true;
       $comparison=$status==='done'?$observed:$now;
