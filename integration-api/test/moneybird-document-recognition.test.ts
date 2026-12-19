@@ -74,6 +74,23 @@ describe("Moneybird document-recognition adapter", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("blocks a duplicate when the original source has already been classified", async () => {
+    const input = await pdfInput();
+    const reference = "CCDOC-" + input.source_sha256;
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([{
+        id: "456", reference, state: "open",
+        attachments: [{ id: "78", filename: "classified-invoice.pdf", content_type: "application/pdf", size: input.bytes.byteLength }],
+      }]))
+      .mockResolvedValueOnce(Response.json([]));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(new MoneybirdDocumentRecognitionProvider(env).submit(input))
+      .rejects.toThrow(/already exists as a classified Moneybird document/);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls.every(([, init]) => (init as RequestInit | undefined)?.method !== "POST")).toBe(true);
+  });
+
   it("recovers a typeless document that was created before an attachment retry", async () => {
     const input = await pdfInput();
     const reference = "CCDOC-" + input.source_sha256;
