@@ -40,7 +40,7 @@ final class OfficeCrmOpportunityProgress
                 $item['workflow_calc_draft_id']=$map[$id]['calc_draft_id'];
                 $item['workflow_quotation_id']=$map[$id]['quotation_id'];
                 $item['workflow_calc_revision']=$map[$id]['calc_revision'];
-                $item['workflow_resume_stage']=$map[$id]['resume_stage']??$map[$id]['stage'];
+                $item['workflow_resume_stage']=$map[$id]['resume_stage']??null;
                 if ($actorId>0 && !empty($map[$id]['quotation_id']) && !empty($map[$id]['quotation_version'])) {
                     require_once __DIR__.'/../Quotation/OfficeCalculationQuotationDraft.php';
                     $current=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::sourceIsCurrentForProgress(
@@ -61,7 +61,7 @@ final class OfficeCrmOpportunityProgress
     {
         $stored=(string)($row['stored_stage']??$row['stage']??'prospect');
         if(in_array($stored,['won','lost'],true)){
-            return ['stage'=>$stored,'status'=>match($stored){'won'=>'Gegund — projectoverdracht','lost'=>'Verloren — afgesloten'},'automatic'=>false,'calc_draft_id'=>null,'quotation_id'=>null,'calc_revision'=>null,'quotation_version'=>null];
+            return ['stage'=>$stored,'status'=>match($stored){'won'=>'Gegund — projectoverdracht','lost'=>'Verloren — afgesloten'},'automatic'=>false,'calc_draft_id'=>null,'quotation_id'=>null,'calc_revision'=>null,'quotation_version'=>null,'resume_stage'=>null];
         }
         $isOnHold=$stored==='onhold';
         $resumeStage=(string)($row['onhold_resume_stage']??'');
