@@ -219,7 +219,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
     db.execute("INSERT INTO brebo_article VALUES (1,'CI EPDM-materiaal',1)")
     db.execute("INSERT INTO brebo_supplier_article VALUES (1,1,1,'EPDM-1','m2',1)")
     db.execute("INSERT INTO brebo_catalog_import VALUES (1,'actief')")
-    db.execute("INSERT INTO brebo_material_import_reviews VALUES (1,?,?,?,?)", (material_hash, "2026-12-19 00:00:00", "9", "[]"))
+    db.execute("INSERT INTO brebo_material_import_reviews VALUES (1,?,?,?,?)", (material_hash, "2026-12-19 00:00:00", "9", json.dumps([{"supplier":"CI Leverancier","article_code":"EPDM-1","price_date":"2026-01-01","currency":"EUR","unit":"m2","net_price":"12.34"}])))
     db.execute("INSERT INTO brebo_article_price VALUES (1,1,1,'12.34','EUR',1,'2026-01-01',NULL)")
     knowledge_id = "a" * 32
     knowledge_content = "<script>CI onderhoudsbron</script>"
@@ -252,6 +252,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                OFFICE_INTAKE_PDO_DSN=f"sqlite:{database}", OFFICE_INTAKE_DB_USER="", OFFICE_INTAKE_DB_PASSWORD="",
                OFFICE_TEST_AI_MAINTENANCE_PHOTO_ENABLED="disabled",
                OFFICE_TEST_AI_KNOWLEDGE_ENABLED="enabled", OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED="enabled",
+               OFFICE_TEST_MATERIAL_CATALOG_PDO="enabled",
                OFFICE_MAIL_OUTBOUND_ENABLED="disabled", OFFICE_MAIL_TRANSPORT_ENABLED="disabled")
     router = temp / "router.php"
     # TLS terminates outside PHP in production; emulate only that transport fact.
