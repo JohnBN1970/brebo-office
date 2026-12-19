@@ -105,8 +105,8 @@ describe("authenticated Moneybird document-recognition routes", () => {
       recognition_status: "manual_classification_required",
       duplicate: false,
     });
-    expect(fetchMock).toHaveBeenCalledTimes(4);
-    const attachInit = fetchMock.mock.calls[2]![1] as RequestInit;
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    const attachInit = fetchMock.mock.calls[4]![1] as RequestInit;
     expect(attachInit.body).toBeInstanceOf(FormData);
     const file = (attachInit.body as FormData).get("file") as File;
     expect(file.name).toBe(storedFilename);
