@@ -9,11 +9,48 @@ NUMBER_RE = re.compile(rf"(?<!\d){NUMBER_TOKEN}(?!\d)")
 AREA_ASCII_EXPONENT_RE = re.compile(r"(?i)(?:(?<=\d)|(?<!\w))(?:mm|мм|cm|см|m|м)2(?!\w)")
 
 
-def number_signature(text):
-    # The trailing ASCII 2 is a unit exponent in m2/cm2/mm2, not a second
-    # measurement value. Preserve it in measurement_signature instead.
+NUMBER_WORDS = {
+    "nl": {"tien": "10", "negentien": "19", "twintig": "20"},
+    "pl": {"dziesięć": "10", "dziesięciu": "10", "dziewiętnaście": "19", "dziewiętnastu": "19", "dwadzieścia": "20", "dwudziestych": "20"},
+    "uk": {"десять": "10", "дев'ятнадцять": "19", "дев'ятнадцяти": "19", "двадцять": "20", "двадцятих": "20"},
+    "cs": {"deset": "10", "devatenáct": "19", "devatenácti": "19", "dvacet": "20", "dvacátých": "20"},
+    "ro": {"zece": "10", "nouăsprezece": "19", "douăzeci": "20"},
+    "tr": {"on": "10", "yirmi": "20"},
+    "en": {"ten": "10", "nineteen": "19", "twenty": "20"},
+}
+
+
+def _decade_tokens(text, language):
+    value = text.casefold()
+    if language == "ro":
+        value = re.sub(r"\b(?:anii|anilor)\s+(19|20)(\d{2})\b",
+                       lambda m: f" decade:{m.group(1)}{m.group(2)}s ", value)
+    elif language == "nl":
+        value = re.sub(r"\bjaren\s+(?:(19|20)(\d{2})|(\d{2}))\b",
+                       lambda m: f" decade:{(m.group(1) or '19') + (m.group(2) or m.group(3))}s ", value)
+    elif language == "cs":
+        value = re.sub(r"\bdvacátých\s+let\b", " decade:20s ", value)
+    elif language == "pl":
+        value = re.sub(r"\bdwudziestych\s+lat\b", " decade:20s ", value)
+    elif language == "en":
+        value = re.sub(r"\b(19|20)(\d{2})s\b",
+                       lambda m: f" decade:{m.group(1)}{m.group(2)}s ", value)
+    return value
+
+
+def number_signature(text, language=None):
     normalized = AREA_ASCII_EXPONENT_RE.sub(lambda match: match.group()[:-1], text)
-    return [re.sub(r"[ \u00a0\u202f]", "", match.group()) for match in NUMBER_RE.finditer(normalized)]
+    if language in NUMBER_WORDS:
+        normalized = _decade_tokens(normalized, language)
+        for word, number in sorted(NUMBER_WORDS[language].items(),
+                                   key=lambda item: len(item[0]), reverse=True):
+            normalized = re.sub(rf"(?<!\w){re.escape(word)}(?!\w)",
+                                f" {number} ", normalized, flags=re.IGNORECASE)
+    numbers = [
+        re.sub(r"[ \u00a0\u202f]", "", match.group())
+        for match in NUMBER_RE.finditer(normalized)
+    ]
+    return numbers + re.findall(r"\bdecade:\d{2,4}s\b", normalized)
 
 
 UNIT_RULES = [
