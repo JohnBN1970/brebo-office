@@ -48,7 +48,7 @@ final class MaterialCatalogReadModel
         try{
             $q=$this->db->prepare('SELECT source_sha256,reviewed_at FROM '.$this->table('brebo_material_import_reviews').' WHERE catalog_import_id=?');
             $q->execute([$importId]);$row=$q->fetch(PDO::FETCH_ASSOC);
-        }catch(\\PDOException){
+        }catch(\PDOException){
             return null;
         }
         if(!is_array($row)||!is_string($row['source_sha256']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['source_sha256'])
