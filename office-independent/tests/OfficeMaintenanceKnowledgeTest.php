@@ -37,7 +37,7 @@ $reject=static function(callable $fn,string $label)use($check):void{try{$fn();}c
 $catalogue=$service->catalogue(1,1,10,'inspection');
 $check(count($catalogue)===1 && $catalogue[0]['id']===$id,'Only current independently approved, hash-valid inspection knowledge.');
 $check(!array_key_exists('content',$catalogue[0]),'Catalogue does not return content.');
-$rule=['title'=>'CI onderhoud','source'=>'CI technische bron','classification'=>'31','material'=>'CI hout','description'=>'CI schilderwerk','unit'=>'m2','kind'=>'preventief','defect_code'=>'','cycle_years'=>'6','cycle_basis'=>'maintenance','building_year_fallback'=>'0','unit_cost_euros'=>'123,45','price_year'=>'2026'];
+$rule=['title'=>'CI onderhoud','source'=>'CI technische bron','classification'=>'31','material'=>'CI hout','description'=>'CI schilderwerk','unit'=>'m2','kind'=>'preventief','defect_code'=>'','cycle_years'=>'6','cycle_basis'=>'maintenance','building_year_fallback'=>'0','unit_cost_euros'=>'123,45','price_year'=>'2026','price_kind'=>'estimate'];
 $reject(fn()=>$service->createRule(1,1,10,'inspection',$rule),'Read member cannot create even with building read.');
 $db->exec("UPDATE office_project_memberships SET permission='manage' WHERE project_id=10 AND operator_id=1");
 $reject(fn()=>$service->createRule(1,1,10,'inspection',$rule),'Project manager without explicit knowledge create grant denied.');
@@ -45,10 +45,10 @@ $db->exec("INSERT INTO office_module_permissions VALUES(1,'ai_knowledge','create
 $draftId=$service->createRule(1,1,10,'inspection',$rule);
 $row=$db->query("SELECT * FROM office_ai_knowledge_revisions WHERE knowledge_id='".$draftId."'")->fetch(PDO::FETCH_ASSOC);
 $check($row['status']==='draft' && $row['approved_by']===null && $row['content_sha256']===hash('sha256',$row['content']),'New rule is a source-bound unapproved draft.');
-$check(json_decode($row['content'],true)['unit_cost_cents']===12345,'Exact price encoded.');
+$check(json_decode($row['content'],true)['unit_cost_cents']===12345 && json_decode($row['content'],true)['price_kind']==='estimate','Exact price and provenance encoded.');
 $check(count($service->catalogue(1,1,10,'inspection'))===1,'Draft excluded from approved knowledge.');
 $reject(fn()=>$service->createRule(1,1,20,'inspection',$rule),'Unlinked project denied.');
-foreach([['price_year'=>''],['cycle_years'=>'']] as $invalid){
+foreach([['price_year'=>''],['cycle_years'=>''],['price_kind'=>''],['price_kind'=>'invalid']] as $invalid){
     try{$service->createRule(1,1,10,'inspection',array_replace($rule,$invalid));throw new RuntimeException('Invalid rule accepted');}
     catch(InvalidArgumentException $e){$check(true,'Invalid rule rejected');}
 }
