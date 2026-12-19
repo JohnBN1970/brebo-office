@@ -179,6 +179,19 @@ $expect(str_contains($viewHtml,'Goedgekeurde calculatierecepten als kennisbron')
 $reject(fn()=>$calcKnowledge->createCalcRecipeEvidence(7,1,901,'construction','approved:'.$q4.':1','fixture',
     $calcRecipe['recipe_snapshot_hash'],$calcRecipe['reference_source_hash']),
     'Project read access alone cannot create Calc knowledge evidence without project manage and knowledge-create permission.');
+$transfer=$db->query('SELECT * FROM office_calc_crm_acceptance_transfers WHERE office_project_id=901')->fetch(PDO::FETCH_ASSOC);
+$db->exec("DELETE FROM office_calc_crm_acceptance_transfers WHERE office_project_id=901");
+$revokedCatalogue=$calcKnowledge->catalogue(12,1,901,'construction');
+$expect(array_values(array_filter($revokedCatalogue,static fn(array $row):bool=>$row['id']===$calcEvidenceId))===[],
+    'Approved Calc knowledge evidence is hidden immediately when its exact project acceptance transfer is revoked.');
+$reject(fn()=>$projectReader->readForProject(901,12,'approved:'.$q4.':1'),
+    'Revoked project acceptance transfer blocks later source reads.');
+$db->prepare('INSERT INTO office_calc_crm_acceptance_transfers VALUES(?,?,?,?)')
+    ->execute(array_values($transfer));
+$restoredCatalogue=$calcKnowledge->catalogue(12,1,901,'construction');
+$expect(count(array_filter($restoredCatalogue,static fn(array $row):bool=>$row['id']===$calcEvidenceId))===1,
+    'Restoring the exact verified transfer restores the historical evidence without changing it.');
+
 
 $reject(fn()=>$projectReader->projectOptions(901,10),'Project source list rejects an operator without project membership.');
 $reject(fn()=>$projectReader->readForProject(901,10,'approved:'.$q4.':1'),'Project source read rejects an operator without project membership.');
