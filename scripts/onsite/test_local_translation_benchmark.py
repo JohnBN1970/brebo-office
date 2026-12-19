@@ -59,7 +59,8 @@ class LocalTranslationTests(unittest.TestCase):
 
     def test_score_reports_unit_preservation_separately(self):
         manifest = [{"case_id": "1:pl>nl", "source_language": "pl",
-                     "target_language": "nl", "reference_text": "raam 1200 mm"}]
+                     "target_language": "nl", "source_text": "okno 1200 mm",
+                     "reference_text": "raam 1200 mm"}]
         prediction = {"case_id": "1:pl>nl", "source_language": "pl",
                       "target_language": "nl", "translation": "raam 1200 cm",
                       "numbers_preserved": True, "measurements_preserved": False}
@@ -75,7 +76,7 @@ class LocalTranslationTests(unittest.TestCase):
                      "target_language": "nl", "reference_text": "raam 1200 mm"}]
         prediction = {"case_id": "1:pl>nl", "source_language": "pl",
                       "target_language": "nl", "translation": "raam 1200 mm",
-                      "numbers_preserved": True}
+                      "numbers_preserved": True, "measurements_preserved": True}
         result = score(manifest, {"1:pl>nl": prediction})
         self.assertEqual(result["total_cases"], 1)
         self.assertEqual(result["pairs"]["pl->nl"]["wer"], 0)
