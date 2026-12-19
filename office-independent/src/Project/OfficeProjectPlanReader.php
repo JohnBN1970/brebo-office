@@ -154,6 +154,7 @@ final class OfficeProjectPlanReader {
     $color=$overdue?'purple':(!$fresh?'gray':($ahead?'darkgreen':($delta< -1.0?'purple':'green')));
     $reason=$overdue?'Einddatum aantoonbaar verstreken':(!$fresh?'Voortgangsregistratie niet van vandaag':($ahead?'Voor op lineaire kalenderreferentie':($delta< -1.0?'Achter op lineaire kalenderreferentie':'Op lineaire kalenderreferentie')));
     return ['available'=>true,'actual_percent'=>$actual,'planned_percent'=>$planned,'delta_percent_points'=>$delta,
+      'all_done'=>$allDone,'overdue'=>$overdue,
       'observed_at'=>$latest?->format('Y-m-d H:i:s'),'color'=>$color,'reason'=>$reason,
       'comparison'=>'lineaire kalenderreferentie; geen resource-loaded baseline'];
   }
