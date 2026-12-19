@@ -46,6 +46,11 @@ try {
     foreach (['OfficeMount','WebsiteCrmOperatorContext','WebsiteCrmOperatorSessionProviderInterface','WebsiteOfficeCrmSessionRepository','WebsiteOfficeCrmCookieSessionProvider'] as $name) require_once $src . 'Intake/' . $name . '.php';
     foreach (['OfficeMaintenanceSchema','OfficeMaintenanceAccess','OfficeMaintenanceRepository','OfficeMaintenanceActions'] as $name) require_once $src . 'Maintenance/' . $name . '.php';
     $db = new PDO((string)getenv('OFFICE_INTAKE_PDO_DSN'), getenv('OFFICE_INTAKE_DB_USER') ?: '', getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES=>false]);
+    // Synthetic HTTP fixtures may inject their disposable catalogue PDO; Office-test uses the canonical catalogue connection.
+    $knowledgeService = static function(PDO $coreDb): \\Brebo\\Office\\Maintenance\\OfficeMaintenanceKnowledge {
+        $fixtureCatalog = getenv('OFFICE_TEST_MATERIAL_CATALOG_PDO')==='enabled' ? $coreDb : null;
+        return new \\Brebo\\Office\\Maintenance\\OfficeMaintenanceKnowledge($coreDb,$fixtureCatalog);
+    };
     $provider = new \Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider(new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db), $_COOKIE, time());
     $operator = $provider->currentOperator();
     if ($operator === null) { header('Location: ' . OfficeMount::route('inloggen'), true, 302); exit; }
