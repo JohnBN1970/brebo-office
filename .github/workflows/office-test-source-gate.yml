@@ -137,4 +137,7 @@ jobs:
           grep -Fq 'Resolved benchmark Python interpreter must be a root-owned executable' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           grep -Fq '"$SOURCE_VENV/bin/python" -m pip freeze --all' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           grep -Fxq 'TimeoutStartSec=660' office-independent/deployment/vps/brebo-office-test-onsite-language.service
+          grep -Fq 'Final operating policy is fully local' docs/ONSITE_LOCAL_SPEECH_ENGINE.md
+          grep -Fq 'local_translation_not_ready' office-independent/bin/office-onsite-language-worker.php
+          ! grep -Fq '$client->automaticTranslate($transcription['"'"'source_text'"'"']' office-independent/bin/office-onsite-language-worker.php
           test -s office-independent/deployment/vps/brebo-office-test-onsite-local-speech.service
