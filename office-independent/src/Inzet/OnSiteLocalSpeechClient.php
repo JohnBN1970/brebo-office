@@ -122,6 +122,7 @@ final class OnSiteLocalSpeechClient
             ||!is_string($transcription['source_text']??null)
             ||!is_array($transcription['detected_languages']??null)
             ||!array_is_list($transcription['detected_languages'])
+            ||count($transcription['detected_languages'])<1
             ||count($transcription['detected_languages'])>32
             ||array_filter($transcription['detected_languages'],static fn($tag)=>!is_string($tag)||!in_array($tag,['nl','pl','uk','cs','ro','tr','en','und'],true))
             ||($translation['human_review_required']??null)!==true
