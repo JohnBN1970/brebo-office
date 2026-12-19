@@ -82,6 +82,38 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='preview_quotation_pdf') {
+        $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
+        $fetchSite=(string)($_SERVER['HTTP_SEC_FETCH_SITE']??'');
+        if (!$operator->canEditCrm || !\\Brebo\\Office\\Intake\\OfficeMount::isTest()
+            || $item['status']!=='open' || !in_array($item['stage'],['proposal','negotiation'],true)
+            || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
+            || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled'
+            || ($origin!==''&&!hash_equals('https://'.$allowed,$origin))
+            || ($fetchSite!==''&&!in_array($fetchSite,['same-origin','none'],true))) {
+            http_response_code(403);exit('Offertepreview niet beschikbaar.');
+        }
+        $quotationId=filter_var($_POST['quotation_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $quotationVersion=filter_var($_POST['quotation_version']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!is_int($quotationId)||!is_int($quotationVersion)) {http_response_code(400);exit('Ongeldige offerteversie.');}
+        try {
+            require_once dirname(__DIR__).'/src/Quotation/OfficeIssuedQuotationPdf.php';
+            $bytes=\\Brebo\\Office\\Quotation\\OfficeIssuedQuotationPdf::previewDraft(
+                $db,$id,$quotationId,$quotationVersion,(int)$operator->operatorId);
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: inline; filename="offerte-concept-deal-'.$id.'-v'.$quotationVersion.'.pdf"');
+            header('Content-Length: '.strlen($bytes));
+            header('Cache-Control: no-store, private');
+            header('X-Robots-Tag: noindex, nofollow, noarchive');
+            echo $bytes;
+            exit;
+        } catch (\\DomainException $e) {
+            http_response_code(409);exit($e->getMessage());
+        } catch (\\Throwable $e) {
+            error_log('Deal quotation PDF preview failed ('.get_class($e).')');
+            http_response_code(503);exit('PDF-preview tijdelijk niet beschikbaar.');
+        }
+    }
     if ($action==='preview_external_calc') {
         if (!$calcPreviewAccess) {http_response_code(403);exit('Externe calculatieproef niet vrijgegeven.');}
         $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
