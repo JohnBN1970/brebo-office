@@ -304,6 +304,7 @@ final class OfficeMaintenanceKnowledge
         }
         $result['calc_search']=$calcSearch;$result['calc_browse']=$calcBrowse==='1';$result['calc_created']=$calcCreated==='1';
         $result['can_read_calc']=$domain==='construction'&&\Brebo\Office\Calculation\OfficeCalcApprovedReferenceReader::available()
+            &&getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled'&&getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
             &&(new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db))->canRead($actor,$projectId);
         if($domain==='construction'&&$result['can_read_calc']&&$calcBrowse==='1'){
             try{$result['calc_sources']=$this->calcSources($actor,$building,$projectId,$domain,1,$calcSearch);}
