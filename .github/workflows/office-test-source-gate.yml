@@ -134,6 +134,9 @@ jobs:
           grep -Fq 'find "$SOURCE_VENV" -xdev ! -type l -perm /022 -print -quit' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           grep -Fq 'Benchmark venv path ancestors must be root-owned directories' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           grep -Fq 'group/world-writable non-sticky ancestor' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          grep -Fq 'assert_safe_ancestors "$target" || exit 2' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          grep -Fq 'assert_safe_ancestors "$resolved" || exit 2' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          grep -Fq 'assert_safe_ancestors "$PYTHON_BIN" || exit 2' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           grep -Fq 'find "$SOURCE_VENV" -xdev ! -uid 0 -print -quit' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           grep -Fq 'done < <(find "$SOURCE_VENV" -xdev -type l -print0)' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           grep -Fq 'Benchmark executable and resolved target must be root-owned executable files' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
