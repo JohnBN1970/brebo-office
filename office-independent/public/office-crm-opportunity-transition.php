@@ -355,7 +355,7 @@ if ($method==='POST') {
             $rights=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $rights->execute([(int)$operator->operatorId]);
             if (!$rights->fetchColumn()) throw new \DomainException('Geen uitgifterecht.');
-            $dealLock=$db->prepare('SELECT id FROM office_crm_opportunities WHERE id=? AND status=\'open\' AND stage IN (\'proposal\',\'negotiation\') FOR UPDATE');
+            $dealLock=$db->prepare('SELECT id FROM office_crm_opportunities WHERE id=? AND status=\'open\' AND stage IN (\'prospect\',\'opportunity\',\'proposal\',\'negotiation\') FOR UPDATE');
             $dealLock->execute([$id]);
             if (!$dealLock->fetchColumn()) throw new \DomainException('Deal niet beschikbaar voor offerte-uitgifte.');
             $offer=$db->prepare("SELECT q.id FROM office_quotations q
