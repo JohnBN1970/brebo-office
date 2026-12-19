@@ -315,10 +315,26 @@ final class OfficeMaintenanceKnowledge
                 if($calcSelector==='')throw new DomainException('Kies eerst een exacte offerteversie.');
                 $point=$this->calcReferenceReader()->readForProject($projectId,$actor,$calcSelector);
                 $library=\Brebo\Office\Calculation\OfficeCalcApprovedRecipeLibrary::fromVerifiedReference($point);
+                $safeRecipes=[];
+                foreach($library['recipes'] as $candidate){
+                    $evidence=$this->calcRecipeEvidencePayload($point,$candidate);
+                    $safeRecipes[]=['instance_id'=>$candidate['instance_id'],'name'=>$candidate['name'],
+                        'source_unit'=>$candidate['source_unit'],'recipe_snapshot_hash'=>$candidate['recipe_snapshot_hash'],
+                        'reference_source_hash'=>$candidate['reference_source_hash'],'lines'=>$evidence['lines']];
+                }
                 $result['calc_reference_data']=['selector'=>$point['selector'],'label'=>$point['label'],
                     'approval'=>$point['reference']['approval'],'currency'=>$point['reference']['currency'],
-                    'unavailable_count'=>$library['unavailable_count'],'recipes'=>$library['recipes']];
-                if($calcInstance!=='')$result['calc_selected']=$this->resolveCalcRecipe($actor,$building,$projectId,$domain,$calcSelector,$calcInstance);
+                    'unavailable_count'=>$library['unavailable_count'],'recipes'=>$safeRecipes];
+                if($calcInstance!==''){
+                    $resolved=$this->resolveCalcRecipe($actor,$building,$projectId,$domain,$calcSelector,$calcInstance);
+                    $result['calc_selected']=[
+                        'point'=>['selector'=>$resolved['point']['selector'],'label'=>$resolved['point']['label'],
+                            'reference'=>array_intersect_key($resolved['point']['reference'],array_flip(['project_id','quotation_id','quotation_version','approval','currency','source_hash','snapshot_sha256']))],
+                        'recipe'=>['instance_id'=>$resolved['recipe']['instance_id'],'name'=>$resolved['recipe']['name'],
+                            'source_unit'=>$resolved['recipe']['source_unit'],'recipe_snapshot_hash'=>$resolved['recipe']['recipe_snapshot_hash'],
+                            'reference_source_hash'=>$resolved['recipe']['reference_source_hash'],'lines'=>$resolved['evidence']['lines']],
+                        'evidence'=>$resolved['evidence']];
+                }
             }catch(\Throwable){$result['calc_error']='Deze goedgekeurde Calc-bron is niet meer toegankelijk of exact controleerbaar. Zoek de bron opnieuw.';}
         }
         if ($token!=='') {
