@@ -91,7 +91,7 @@ install -m 0644 "$SCRIPT_DIR/../../local-services/onsite_speech_socket_smoke.py"
 install -m 0644 /tmp/onsite-local-speech-requirements.lock "$APP/requirements.lock"
 "$PYTHON_BIN" -m venv "$APP/venv"
 "$APP/venv/bin/pip" install --no-input --disable-pip-version-check -r "$APP/requirements.lock"
-"$APP/venv/bin/python" -c 'import faster_whisper, ctranslate2, numpy; assert faster_whisper.__version__ == "1.2.1"'
+"$APP/venv/bin/python" -c 'from importlib.metadata import version; import ctranslate2, numpy; assert version("faster-whisper") == "1.2.1"'
 
 SECRET="$(openssl rand -hex 32)"
 install -d -o root -g root -m 0700 /etc/brebo
