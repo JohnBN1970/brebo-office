@@ -199,6 +199,8 @@ SQL);
             $ok($activated['status']==='external_confirmed'&&$activated['work_budget_line_count']===$result['work_budget_line_count']&&!(bool)$activated['customer_accepted'],'upload_creates_native_financial_revision_without_editor');
             $ok(count(glob($dir.'/confirmation-*.json'))===1,'exact_confirmation_private_retention');
             $view=OfficeCalcExternalHistoryStore::confirmedWorkbench($db,$activated['draft_id'],1,$right2,$uploads);
+            $ok($view!==null&&count($view['source_history'])===1
+                &&$view['source_history'][0]['status']==='external_confirmed','confirmed_source_history_visible');
             $ok($view!==null&&count($view['lines'])===count($candidate['pairs'])
                 &&$view['revision']['modified_origin']==='embedded_modified'
                 &&$view['revision']['modified_at_utc']==='2026-01-02T12:00:00.000000Z'
