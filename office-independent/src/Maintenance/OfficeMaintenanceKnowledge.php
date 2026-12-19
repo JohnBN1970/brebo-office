@@ -195,10 +195,10 @@ final class OfficeMaintenanceKnowledge
     /** Re-resolve every approved material evidence revision against its exact reviewed import row. */
     private function verifiedPriceEvidence(array $row):?array
     {
-        try{$e=json_decode((string)($row['content']??''),true,32,JSON_THROW_ON_ERROR);}catch(\\JsonException){return null;}
+        try{$e=json_decode((string)($row['content']??''),true,32,JSON_THROW_ON_ERROR);}catch(\JsonException){return null;}
         if(!is_array($e)||($e['schema']??null)!=='mjop_price_evidence_v1'||($e['price_kind']??null)!=='cost'
             ||($e['source_type']??null)!=='reviewed_material_catalog')return null;
-        $reader=new \\Brebo\\Office\\Materials\\MaterialCatalogReadModel($this->db);
+        $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->db);
         $source=$reader->reviewedPriceById((int)($e['supplier_article_id']??0),(int)($e['price_id']??0),(int)($e['import_id']??0));
         if(!is_array($source))return null;
         foreach(['supplier','article_code','description','unit','currency','net_price','valid_from','source_sha256','reviewed_at'] as $field){
