@@ -154,6 +154,13 @@ checkGantt(str_contains($progressBoard,'Werkelijk 62,5%')&&str_contains($progres
 checkGantt(str_contains($progressBoard,'procentpunt'),'show variance in percentage points');
 checkGantt(str_contains($progressBoard,'class="overall-actual-progress"'),'show actual progress as an inner progress bar');
 checkGantt(str_contains($progressBoard,'Voortgang niet beschikbaar'),'do not invent missing percentages');
+$completedEarlyBoard=OfficeProjectPortfolioGantt::renderCompact([
+ ['id'=>45,'title'=>'Werk aantoonbaar op tijd afgerond','status'=>'active','planned_start'=>'2025-01-01','planned_end'=>'2025-12-31',
+  'progress_summary'=>['available'=>true,'actual_percent'=>100.0,'planned_percent'=>100.0,'delta_percent_points'=>0.0,
+    'all_done'=>true,'overdue'=>false,'observed_at'=>'2025-12-20 10:00:00','color'=>'darkgreen','reason'=>'Alle werkpakketten aantoonbaar tijdig afgerond']],
+],'/office-test',$fourYearWindow);
+checkGantt(str_contains($completedEarlyBoard,'overall-darkgreen')&&!str_contains($completedEarlyBoard,'overall-purple'),
+  'verified early completion is not relabelled overdue after the planned end date');
 $octoberWindow=OfficeProjectPortfolioGantt::window(['from'=>'2026-10-05','range'=>'4'],$today);
 $pastProgressEndpoint=OfficeProjectPortfolioGantt::renderCompact([
  ['id'=>44,'title'=>'Voortgang voor zichtvenster','status'=>'active','planned_start'=>'2026-01-01','planned_end'=>'2026-12-31',
