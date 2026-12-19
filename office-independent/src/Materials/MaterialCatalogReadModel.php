@@ -56,6 +56,43 @@ final class MaterialCatalogReadModel
         return ['source_sha256'=>$row['source_sha256'],'reviewed_at'=>(string)$row['reviewed_at']];
     }
 
+    /** Exact historical article price that is represented by exactly one row in the reviewed import receipt. */
+    public function reviewedPriceById(int $supplierArticleId,int $priceId,int $importId):?array
+    {
+        if($supplierArticleId<1||$priceId<1||$importId<1)return null;
+        $sql='SELECT sa.id AS supplier_article_id,s.name AS supplier,sa.supplier_article_no AS article_code,
+                a.description,sa.use_unit AS unit,p.id AS price_id,p.catalog_import_id AS import_id,
+                p.net_price,p.currency,p.valid_from,p.valid_until,r.source_sha256,r.reviewed_at,r.reviewed_rows_json
+            FROM '.$this->table('brebo_supplier_article').' sa
+            JOIN '.$this->table('brebo_supplier').' s ON s.id=sa.supplier_id
+            JOIN '.$this->table('brebo_article').' a ON a.id=sa.article_id
+            JOIN '.$this->table('brebo_article_price').' p ON p.supplier_article_id=sa.id
+            JOIN '.$this->table('brebo_catalog_import').' ci ON ci.id=p.catalog_import_id
+            JOIN '.$this->table('brebo_material_import_reviews').' r ON r.catalog_import_id=ci.id
+            WHERE sa.id=? AND p.id=? AND ci.id=? LIMIT 1';
+        $q=$this->db->prepare($sql);$q->execute([$supplierArticleId,$priceId,$importId]);$row=$q->fetch(PDO::FETCH_ASSOC);
+        if(!is_array($row)||($row['currency']??null)!=='EUR'||!is_string($row['unit']??null)||trim($row['unit'])===''
+            ||!is_string($row['net_price']??null)||!preg_match('/^[0-9]{1,15}(?:\\.[0-9]{1,4})?$/D',$row['net_price'])
+            ||bccomp($row['net_price'],'0',4)<=0||!is_string($row['valid_from']??null)
+            ||!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/D',$row['valid_from'])
+            ||!is_string($row['source_sha256']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['source_sha256'])
+            ||(!is_string($row['reviewed_at']??null)&&!is_int($row['reviewed_at']??null))||trim((string)$row['reviewed_at'])==='')return null;
+        try{$reviewed=json_decode((string)$row['reviewed_rows_json'],true,512,JSON_THROW_ON_ERROR);}
+        catch(JsonException){return null;}
+        if(!is_array($reviewed))return null;
+        $matches=array_values(array_filter($reviewed,static fn(mixed $item):bool=>is_array($item)
+            &&($item['article_code']??null)===$row['article_code']
+            &&is_string($item['supplier']??null)&&mb_strtolower(trim($item['supplier']))===mb_strtolower(trim((string)$row['supplier']))
+            &&($item['price_date']??null)===$row['valid_from']&&($item['currency']??null)==='EUR'
+            &&($item['unit']??null)===$row['unit']&&is_string($item['net_price']??null)
+            &&preg_match('/^[0-9]{1,15}(?:\\.[0-9]{1,4})?$/D',$item['net_price'])===1
+            &&bccomp($item['net_price'],(string)$row['net_price'],4)===0));
+        if(count($matches)!==1)return null;
+        unset($row['reviewed_rows_json']);
+        $row['reviewed_at']=(string)$row['reviewed_at'];
+        return $row;
+    }
+
     /** Current reviewed linear stock attributes from the exact selected price receipt. */
     public function currentLinearStock(int $supplierArticleId,int $priceId,string $date):?array
     {
