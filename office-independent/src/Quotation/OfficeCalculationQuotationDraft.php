@@ -435,7 +435,7 @@ final class OfficeCalculationQuotationDraft
             $result=['snapshot'=>$snapshot,'calculation_version'=>(int)$row['calculation_version']];
             $db->commit();
             return $result;
-        } catch (\\Throwable $e) {
+        } catch (\Throwable $e) {
             if ($db->inTransaction()) $db->rollBack();
             throw $e;
         }
