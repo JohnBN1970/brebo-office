@@ -417,7 +417,7 @@ final class OfficeCalcCrmDraftLineRepository
                 ||(int)$source['building_element_revision']!==$line['building_element_revision'])
                 throw new DomainException('De gekoppelde bouwdeelbron is gewijzigd.');
             $details=($row['source_details']??'')===''||$row['source_details']===null?[]:json_decode($row['source_details'],true,64,JSON_THROW_ON_ERROR);
-            if(!is_array($details)||array_diff(array_keys($details),[OfficeCalcLineRules::KEY])!==[]
+            if(!is_array($details)||array_diff(array_keys($details),[OfficeCalcLineRules::KEY,'_office_external_source_v1'])!==[]
                 ||bccomp($line['net_quantity_decimal'],$line['quantity_decimal'],4)!==0)
                 throw new DomainException('De bestaande bron of nettohoeveelheid vraagt afzonderlijke beoordeling.');
             $proposal=OfficeCalcMeasuredConversion::forLine($this->db,$takeoff,$actor,$draft,$line,$basis,true);
