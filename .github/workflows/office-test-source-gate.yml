@@ -122,6 +122,12 @@ jobs:
           php -l office-independent/src/Inzet/OnSiteLocalSpeechClient.php
           php -l office-independent/bin/office-onsite-language-worker.php
           php -l office-independent/tests/OnSiteLocalSpeechClientContractTest.php
+          php -l office-independent/src/Inzet/OnSiteLocalTranslationClient.php
+          grep -Fq 'OnSiteLocalTranslationClient::enabled()' office-independent/bin/office-onsite-language-worker.php
+          grep -Fq '$localTranslation->translate($value,$target,null)' office-independent/bin/office-onsite-language-worker.php
+          grep -Fq '$localTranslation->translate($transcription[\'source_text\'],$target,$detected)' office-independent/bin/office-onsite-language-worker.php
+          ! grep -Fq 'automaticTranslate(' office-independent/bin/office-onsite-language-worker.php
+          ! grep -Fq 'automaticSpeech(' office-independent/bin/office-onsite-language-worker.php
           php office-independent/tests/OnSiteLocalSpeechClientContractTest.php
           python3 -m unittest discover -s office-independent/tests -p 'test_onsite_local_speech_engine.py'
           python3 -m py_compile office-independent/local-services/onsite_speech_engine.py office-independent/local-services/onsite_speech_socket_smoke.py
