@@ -32,7 +32,7 @@ $db->exec("INSERT INTO brebo_supplier_article VALUES(1,1,1,'EPDM-1','m2',1)");
 $db->exec("INSERT INTO brebo_catalog_import VALUES(1,'actief')");
 $materialHash=str_repeat('a',64);
 $review=$db->prepare('INSERT INTO brebo_material_import_reviews VALUES(?,?,?,?,?)');
-$review->execute([1,$materialHash,'2026-12-19 00:00:00','9',json_encode([['supplier'=>'CI Leverancier','article_code'=>'EPDM-1','price_date'=>'2026-01-01','currency'=>'EUR','unit'=>'m2','net_price'=>'12.34']],JSON_THROW_ON_ERROR)]);
+$review->execute([1,$materialHash,'2026-12-19 00:00:00','9',json_encode([['supplier'=>'CI Leverancier','article_code'=>'EPDM-1','description'=>'CI EPDM-materiaal','price_date'=>'2026-01-01','currency'=>'EUR','unit'=>'m2','net_price'=>'12.34']],JSON_THROW_ON_ERROR)]);
 $db->exec("INSERT INTO brebo_article_price VALUES(1,1,1,'12.34','EUR',1,'2026-01-01',NULL)");
 
 putenv('OFFICE_BUILDING_REGISTER_GRANTS_SCHEMA_VERIFIED');
