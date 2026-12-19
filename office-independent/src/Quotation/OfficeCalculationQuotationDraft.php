@@ -471,7 +471,7 @@ final class OfficeCalculationQuotationDraft
             if(isset($snapshot['commercial_breakdown'])) self::assertCommercialSnapshot($db,$row,$snapshot);
             self::assertCostSnapshot($db,$row);
             return true;
-        } catch (\\Throwable $e) {
+        } catch (\Throwable $e) {
             return false;
         }
     }
