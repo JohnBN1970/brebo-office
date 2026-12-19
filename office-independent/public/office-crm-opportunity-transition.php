@@ -64,6 +64,7 @@ if (getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
         $next=array_values(array_intersect(['onhold','won','lost'],\\Brebo\\Office\\Crm\\OfficeCrmFunnel::NEXT[$effective]??[]));
     }
 }
+if (getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')!=='enabled') $next=array_values(array_diff($next,['onhold']));
 $directEnabled=\Brebo\Office\Intake\OfficeMount::isTest()
     && getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_ENABLED')==='enabled'
     && getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_SCHEMA_VERIFIED')==='enabled';
