@@ -73,6 +73,11 @@ $materials=$service->materialSources(1,1,10,'construction','EPDM');
 $check(count($materials)===1 && $materials[0]['unit']==='m2' && $materials[0]['net_price']==='12.34'
     && $materials[0]['valid_from']==='2026-01-01','Only current reviewed EUR material price with exact unit and source receipt is offered.');
 $priceToken=$materials[0]['token'];
+$materialWorkspace=$service->workspace(1,1,['knowledge_project'=>'10','knowledge_domain'=>'construction',
+    'material_browse'=>'1','material_search'=>'EPDM','material_source'=>$priceToken]);
+$check(count($materialWorkspace['material_sources'])===1 && $materialWorkspace['material_selected']['token']===$priceToken,
+    'Authorized workspace exposes only the exact selected reviewed material price.');
+
 $priceDraftId=$service->createMaterialPriceEvidence(1,1,10,'construction',$priceToken);
 $priceDraft=$db->query("SELECT * FROM office_ai_knowledge_revisions WHERE knowledge_id='".$priceDraftId."'")->fetch(PDO::FETCH_ASSOC);
 $priceContent=json_decode($priceDraft['content'],true);
@@ -88,6 +93,10 @@ $reject(fn()=>$service->createMaterialPriceEvidence(1,1,10,'inspection',$priceTo
 $db->exec("DELETE FROM office_module_permissions WHERE operator_id=1 AND module='materials' AND permission='read'");
 $reject(fn()=>$service->materialSources(1,1,10,'construction','EPDM'),'Materials read grant required for source listing.');
 $reject(fn()=>$service->createMaterialPriceEvidence(1,1,10,'construction',$priceToken),'Materials read grant required at evidence creation.');
+$deniedWorkspace=$service->workspace(1,1,['knowledge_project'=>'10','knowledge_domain'=>'construction','material_browse'=>'1']);
+$check($deniedWorkspace['can_read_materials']===false && $deniedWorkspace['material_sources']===[],
+    'Material source picker is hidden when materials.read is revoked.');
+
 $db->exec("INSERT INTO office_module_permissions VALUES(1,'materials','read')");
 $db->exec("INSERT INTO brebo_article_price VALUES(2,1,1,'13.00','EUR',1,'2026-12-19',NULL)");
 $reject(fn()=>$service->createMaterialPriceEvidence(1,1,10,'construction',$priceToken),'Replaced material price ID is rejected as stale.');
