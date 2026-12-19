@@ -85,6 +85,10 @@ $fourYearHtml=OfficeProjectPortfolioGantt::renderCompact([
 checkGantt(str_contains($fourYearHtml,'overall-months-48')&&substr_count($fourYearHtml,'colspan="12"')===4,'four calendar years grouped by month');
 checkGantt(str_contains($fourYearHtml,'2026')&&str_contains($fourYearHtml,'2029')&&str_contains($fourYearHtml,'jan')&&str_contains($fourYearHtml,'dec'),'Dutch monthly labels and four-year range');
 checkGantt(str_contains($fourYearHtml,'<rect x="0" y="9" width="4800" height="14"/>'),'four-year project bar spans full monthly range');
+$pastProjectHtml=OfficeProjectPortfolioGantt::renderCompact([
+ ['id'=>32,'title'=>'Project buiten periode','status'=>'active','planned_start'=>'2025-01-01','planned_end'=>'2025-12-31'],
+],'/office-test',$fourYearWindow);
+checkGantt(str_contains($pastProjectHtml,'Project buiten periode')&&str_contains($pastProjectHtml,'Buiten periode'),'out-of-period project label is independent of today\'s position');
 $capacityFourYear=OfficeProjectPortfolioGantt::window(['range'=>'4y','mode'=>'capacity'],$today);
 checkGantt($capacityFourYear['range']==='13'&&$capacityFourYear['weeks']===13,'weekly planned-hours mode resets from four-year view');
 $compact=OfficeProjectPortfolioGantt::renderCompact([
@@ -125,7 +129,7 @@ $projectStatus=\Brebo\Office\Project\OfficeProjectTrafficLight::assess(['status'
 checkGantt($projectStatus['color']==='green','explicit project-level on-track status remains green');
 $interactive=OfficeProjectPortfolioGantt::renderCompact($projects,'/office-test',$open,null,false,'test-nonce');
 checkGantt(str_contains($interactive,'<script nonce="test-nonce">') && str_contains($interactive,"addEventListener('dblclick'"),'CSP protected row navigation');
-checkGantt(str_contains($interactive,'event.detail === 0') && str_contains($interactive,'event.preventDefault()'),'preserve keyboard row selection');
+checkGantt(str_contains($interactive,'event.detail===0') && str_contains($interactive,'event.preventDefault()'),'preserve keyboard row selection');
 checkGantt(str_contains($interactive,"event.target.closest('a,details,button,input,select,textarea')"),'normal project name and timeline links are not intercepted');
 
 $interactive=OfficeProjectPortfolioGantt::renderCompact($projects,'/office-test',$window,null,false,'fixture-nonce');
