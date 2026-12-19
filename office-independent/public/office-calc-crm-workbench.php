@@ -1264,7 +1264,8 @@ foreach($gridEntries as $gridEntry) {
             if(($externalSource['memo']??'')!=='')$sourceMarkup.='<small class="calc-rule-label">Memo: '.$h((string)$externalSource['memo']).'</small>';
             $rawSource=[];
             foreach(['source_unit'=>'eenheid','source_quantity'=>'aantal','source_price'=>'prijs','source_cost_per_unit'=>'kost/eh','source_norm'=>'norm','source_minutes'=>'minuten'] as $field=>$label){
-                if(($externalSource[$field]??'')!=='')$rawSource[]=$label.': '.$externalSource[$field];
+                $rawValue=(string)($externalSource[$field]??'');
+                if($rawValue!=='')$rawSource[]=$label.': '.($rawValue==='__OFFICE_NULL_REVIEW__'?'NULL':$rawValue);
             }
             if($rawSource!==[])$sourceMarkup.='<small class="calc-rule-label">Oorspronkelijke brondata: '.$h(implode(' · ',$rawSource)).'</small>';
         }
