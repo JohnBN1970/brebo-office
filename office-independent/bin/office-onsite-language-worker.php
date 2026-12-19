@@ -15,10 +15,13 @@ require_once __DIR__.'/../src/Inzet/OnSiteLocalSpeechClient.php';
 require_once __DIR__.'/../src/Inzet/OnSiteLocalTranslationClient.php';
 require_once __DIR__.'/../deployment/vps/OfficeOnSiteAutomaticLanguageSchema.php';
 try{
-    if(!OnSiteAutomaticLanguage::enabled()
-        ||getenv('OFFICE_PUBLIC_HOST')!=='office-test.brebobv.nl'
-        ||(OnSiteLocalSpeechClient::enabled()&&OnSiteLocalSpeechClient::readiness()!=='configured')
-        ||(OnSiteLocalTranslationClient::enabled()!==true&&getenv('OFFICE_TEST_ONSITE_LOCAL_TRANSLATION_ENABLED')==='enabled'))
+    // Do not touch the pending queue until both local engines are configured.
+    $localReady=static fn():bool=>OnSiteAutomaticLanguage::localWorkerCanClaim(
+        OnSiteAutomaticLanguage::enabled(),
+        OnSiteLocalTranslationClient::enabled(),
+        OnSiteLocalSpeechClient::readiness()
+    );
+    if(getenv('OFFICE_PUBLIC_HOST')!=='office-test.brebobv.nl'||!$localReady())
         throw new RuntimeException('worker_not_enabled');
     $dsn=getenv('OFFICE_INTAKE_PDO_DSN');$user=getenv('OFFICE_INTAKE_DB_USER');$pass=getenv('OFFICE_INTAKE_DB_PASSWORD');
     if(!is_string($dsn)||!preg_match('/^mysql:host=(?:localhost|127\.0\.0\.1);(?:port=3306;)?dbname=brebo_office_test;charset=utf8mb4$/D',$dsn)
@@ -33,24 +36,12 @@ try{
     $localSpeech=new OnSiteLocalSpeechClient();
     $localTranslation=new OnSiteLocalTranslationClient();
     $provider=static function(string $kind,string $value,string $target,?string $hint=null)use($localSpeech,$localTranslation):array{
-        if(!OnSiteLocalTranslationClient::enabled()){
-            return [
-                'status'=>'uncertain','source_text'=>$kind==='text'?$value:null,
-                'detected_languages'=>[],'target_language'=>$target,'translated_text'=>null,
-                'human_review_required'=>true,'review_reasons'=>['local_translation_not_ready'],
-            ];
-        }
+        if(!OnSiteLocalTranslationClient::enabled())throw new RuntimeException('local_translation_not_ready');
         if($kind==='text'){
             return $localTranslation->translate($value,$target,null)+['detected_languages'=>[],'human_review_required'=>true,'source_text'=>$value,'target_language'=>$target];
         }
         if($kind==='speech'){
-            if(!OnSiteLocalSpeechClient::enabled()){
-                return [
-                    'status'=>'uncertain','source_text'=>null,'detected_languages'=>[],
-                    'target_language'=>$target,'translated_text'=>null,
-                    'human_review_required'=>true,'review_reasons'=>['local_speech_not_ready'],
-                ];
-            }
+            if(OnSiteLocalSpeechClient::readiness()!=='configured')throw new RuntimeException('local_speech_not_ready');
             $transcription=$localSpeech->transcribe($value);
             $detected=$transcription['detected_languages'][0]??null;
             if(($transcription['status']??null)!=='transcribed'||!is_string($transcription['source_text']??null)
@@ -85,6 +76,7 @@ try{
             'review_reasons'=>['unsupported_job_kind'],
         ];
     };
+    if(!$localReady())throw new RuntimeException('worker_not_enabled');
     $counts=(new OnSiteAutomaticLanguage($db))->work(null,$provider,
         3,static fn(int $id,string $owner):?string=>$bridge->read($id,$owner));
     foreach($counts as $key=>$count)echo 'ONSITE_LANGUAGE_'.strtoupper($key).'='.$count.PHP_EOL;

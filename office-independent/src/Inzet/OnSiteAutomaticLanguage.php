@@ -18,6 +18,11 @@ final class OnSiteAutomaticLanguage
             && OnSiteEmployeeLanguageClient::automaticEnabled()
             && getenv('OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_SCHEMA_VERIFIED')==='enabled';
     }
+    /** A combined worker may claim jobs only when both local engines are ready. */
+    public static function localWorkerCanClaim(bool $automaticEnabled,bool $translationReady,string $speechReadiness): bool {
+        return $automaticEnabled&&$translationReady&&$speechReadiness==='configured';
+    }
+
     private static function personnelEnabled(): bool {
         return getenv('OFFICE_TEST_PERSONNEL_DETAILS_SCHEMA_VERIFIED')==='enabled';
     }
