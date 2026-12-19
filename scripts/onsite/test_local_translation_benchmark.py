@@ -1,7 +1,7 @@
 import unittest
 
 from prepare_translation_benchmark import build_cases
-from run_madlad_local import measurement_signature, number_signature, negation_signature, negations_preserved
+from run_madlad_local import measurement_signature, number_signature, negation_signature, negations_preserved, enforce_input_length, enforce_output_length, TranslationLengthError
 from score_translation_benchmark import chrf, score
 
 
@@ -100,6 +100,15 @@ class LocalTranslationTests(unittest.TestCase):
 
         self.assertNotEqual(measurement_signature("3.5 cm"),
                             measurement_signature("3.5 mm"))
+
+    def test_translation_length_limits_reject_possible_truncation(self):
+        enforce_input_length([0] * 512)
+        with self.assertRaisesRegex(TranslationLengthError, "input_token_limit"):
+            enforce_input_length([0] * 513)
+        enforce_output_length(["x"] * 254)
+        for size in (255, 256):
+            with self.assertRaisesRegex(TranslationLengthError, "output_token_limit"):
+                enforce_output_length(["x"] * size)
 
     def test_negation_signature_detects_instruction_reversal(self):
         self.assertEqual(negation_signature("niet monteren", "nl"), ["not"])

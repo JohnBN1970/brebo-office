@@ -23,13 +23,24 @@ final class OnSiteLocalTranslationClient
             &&is_writable(self::SOCKET);
     }
 
+    /** Convert a supported regional locale into its model language. */
+    public static function modelLanguage(string $locale): ?string
+    {
+        $locale=strtolower($locale);
+        return preg_match('/^(nl|pl|uk|cs|ro|tr|en)(?:-[a-z]{2})?$/D',$locale,$matches)===1
+            ?$matches[1]:null;
+    }
+
     public function translate(string $text,string $target,?string $source=null): array
     {
         if(!self::enabled())throw new RuntimeException('local_translation_disabled');
         if(trim($text)===''||strlen($text)>12000)throw new InvalidArgumentException('local_translation_text_invalid');
-        if(!in_array($target,['nl','pl','uk','cs','ro','tr','en'],true)
-            ||($source!==null&&!in_array($source,['nl','pl','uk','cs','ro','tr','en'],true))
-            ||$source===$target)throw new InvalidArgumentException('local_translation_language_invalid');
+        $requestedTarget=$target;
+        $target=self::modelLanguage($target);
+        $sourceModel=$source===null?null:self::modelLanguage($source);
+        if($target===null||($source!==null&&$sourceModel===null)||$sourceModel===$target)
+            throw new InvalidArgumentException('local_translation_language_invalid');
+        $source=$sourceModel;
         $secret=@file_get_contents(self::SECRET);
         if(!is_string($secret)||strlen(trim($secret))<32)throw new RuntimeException('local_translation_secret_unavailable');
         $secret=trim($secret);
@@ -72,7 +83,7 @@ final class OnSiteLocalTranslationClient
             ||!is_string($result['translated_text']??null)
             ||trim($result['translated_text'])===''){
             return [
-                'status'=>'uncertain','source_text'=>$text,'target_language'=>$target,
+                'status'=>'uncertain','source_text'=>$text,'target_language'=>$requestedTarget,
                 'translated_text'=>null,'human_review_required'=>true,
                 'review_reasons'=>is_array($result['review_reasons']??null)
                     ?$result['review_reasons']:['local_translation_uncertain'],
@@ -80,7 +91,7 @@ final class OnSiteLocalTranslationClient
         }
         return [
             'status'=>'translated','source_text'=>$text,'source_language'=>$source,'detected_languages'=>[],
-            'target_language'=>$target,'translated_text'=>$result['translated_text'],
+            'target_language'=>$requestedTarget,'translated_text'=>$result['translated_text'],
             'human_review_required'=>true,'review_reasons'=>[],
             'numbers_preserved'=>true,'measurements_preserved'=>true,'negations_preserved'=>true,
             'model_sha256'=>$result['model_sha256']??null,

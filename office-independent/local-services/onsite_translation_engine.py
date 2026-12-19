@@ -103,6 +103,26 @@ def negations_preserved(source, translated, source_language, target_language):
         return not target and not any(negation_signature(source, lang) for lang in NEGATION_WORDS)
     return negation_signature(source, source_language) == target
 
+MAX_INPUT_TOKENS = 512
+MAX_OUTPUT_TOKENS = 256
+
+
+class TranslationLengthError(ValueError):
+    pass
+
+
+def enforce_input_length(tokens):
+    if len(tokens) > MAX_INPUT_TOKENS:
+        raise TranslationLengthError("input_token_limit")
+
+
+def enforce_output_length(tokens):
+    # The decoder may omit its end token from the returned hypothesis.
+    # Near the limit, fail conservatively rather than publish partial text.
+    if len(tokens) >= MAX_OUTPUT_TOKENS - 1:
+        raise TranslationLengthError("output_token_limit")
+
+
 class LocalTranslator:
     def __init__(self, model_dir, threads):
         model = Path(model_dir).resolve(strict=True)
@@ -134,9 +154,12 @@ class LocalTranslator:
     def translate(self, text, target):
         prompt = f"<2{target}> {text}"
         ids = self.tokenizer.encode(prompt, add_special_tokens=True)
+        enforce_input_length(ids)
         tokens = self.tokenizer.convert_ids_to_tokens(ids)
         result = self.translator.translate_batch(
-            [tokens], beam_size=2, max_decoding_length=256)[0]
+            [tokens], beam_size=2, max_input_length=MAX_INPUT_TOKENS,
+            max_decoding_length=MAX_OUTPUT_TOKENS)[0]
+        enforce_output_length(result.hypotheses[0])
         output_ids = self.tokenizer.convert_tokens_to_ids(result.hypotheses[0])
         return self.tokenizer.decode(output_ids, skip_special_tokens=True).strip()
 
@@ -216,6 +239,8 @@ class RequestServer:
             })
         except PermissionError:
             self._send(conn, {"status": "uncertain", "human_review_required": True, "review_reasons": ["authentication_failed"]})
+        except TranslationLengthError as error:
+            self._send(conn, {"status": "uncertain", "human_review_required": True, "review_reasons": [str(error)]})
         except (ValueError, KeyError, json.JSONDecodeError, UnicodeDecodeError):
             self._send(conn, {"status": "uncertain", "human_review_required": True, "review_reasons": ["invalid_request"]})
         except Exception:

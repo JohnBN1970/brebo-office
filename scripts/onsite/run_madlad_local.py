@@ -87,6 +87,26 @@ def measurement_signature(text):
     return result
 
 
+MAX_INPUT_TOKENS = 512
+MAX_OUTPUT_TOKENS = 256
+
+
+class TranslationLengthError(ValueError):
+    pass
+
+
+def enforce_input_length(tokens):
+    if len(tokens) > MAX_INPUT_TOKENS:
+        raise TranslationLengthError("input_token_limit")
+
+
+def enforce_output_length(tokens):
+    # The decoder may omit its end token from the returned hypothesis.
+    # Near the limit, fail conservatively rather than publish partial text.
+    if len(tokens) >= MAX_OUTPUT_TOKENS - 1:
+        raise TranslationLengthError("output_token_limit")
+
+
 def load_model_hash(model_dir):
     digest = hashlib.sha256()
     files = sorted(model_dir.glob("*.bin"))
@@ -139,10 +159,13 @@ def run(manifest, model_dir, output, threads=2, beam_size=2, limit=None):
                 raise ValueError("Identity translation is not a benchmark case")
             prompt = f'<2{row["target_language"]}> {row["source_text"]}'
             input_ids = tokenizer.encode(prompt, add_special_tokens=True)
+            enforce_input_length(input_ids)
             input_tokens = tokenizer.convert_ids_to_tokens(input_ids)
             started = time.monotonic()
             result = translator.translate_batch(
-                [input_tokens], beam_size=beam_size, max_decoding_length=256)[0]
+                [input_tokens], beam_size=beam_size, max_input_length=MAX_INPUT_TOKENS,
+                max_decoding_length=MAX_OUTPUT_TOKENS)[0]
+            enforce_output_length(result.hypotheses[0])
             elapsed = time.monotonic() - started
             output_tokens = result.hypotheses[0]
             output_ids = tokenizer.convert_tokens_to_ids(output_tokens)

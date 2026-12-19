@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "local-services"))
 
 from onsite_translation_engine import (
-    RequestServer, measurement_signature, number_signature, negation_signature, negations_preserved
+    RequestServer, measurement_signature, number_signature, negation_signature, negations_preserved, enforce_input_length, enforce_output_length, TranslationLengthError
 )
 
 
@@ -98,6 +98,15 @@ class LocalTranslationServiceTests(unittest.TestCase):
             measurement_signature("1200 mm"),
             measurement_signature("1200 cm")
         )
+
+    def test_translation_length_limits_reject_possible_truncation(self):
+        enforce_input_length([0] * 512)
+        with self.assertRaisesRegex(TranslationLengthError, "input_token_limit"):
+            enforce_input_length([0] * 513)
+        enforce_output_length(["x"] * 254)
+        for size in (255, 256):
+            with self.assertRaisesRegex(TranslationLengthError, "output_token_limit"):
+                enforce_output_length(["x"] * size)
 
     def test_negation_preservation_is_language_aware(self):
         self.assertEqual(negation_signature("niet plaatsen", "nl"), ["not"])

@@ -116,7 +116,7 @@ final class OnSiteLocalSpeechClient
 
     /** A validated transcript in the requested language does not need translation. */
     public static function translateDetectedTranscript(string $text,string $detected,string $target,callable $translate): array {
-        if($detected!==$target)return $translate($text,$target,$detected);
+        if($detected!==OnSiteLocalTranslationClient::modelLanguage($target))return $translate($text,$target,$detected);
         $hasText=trim($text)!=='';
         return [
             'status'=>$hasText?'translated':'uncertain',
