@@ -91,6 +91,20 @@ NEGATION_RE = re.compile("|".join(f"(?:{pattern})" for pattern in NEGATION_PATTE
 def negation_signature(text):
     return [match.group().casefold() for match in NEGATION_RE.finditer(text)]
 
+NEGATION_PATTERNS = (
+    r"\bnot\b", r"\bno\b", r"\bnever\b", r"\bwithout\b",
+    r"\bniet\b", r"\bgeen\b", r"\bnooit\b", r"\bzonder\b",
+    r"\bnie\b", r"\bnigdy\b", r"\bżaden\b", r"\bżadna\b", r"\bżadne\b",
+    r"\bне\b", r"\bні\b", r"\bніколи\b", r"\bжоден\b", r"\bжодна\b",
+    r"\bne\b", r"\bnikdy\b", r"\bžádný\b", r"\bžádná\b",
+    r"\bnu\b", r"\bniciodată\b", r"\bniciun\b", r"\bnicio\b",
+    r"\bdeğil\b", r"\byok\b", r"\basla\b",
+)
+NEGATION_RE = re.compile("|".join(f"(?:{pattern})" for pattern in NEGATION_PATTERNS), re.I)
+
+def negation_signature(text):
+    return [match.group().casefold() for match in NEGATION_RE.finditer(text)]
+
 class LocalTranslator:
     def __init__(self, model_dir, threads):
         model = Path(model_dir).resolve(strict=True)
@@ -196,8 +210,9 @@ class RequestServer:
                 "source_language": request.get("source_language"),
                 "target_language": request["target_language"],
                 "numbers_preserved": numbers_ok, "measurements_preserved": measures_ok,
-                "human_review_required": not (numbers_ok and measures_ok),
-                "review_reasons": [] if numbers_ok and measures_ok else ["measurement_or_number_mismatch"],
+                "negations_preserved": negations_ok,
+                "human_review_required": not (numbers_ok and measures_ok and negations_ok),
+                "review_reasons": [reason for failed, reason in ((not numbers_ok, "number_mismatch"), (not measures_ok, "measurement_mismatch"), (not negations_ok, "negation_mismatch")) if failed],
                 "model_sha256": self.translator.model_hash,
                 "model_revision": self.translator.model_source.get("revision"),
             })
