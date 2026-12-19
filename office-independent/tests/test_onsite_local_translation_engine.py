@@ -163,6 +163,7 @@ class LocalTranslationServiceTests(unittest.TestCase):
             request = self.request(text="dziesięć paneli", target="nl", source="pl")
             client.sendall(json.dumps(request).encode("utf-8") + b"\\n")
             client.shutdown(socket.SHUT_WR)
+            self.assertTrue(self.server.capacity.acquire(blocking=False))
             self.server._handle(server_conn)
             response = json.loads(client.recv(8192).decode("utf-8"))
             self.assertFalse(response["numbers_preserved"])
