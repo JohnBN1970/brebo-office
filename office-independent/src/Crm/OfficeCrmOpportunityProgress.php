@@ -7,7 +7,7 @@ use PDO;
 /** Derives the visible Deal phase from its latest real calculation and quotation artifacts. */
 final class OfficeCrmOpportunityProgress
 {
-    public static function enrich(PDO $db,array $items): array
+    public static function enrich(PDO $db,array $items,int $actorId=0): array
     {
         $ids=[];
         foreach($items as $item){$id=filter_var($item['id']??null,FILTER_VALIDATE_INT);if($id!==false&&$id>0)$ids[]=(int)$id;}
@@ -39,6 +39,16 @@ final class OfficeCrmOpportunityProgress
                 $item['workflow_quotation_id']=$map[$id]['quotation_id'];
                 $item['workflow_calc_revision']=$map[$id]['calc_revision'];
                 $item['workflow_resume_stage']=$map[$id]['resume_stage']??$map[$id]['stage'];
+                if ($actorId>0 && !empty($map[$id]['quotation_id']) && !empty($map[$id]['quotation_version'])) {
+                    require_once __DIR__.'/../Quotation/OfficeCalculationQuotationDraft.php';
+                    $current=\\Brebo\\Office\\Quotation\\OfficeCalculationQuotationDraft::sourceIsCurrentForProgress(
+                        $db,$id,(int)$map[$id]['quotation_id'],(int)$map[$id]['quotation_version'],$actorId);
+                    if (!$current) {
+                        $item['workflow_status']=$map[$id]['stage']==='negotiation'
+                            ? 'Onderhandeling · calculatie/offerte gewijzigd; herziening vereist'
+                            : 'Offertefase · calculatie/offerte gewijzigd; herziening nodig';
+                    }
+                }
             }
         }
         unset($item);
