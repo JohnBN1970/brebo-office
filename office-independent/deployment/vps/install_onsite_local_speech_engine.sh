@@ -20,10 +20,6 @@ for bin in realpath sha256sum find cp install python3 systemctl systemd-run open
   command -v "$bin" >/dev/null || { echo "Missing required command: $bin"; exit 2; }
 done
 
-TURBO="$(realpath -e -- "$1")"
-LARGE="$(realpath -e -- "$2")"
-SOURCE_VENV="$(realpath -e -- "$3")"
-FIXTURES="$(realpath -e -- "$4")"
 GROUP=brebo-office-test-language
 SERVICE_USER=brebo-office-test-speech
 APP=/opt/brebo-office-test-onsite-speech
@@ -71,6 +67,10 @@ if [[ "$MODE" == smoke ]]; then
   echo "LOCAL_SYNTHETIC_SOCKET_SMOKE=PASS"
   exit 0
 fi
+TURBO="$(realpath -e -- "$1")"
+LARGE="$(realpath -e -- "$2")"
+SOURCE_VENV="$(realpath -e -- "$3")"
+FIXTURES="$(realpath -e -- "$4")"
 if ! id "$SERVICE_USER" >/dev/null 2>&1; then
   useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --gid "$GROUP" "$SERVICE_USER"
 fi
