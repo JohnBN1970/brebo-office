@@ -11,7 +11,7 @@ final class OfficeAiKnowledgeSourceValidator
 {
     private ?\Brebo\Office\Maintenance\OfficeMaintenanceKnowledge $maintenance = null;
 
-    public function __construct(private readonly PDO $db) {}
+    public function __construct(private readonly PDO $db,private readonly ?PDO $catalogDb=null) {}
 
     public function __invoke(string $actor,string $type,string $scope,string $domain,array $row):bool
     {
@@ -29,7 +29,7 @@ final class OfficeAiKnowledgeSourceValidator
         try{
             if($this->maintenance===null){
                 require_once dirname(__DIR__).'/Maintenance/OfficeMaintenanceKnowledge.php';
-                $this->maintenance=new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($this->db);
+                $this->maintenance=new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($this->db,$this->catalogDb);
             }
             return $this->maintenance->isKnowledgeEvidenceReadable($actor,$type,$scope,$domain,$row);
         }catch(Throwable){return false;}
