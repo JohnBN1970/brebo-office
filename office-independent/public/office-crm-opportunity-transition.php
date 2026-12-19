@@ -85,7 +85,7 @@ if ($method==='POST') {
     if ($action==='preview_quotation_pdf') {
         $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
         $fetchSite=(string)($_SERVER['HTTP_SEC_FETCH_SITE']??'');
-        if (!$operator->canEditCrm || !\Brebo\\Office\\Intake\\OfficeMount::isTest()
+        if (!$operator->canEditCrm || !\Brebo\Office\\Intake\OfficeMount::isTest()
             || $item['status']!=='open' || !in_array($item['stage'],['proposal','negotiation'],true)
             || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
             || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled'
@@ -98,7 +98,7 @@ if ($method==='POST') {
         if (!is_int($quotationId)||!is_int($quotationVersion)) {http_response_code(400);exit('Ongeldige offerteversie.');}
         try {
             require_once dirname(__DIR__).'/src/Quotation/OfficeIssuedQuotationPdf.php';
-            $bytes=\Brebo\\Office\\Quotation\\OfficeIssuedQuotationPdf::previewDraft(
+            $bytes=\Brebo\Office\\Quotation\OfficeIssuedQuotationPdf::previewDraft(
                 $db,$id,$quotationId,$quotationVersion,(int)$operator->operatorId);
             header('Content-Type: application/pdf');
             header('Content-Disposition: inline; filename="offerte-concept-deal-'.$id.'-v'.$quotationVersion.'.pdf"');
