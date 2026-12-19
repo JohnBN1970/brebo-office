@@ -169,13 +169,7 @@ class RequestServer:
             if not isinstance(request, dict):
                 raise ValueError("invalid_request")
             self._auth(request)
-            if not self.capacity.acquire(blocking=False):
-                self._send(conn, {"status": "busy", "human_review_required": True})
-                return
-            try:
-                translated = self.translator.translate(request["source_text"], request["target_language"])
-            finally:
-                self.capacity.release()
+            translated = self.translator.translate(request["source_text"], request["target_language"])
             source = request["source_text"]
             numbers_ok = number_signature(source) == number_signature(translated)
             measures_ok = measurement_signature(source) == measurement_signature(translated)
@@ -199,6 +193,7 @@ class RequestServer:
             self._send(conn, {"status": "uncertain", "human_review_required": True, "review_reasons": ["local_translation_unavailable"]})
         finally:
             conn.close()
+            self.capacity.release()
 
     @staticmethod
     def _send(conn, payload):
@@ -227,6 +222,11 @@ class RequestServer:
                 try:
                     conn, _ = server.accept()
                 except socket.timeout:
+                    continue
+                if not self.capacity.acquire(blocking=False):
+                    self._send(conn, {"status": "busy", "human_review_required": True,
+                                      "review_reasons": ["local_translation_queue_full"]})
+                    conn.close()
                     continue
                 pool.submit(self._handle, conn)
         finally:
