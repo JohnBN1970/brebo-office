@@ -233,7 +233,8 @@ final class OfficeMaintenanceKnowledge
         if(($e['valid_until']??null)!==($source['valid_until']??null))return null;
         $expected='office:material-price:article:'.$source['supplier_article_id'].':price:'.$source['price_id']
             .':import:'.$source['import_id'].':sha256:'.$source['source_sha256'];
-        if(!is_string($row['source_reference']??null)||!hash_equals($expected,$row['source_reference']))return null;
+        $reference=$row['source_reference']??$row['source']??null;
+        if(!is_string($reference)||!hash_equals($expected,$reference))return null;
         return $e;
     }
 
