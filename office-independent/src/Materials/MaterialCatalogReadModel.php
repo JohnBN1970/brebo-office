@@ -82,6 +82,7 @@ final class MaterialCatalogReadModel
         if(!is_array($reviewed))return null;
         $matches=array_values(array_filter($reviewed,static fn(mixed $item):bool=>is_array($item)
             &&($item['article_code']??null)===$row['article_code']
+            &&($item['description']??null)===$row['description']
             &&is_string($item['supplier']??null)&&mb_strtolower(trim($item['supplier']))===mb_strtolower(trim((string)$row['supplier']))
             &&($item['price_date']??null)===$row['valid_from']&&($item['currency']??null)==='EUR'
             &&($item['unit']??null)===$row['unit']&&is_string($item['net_price']??null)
