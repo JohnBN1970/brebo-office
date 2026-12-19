@@ -131,7 +131,7 @@ try{
     foreach(array_keys($revision) as $key)if(str_starts_with($key,'knowledge_rule['))unset($revision[$key]);
     $fields=['title'=>'CI onderhoud revisie 3','source'=>'CI nieuwe bron revisie','classification'=>'CI-1','material'=>'CI hout',
         'description'=>'CI herzien schilderwerk','unit'=>'m2','kind'=>'preventief','defect_code'=>'','cycle_years'=>'7',
-        'cycle_basis'=>'maintenance','building_year_fallback'=>'0','unit_cost_euros'=>'234,56','price_year'=>'2026'];
+        'cycle_basis'=>'maintenance','building_year_fallback'=>'0','unit_cost_euros'=>'234,56','price_year'=>'2026','price_kind'=>'estimate'];
     $revise=$revision+['knowledge_rule'=>$fields];
     [$status,$html]=$request(702,$url);
     $check($status===200&&$form($html,'revise')===[],'Reviewer cannot edit without create grant');
