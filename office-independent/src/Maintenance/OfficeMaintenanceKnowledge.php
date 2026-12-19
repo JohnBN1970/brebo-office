@@ -106,7 +106,7 @@ final class OfficeMaintenanceKnowledge
             throw new DomainException('Geen leesrecht op de beoordeelde materialenprijslijst.');
         if(!preg_match('/^([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):([a-f0-9]{64})$/D',$token,$m))
             throw new DomainException('Ongeldige materiaalprijsbron.');
-        $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->materialCatalogDatabase());
+        $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->materialCatalogDatabase(),(string)(getenv('OFFICE_MATERIALS_CANONICAL_TABLE_PREFIX')?:''));
         $row=$reader->reviewedPriceById((int)$m[1],(int)$m[2],(int)$m[3]);
         $current=$reader->currentArticle((int)$m[1],gmdate('Y-m-d'));
         if(!is_array($row)||!is_array($current)||(int)$current['price_id']!==(int)$m[2]
@@ -127,7 +127,7 @@ final class OfficeMaintenanceKnowledge
         $this->authorize($actor,$building,$project,$domain);
         if(!(new \Brebo\Office\Materials\OfficeMaterialAccess($this->db))->allows((string)$actor,'read'))
             throw new DomainException('Geen leesrecht op de beoordeelde materialenprijslijst.');
-        $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->materialCatalogDatabase());
+        $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->materialCatalogDatabase(),(string)(getenv('OFFICE_MATERIALS_CANONICAL_TABLE_PREFIX')?:''));
         $result=[];$seen=[];
         for($page=0;$page<20&&count($result)<50;$page++){
             $candidates=$reader->search($search,null,gmdate('Y-m-d'),$page,true);
@@ -223,7 +223,7 @@ final class OfficeMaintenanceKnowledge
             ||!is_int($e['price_id']??null)||$e['price_id']<1
             ||!is_int($e['import_id']??null)||$e['import_id']<1)return null;
         try{
-            $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->materialCatalogDatabase());
+            $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->materialCatalogDatabase(),(string)(getenv('OFFICE_MATERIALS_CANONICAL_TABLE_PREFIX')?:''));
             $source=$reader->reviewedPriceById((int)($e['supplier_article_id']??0),(int)($e['price_id']??0),(int)($e['import_id']??0));
         }catch(\Throwable){return null;}
         if(!is_array($source))return null;
