@@ -47,7 +47,7 @@ $id=str_repeat('a',32);$draft=str_repeat('b',32);$withdrawn=str_repeat('c',32);$
 $make($id,1,'10','inspection');$make($draft,1,'10','inspection');$make($draft,2,'10','inspection','draft');
 $make($withdrawn,1,'10','inspection','withdrawn');$make($corrupt,1,'10','inspection','approved',false);
 $make($other,1,'20','inspection');$make($construction,1,'10','construction');$make($self,1,'10','inspection','approved',true,'8');
-$service=new OfficeMaintenanceKnowledge($db);$n=0;
+$service=new OfficeMaintenanceKnowledge($db,$db);$n=0;
 $check=static function(bool $ok,string $label)use(&$n):void{++$n;if(!$ok)throw new RuntimeException($label);};
 $reject=static function(callable $fn,string $label)use($check):void{try{$fn();}catch(DomainException|RuntimeException $e){$check(true,$label);return;}throw new RuntimeException('Expected rejection: '.$label);};
 $catalogue=$service->catalogue(1,1,10,'inspection');
