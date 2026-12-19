@@ -156,11 +156,6 @@ putenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED=disabled');
 $disabledProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
 if($disabledProjection[0]['planning_source']!=='legacy')throw new RuntimeException('WBS planning bypassed feature gate');
 putenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED=enabled');
-$db->exec('CREATE TABLE office_project_plan_events (
- id INTEGER PRIMARY KEY, project_id INTEGER, activity_id INTEGER,
- revision_before INTEGER, revision_after INTEGER, actor_user_id INTEGER,
- event_type TEXT, before_json TEXT NOT NULL, after_json TEXT NOT NULL
-)');
 $db->exec("INSERT INTO information_schema.TABLES VALUES ('office_fixture','office_project_plan_events')");
 $observed=(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d H:i:s');
 $db->exec("UPDATE office_project_plan_activities SET status='done',revision=4,starts_at='2027-01-04 08:00:00',ends_at='2027-01-04 12:00:00',planned_minutes=240 WHERE id=1");
