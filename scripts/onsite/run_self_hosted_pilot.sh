@@ -29,15 +29,22 @@ echo "PREFLIGHT CPU=$(nproc) AVAILABLE_RAM_KIB=$RAM FREE_DISK_KIB=$DISK"
 python3 - "$SYNTH" "$HUMAN" <<'PY'
 import json
 import sys
+from collections import Counter
 from pathlib import Path
+languages = {"nl", "pl", "uk", "cs", "ro", "tr", "en"}
 synthetic = json.loads((Path(sys.argv[1]) / "manifest.json").read_text())
 if not synthetic or not all(r.get("synthetic") is True for r in synthetic):
     raise SystemExit("Synthetic fixture provenance missing")
+if set(r["language"] for r in synthetic) != languages:
+    raise SystemExit("Synthetic benchmark must cover all seven languages")
 if sys.argv[2] != "-":
     human = json.loads((Path(sys.argv[2]) / "manifest.json").read_text())
     if not human or not all(r.get("source") == "https://huggingface.co/datasets/google/fleurs"
                            and r.get("license") == "CC BY 4.0" for r in human):
         raise SystemExit("Public FLEURS fixture provenance missing")
+    counts = Counter(r["language"] for r in human)
+    if set(counts) != languages or any(count < 10 for count in counts.values()):
+        raise SystemExit("FLEURS pilot needs at least ten recordings per language")
 PY
 
 mkdir -- "$OUT"
