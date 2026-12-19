@@ -362,8 +362,8 @@ def serve(socket_path: Path, engine: ModelRegistry, secret: bytes, queue_size: i
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--socket", type=Path, default=Path("/run/brebo-office-test-onsite-speech/engine.sock"))
-    parser.add_argument("--turbo-model", type=Path, default=Path("/var/lib/brebo/office-test-onsite-speech/models/turbo"))
-    parser.add_argument("--large-model", type=Path, default=Path("/var/lib/brebo/office-test-onsite-speech/models/large-v3"))
+    parser.add_argument("--turbo-model", type=Path, default=Path(os.environ.get("ONSITE_LOCAL_SPEECH_TURBO_MODEL", "/var/lib/brebo/office-test-onsite-speech/models/turbo")))
+    parser.add_argument("--large-model", type=Path, default=Path(os.environ.get("ONSITE_LOCAL_SPEECH_LARGE_MODEL", "/var/lib/brebo/office-test-onsite-speech/models/large-v3")))
     args = parser.parse_args()
     secret_text = os.environ.get("ONSITE_LOCAL_SPEECH_HMAC_SECRET", "")
     if not re.fullmatch(r"[a-f0-9]{64}", secret_text):
