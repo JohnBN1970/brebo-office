@@ -277,8 +277,14 @@ final class OfficeMaintenanceKnowledge
     public function isKnowledgeEvidenceReadable(string $actor,string $type,string $scope,string $domain,array $row):bool
     {
         if($type!=='project'||!preg_match('/^[1-9][0-9]{0,18}$/D',$scope)||(string)(int)$scope!==$scope)return false;
-        try{$content=json_decode((string)($row['content']??''),true,64,JSON_THROW_ON_ERROR);}catch(\JsonException){return true;}
-        if(!is_array($content))return true;
+        $raw=(string)($row['content']??'');
+        if(!is_string($row['content_sha256']??null)||!hash_equals($row['content_sha256'],hash('sha256',$raw)))return false;
+        $reference=$row['source_reference']??$row['source']??'';
+        $reservedSource=is_string($reference)&&(str_starts_with($reference,'office:material-price:')
+            ||str_starts_with($reference,'office:calc-approved-recipe:'));
+        try{$content=json_decode($raw,true,64,JSON_THROW_ON_ERROR);}catch(\JsonException){return !$reservedSource;}
+        if(!is_array($content))return !$reservedSource;
+        if(!in_array(($content['schema']??null),['mjop_price_evidence_v1','mjop_calc_recipe_evidence_v1'],true))return !$reservedSource;
         if(($content['schema']??null)==='mjop_price_evidence_v1'){
             try{return $this->verifiedPriceEvidence($row)!==null;}catch(\Throwable){return false;}
         }
