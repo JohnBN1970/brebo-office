@@ -470,7 +470,6 @@ final class OfficeCalculationQuotationDraft
                 JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=b.opportunity_id AND d.project_id IS NULL
                 JOIN calculations c ON c.office_calculation_id=d.calculation_id AND c.office_project_id IS NULL
                 JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.version_no=b.calculation_version AND cv.status<>'external_history'
-                JOIN office_operator_accounts a ON a.id=? AND a.active=1 AND a.can_edit_crm=1
                 WHERE q.id=? AND q.opportunity_id=? AND q.version=?
                   AND q.status IN ('draft','approved','sent','accepted','rejected','withdrawn')");
             $q->execute([$quotationId,$dealId,$version]);
