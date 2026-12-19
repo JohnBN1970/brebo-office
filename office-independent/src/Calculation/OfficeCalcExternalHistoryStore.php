@@ -656,7 +656,7 @@ SQL;
                 'Deze .calc-bron is al gekoppeld aan een andere Office-calculatie. Koppel de bestaande calculatie; maak geen duplicaat.');
 
             $q=$this->db->prepare('SELECT s.version_id,s.source_sha256,s.modified_at_utc,s.modified_origin,
-                       s.calculation_id,s.commercial_json,s.commercial_sha256,s.source_manifest_sha256,s.review_sha256,v.calculation_id AS native_id,v.status
+                       s.calculation_id,s.mapping_version,s.commercial_json,s.commercial_sha256,s.source_manifest_sha256,s.review_sha256,v.calculation_id AS native_id,v.status
                 FROM office_calc_external_version_sources s JOIN calculation_versions v ON v.id=s.version_id
                 WHERE s.calculation_id=?'.$lock);
             $q->execute([$native]);
