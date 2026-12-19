@@ -7,11 +7,9 @@ passed to the model.
 import argparse
 import hashlib
 import json
-import math
 import re
 import statistics
 import time
-from collections import Counter
 from importlib.metadata import version
 from pathlib import Path
 
@@ -21,6 +19,39 @@ NUMBER_RE = re.compile(r"(?<!\d)\d+(?:[.,]\d+)?(?!\d)")
 
 def number_signature(text):
     return NUMBER_RE.findall(text)
+
+
+UNIT_RULES = [
+    ("mm2", r"mm(?:²|2)|мм(?:²|2)?|millimeters?\s*(?:square|squared)|millimetres?\s*(?:square|squared)"),
+    ("cm2", r"cm(?:²|2)|сm(?:²|2)?|centimeters?\s*(?:square|squared)|centimetres?\s*(?:square|squared)"),
+    ("m2", r"m(?:²|2)|meters?\s*(?:square|squared)|metres?\s*(?:square|squared)"),
+    ("mm", r"mm|мм|millimeters?|millimetres?|milimeters?|milimetres?|milimetr(?:y|ów|ow)?|milimetro(?:s)?|milímetros?|milimetri|міліметр\w*|миллиметр\w*"),
+    ("cm", r"cm|centimeters?|centimetres?|centymetr(?:y|ów|ow)?|centimetro(?:s)?|centímetros?|centimetri|сантиметр\w*"),
+    ("kg", r"kg|кг|kilograms?|kilogram(?:y|ów|ow)?|кілограми|килограмм\w*"),
+    ("g", r"g|г|grams?|gram(?:y|ów|ow)?|gramos?"),
+    ("m", r"m|meters?|metres?|metr(?:y|ów|ow)?|метр\w*|метри|metri"),
+    ("l", r"l|л|lit(?:er|ers|re|res)|litro(?:s)?|litry|літр\w*"),
+    ("%", r"%|percent(?:age)?|procent(?:y|ów|ow)?|відсот\w*|процент\w*"),
+]
+UNIT_PATTERN = re.compile(
+    r"(?<!\d)(?P<number>\d+(?:[.,]\d+)?)(?:\s*)(?P<unit>" +
+    "|".join(f"(?:{pattern})" for _, pattern in UNIT_RULES) +
+    r")(?![\w])", re.IGNORECASE
+)
+
+
+def measurement_signature(text):
+    result = []
+    for match in UNIT_PATTERN.finditer(text):
+        raw_unit = match.group("unit").casefold()
+        canonical = None
+        for name, pattern in UNIT_RULES:
+            if re.fullmatch(pattern, raw_unit, re.IGNORECASE):
+                canonical = name
+                break
+        if canonical is not None:
+            result.append((match.group("number"), canonical))
+    return result
 
 
 def load_model_hash(model_dir):
@@ -92,6 +123,9 @@ def run(manifest, model_dir, output, threads=2, beam_size=2, limit=None):
                 "source_numbers": number_signature(row["source_text"]),
                 "translated_numbers": number_signature(translated),
                 "numbers_preserved": number_signature(row["source_text"]) == number_signature(translated),
+                "source_measurements": measurement_signature(row["source_text"]),
+                "translated_measurements": measurement_signature(translated),
+                "measurements_preserved": measurement_signature(row["source_text"]) == measurement_signature(translated),
                 "model_sha256": model_hash,
                 "model_repo": source["repo"],
                 "model_revision": source["revision"],
@@ -121,6 +155,7 @@ def run(manifest, model_dir, output, threads=2, beam_size=2, limit=None):
         "median_latency_seconds": statistics.median(latencies),
         "p95_latency_seconds": latencies[(95 * len(latencies) + 99) // 100 - 1],
         "number_preservation_rate": sum(x["numbers_preserved"] for x in predictions) / len(predictions),
+        "measurement_preservation_rate": sum(x["measurements_preserved"] for x in predictions) / len(predictions),
     }
     summary_path = output.with_suffix(output.suffix + ".summary.json")
     with summary_path.open("x", encoding="utf-8") as stream:
