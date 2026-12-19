@@ -6,6 +6,9 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "local-services"))
 
 from onsite_translation_engine import (
     RequestServer, measurement_signature, number_signature
