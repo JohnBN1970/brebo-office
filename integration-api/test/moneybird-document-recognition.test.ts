@@ -18,6 +18,10 @@ describe("Moneybird document-recognition adapter", () => {
     const reference = "CCDOC-" + input.source_sha256;
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json({ id: "123", reference, state: "new", attachments: [] }, { status: 201 }))
       .mockResolvedValueOnce(Response.json({ id: "44" }))
       .mockResolvedValueOnce(Response.json({
