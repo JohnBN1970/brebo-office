@@ -128,6 +128,10 @@ class LocalTranslationServiceTests(unittest.TestCase):
 
     def test_negation_preservation_is_language_aware(self):
         self.assertEqual(negation_signature("niet plaatsen", "nl"), ["not"])
+        self.assertTrue(negations_preserved("niemand kan een leugen herkennen", "nikt nie może rozpoznać kłamstwa", "nl", "pl"))
+        self.assertTrue(negations_preserved("niemand kan een leugen herkennen", "ніхто не може розпізнати брехню", "nl", "uk"))
+        self.assertTrue(negations_preserved("niemand kan een leugen herkennen", "nimeni nu poate recunoaște o minciună", "nl", "ro"))
+        self.assertTrue(negations_preserved("niemand kan een leugen herkennen", "no one can recognize a lie", "nl", "en"))
         self.assertTrue(negations_preserved("do not install", "niet plaatsen", "en", "nl"))
         self.assertTrue(negations_preserved("nie montować", "niet monteren", "pl", "nl"))
         self.assertFalse(negations_preserved("nie montować", "monteren", "pl", "nl"))
