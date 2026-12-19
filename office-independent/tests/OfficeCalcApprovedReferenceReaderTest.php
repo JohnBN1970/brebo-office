@@ -196,6 +196,21 @@ $db->prepare('INSERT INTO office_calc_crm_acceptance_transfers VALUES(?,?,?,?)')
 $restoredCatalogue=$calcKnowledge->catalogue(12,1,901,'construction');
 $expect(count(array_filter($restoredCatalogue,static fn(array $row):bool=>$row['id']===$calcEvidenceId))===1,
     'Restoring the exact verified transfer restores the historical evidence without changing it.');
+$sharedAccess=new \Brebo\Office\Documents\OfficeAiKnowledgeAccess($db);
+$sharedStore=new \Brebo\Office\Documents\OfficeAiKnowledgeStore($db,Closure::fromCallable($sharedAccess),
+    Closure::fromCallable([$calcKnowledge,'isKnowledgeEvidenceReadable']));
+$sharedHistory=$sharedStore->history('12','project','901',$calcEvidenceId);
+$sharedContext=$sharedStore->approvedSelected('12','project','901','construction',[$calcEvidenceId]);
+$expect(count($sharedHistory)===1&&count($sharedContext)===1,
+    'Shared knowledge history and AI context expose an approved Calc evidence source while its transfer is valid.');
+$db->exec("DELETE FROM office_calc_crm_acceptance_transfers WHERE office_project_id=901");
+$expect($sharedStore->history('12','project','901',$calcEvidenceId)===[],
+    'Shared knowledge history hides revoked Calc evidence before rendering its full content.');
+$expect($sharedStore->catalogue('12','project','901','construction')===[],
+    'Shared knowledge catalogue hides revoked Calc evidence.');
+$reject(fn()=>$sharedStore->approvedSelected('12','project','901','construction',[$calcEvidenceId]),
+    'AI knowledge context cannot select revoked Calc evidence.');
+
 
 
 $reject(fn()=>$projectReader->projectOptions(901,10),'Project source list rejects an operator without project membership.');
