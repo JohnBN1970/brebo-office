@@ -83,8 +83,6 @@ describe("authenticated Moneybird document-recognition routes", () => {
       .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json([]))
-      .mockResolvedValueOnce(Response.json([]))
-      .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json({ id: "987654321", reference, state: "new", attachments: [] }, { status: 201 }))
       .mockResolvedValueOnce(Response.json({ id: "55" }))
       .mockResolvedValueOnce(Response.json({
@@ -115,7 +113,7 @@ describe("authenticated Moneybird document-recognition routes", () => {
     const replay = await router.fetch(await signedRequest(path, "POST", input.body), baseEnv as Parameters<typeof router.fetch>[1]);
     expect(replay.status).toBe(200);
     expect(await replay.json()).toMatchObject({ idempotent_replay: true, document: { provider_document_id: "987654321" } });
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 
   it("rejects a PDF payload whose bytes do not match the declared content type", async () => {
@@ -137,8 +135,6 @@ describe("authenticated Moneybird document-recognition routes", () => {
     const input = await fixture();
     const wrongBody = JSON.stringify({ filename: "synthetic.png", content_type: "application/pdf", content_base64: toBase64(input.bytes) });
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(Response.json([]))
-      .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json([]))
