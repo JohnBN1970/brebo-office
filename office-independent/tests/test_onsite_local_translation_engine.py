@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 import tempfile
 import time
 import unittest
@@ -27,7 +28,7 @@ class LocalTranslationServiceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.secret_path = Path(self.temp.name) / "secret"
-        self.secret = os.urandom(32)
+        self.secret = secrets.token_hex(32).encode('ascii')
         self.secret_path.write_bytes(self.secret)
         os.chmod(self.secret_path, 0o600)
         self.server = RequestServer(
@@ -41,11 +42,12 @@ class LocalTranslationServiceTests(unittest.TestCase):
     def request(self, text="okno 1200 mm", target="nl", nonce=None, source=None):
         timestamp = int(time.time())
         nonce = nonce or os.urandom(16).hex()
-        payload = f"{timestamp}\n{nonce}\n{target}\n{text}".encode()
+        payload = f"{timestamp}\n{nonce}\n{source or chr(0)}\n{target}\n{text}".encode()
         return {
             "timestamp": timestamp,
             "nonce": nonce,
             "target_language": target,
+            "source_language": source,
             "source_text": text,
             "signature": hmac.new(self.secret, payload, hashlib.sha256).hexdigest(),
         }
