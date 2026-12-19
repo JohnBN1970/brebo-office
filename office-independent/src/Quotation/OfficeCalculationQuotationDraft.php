@@ -419,18 +419,26 @@ final class OfficeCalculationQuotationDraft
         if (min($dealId,$quotationId,$version,$actor)<1 || $db->inTransaction()) {
             throw new DomainException('Ongeldige offertepreview.');
         }
-        $row=self::lockDraftVersion($db,$dealId,$quotationId,$version,$actor);
-        $snapshot=json_decode((string)$row['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
-        if (!is_array($snapshot)) throw new DomainException('Offerteconcept bevat geen geldige snapshot.');
-        if ($row['version_status']==='external_confirmed' || isset($snapshot['commercial_breakdown'])) {
-            self::assertCommercialSnapshot($db,$row,$snapshot);
+        $db->beginTransaction();
+        try {
+            $row=self::lockDraftVersion($db,$dealId,$quotationId,$version,$actor);
+            $snapshot=json_decode((string)$row['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
+            if (!is_array($snapshot)) throw new DomainException('Offerteconcept bevat geen geldige snapshot.');
+            if ($row['version_status']==='external_confirmed' || isset($snapshot['commercial_breakdown'])) {
+                self::assertCommercialSnapshot($db,$row,$snapshot);
+            }
+            self::assertCostSnapshot($db,$row);
+            if (!is_int($snapshot['amount_ex_vat_cents']??null) || $snapshot['amount_ex_vat_cents']<1
+                || (string)$snapshot['amount_ex_vat_cents']!==(string)$row['amount_ex_vat_cents']) {
+                throw new DomainException('Leg eerst een geldige verkoopprijs vast voordat je de PDF bekijkt.');
+            }
+            $result=['snapshot'=>$snapshot,'calculation_version'=>(int)$row['calculation_version']];
+            $db->commit();
+            return $result;
+        } catch (\\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $e;
         }
-        self::assertCostSnapshot($db,$row);
-        if (!is_int($snapshot['amount_ex_vat_cents']??null) || $snapshot['amount_ex_vat_cents']<1
-            || (string)$snapshot['amount_ex_vat_cents']!==(string)$row['amount_ex_vat_cents']) {
-            throw new DomainException('Leg eerst een geldige verkoopprijs vast voordat je de PDF bekijkt.');
-        }
-        return ['snapshot'=>$snapshot,'calculation_version'=>(int)$row['calculation_version']];
     }
 
     private static function lockDraftVersion(PDO $db, int $dealId, int $quotationId, int $version, int $actor): array
