@@ -272,6 +272,7 @@ final class OfficeCalcExternalRevisionPromoter
             $this->require(is_array($review)&&($review['draft_id']??null)===$draft
                 &&($review['native_calculation_id']??null)===$native
                 &&($review['reviewed_by']??null)===$actor&&($review['source_retained']??null)===true
+                &&($review['identity_confirmed']??null)===true
                 &&($review['source_manifest_sha256']??null)===$source['source_manifest_sha256']
                 &&($review['revision']['modified_at_utc']??null)===$source['modified_at_utc']
                 &&($review['revision']['modified_origin']??null)===$source['modified_origin'],
@@ -296,7 +297,9 @@ final class OfficeCalcExternalRevisionPromoter
             }else{
                 $this->require(($review['contract']??null)==='office-calc-confirmed-external-review-v1'
                     &&($review['mapping_complete']??null)===true
-                    &&($candidate['unprojected_data_ordinals']??null)===[],'De bron bevat niet alle financiële regels.');
+                    &&($candidate['unprojected_data_ordinals']??null)===[] 
+                    &&($candidate['source_row_count']??null)===count($candidate['pairs']),
+                    'De bron bevat niet alle financiële regels.');
             }
             $checked=OfficeCalcExternalImportPreflight::review($candidate['source_sha256'],$candidate['mapping_version'],
                 $candidate['pairs'],$candidate['source_totals']);
