@@ -76,7 +76,7 @@ if not any(row.get("file") == "uk-clean.wav" for row in rows):
     raise SystemExit("Expected uk-clean.wav synthetic smoke fixture is missing")
 PY
 
-PYTHON_BIN="$("$SOURCE_VENV/bin/python" -c 'import sys; print(sys.executable)')"
+PYTHON_BIN="$("$SOURCE_VENV/bin/python" -c 'import sys; print(sys._base_executable)')"
 [[ -x "$PYTHON_BIN" ]] || { echo "Cannot resolve benchmark Python interpreter"; exit 2; }
 "$SOURCE_VENV/bin/pip" freeze --all > /tmp/onsite-local-speech-requirements.lock
 if grep -Eq '(^-e | @ file:| @ https?:)' /tmp/onsite-local-speech-requirements.lock; then
