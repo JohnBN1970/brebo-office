@@ -216,6 +216,21 @@ class LocalSpeechEngineTests(unittest.TestCase):
             self.assertEqual(result["status"], "uncertain")
             self.assertIn("model_transcript_disagreement", result["review_reasons"])
 
+    def test_non_numeric_construction_term_requires_second_read(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            turbo, large = root / "turbo", root / "large"
+            turbo.mkdir()
+            large.mkdir()
+            (turbo / "model.bin").write_bytes(b"turbo")
+            (large / "model.bin").write_bytes(b"large")
+            def loader(path, _threads):
+                return FakeModel("breedte van het kozijn", "nl", 0.99)
+            engine = ModelRegistry(turbo, large, model_loader=loader, numpy_module=FakeNumpy())
+            result = engine.transcribe(b"\x00\x00" * 3200)
+            self.assertEqual(result["status"], "transcribed")
+            self.assertTrue(result["second_read"])
+
     def test_measurement_requires_review_even_if_models_agree(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
