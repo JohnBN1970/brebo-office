@@ -218,7 +218,10 @@ final class OfficeMaintenanceKnowledge
     {
         try{$e=json_decode((string)($row['content']??''),true,32,JSON_THROW_ON_ERROR);}catch(\JsonException){return null;}
         if(!is_array($e)||($e['schema']??null)!=='mjop_price_evidence_v1'||($e['price_kind']??null)!=='cost'
-            ||($e['source_type']??null)!=='reviewed_material_catalog')return null;
+            ||($e['source_type']??null)!=='reviewed_material_catalog'
+            ||!is_int($e['supplier_article_id']??null)||$e['supplier_article_id']<1
+            ||!is_int($e['price_id']??null)||$e['price_id']<1
+            ||!is_int($e['import_id']??null)||$e['import_id']<1)return null;
         try{
             $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->materialCatalogDatabase());
             $source=$reader->reviewedPriceById((int)($e['supplier_article_id']??0),(int)($e['price_id']??0),(int)($e['import_id']??0));
