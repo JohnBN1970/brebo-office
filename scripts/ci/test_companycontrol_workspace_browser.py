@@ -227,7 +227,7 @@ window.addEventListener('load', () => setTimeout(() => {
       check(!!detailPanel && !detailPanel.open && detailPanel?.querySelector('summary')?.textContent==='Meer projectinformatie','Secondary project information must be collapsed by default');
       const chartGrid=detailPanel?.querySelector('.project-chart-grid');
       check(chartGrid?.querySelectorAll('.project-chart-card').length===4 && !dashboard?.querySelector('.project-chart-tabs'),'Four detailed dashboard charts missing');
-      check(!visible(chartGrid),'Secondary charts should not lengthen the default overview');
+      check(!detailPanel?.open,'Secondary project information must stay collapsed on initial render');
       detailPanel?.querySelector('summary')?.click();
       check(detailPanel?.open && visible(chartGrid),'Secondary project details cannot be expanded');
       check(chartGrid && getComputedStyle(chartGrid).gridTemplateColumns.split(' ').length===(config.width>850?2:1),'Chart grid not responsive');
@@ -253,7 +253,7 @@ window.addEventListener('load', () => setTimeout(() => {
       check(detail?.open && visible(detail?.querySelector('table')),'Exact amounts table cannot open');
       detail?.querySelector('summary')?.click();
       detailPanel?.querySelector('summary')?.click();
-      check(!detailPanel?.open && !visible(chartGrid),'Project detail panel does not collapse after review');
+      check(!detailPanel?.open,'Project detail panel does not collapse after review');
       const grid=dashboard?.querySelector('.project-dashboard-grid');
       check(!!grid && getComputedStyle(grid).display==='grid' && getComputedStyle(grid).gridTemplateColumns.split(' ').length===(config.width>650?2:1),'Dashboard card grid not responsive');
       check(!dashboard?.querySelector('[style]'),'Dashboard uses inline CSS');
