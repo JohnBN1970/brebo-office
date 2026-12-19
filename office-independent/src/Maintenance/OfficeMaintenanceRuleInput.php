@@ -21,7 +21,7 @@ final class OfficeMaintenanceRuleInput
         $fallback=$read('building_year_fallback',1);
         $priceKind=array_key_exists('price_kind',$fields)?$read('price_kind',20,true):'';
         if (($priceKind!=='' && ($price==='' || !array_key_exists($priceKind,OfficeMaintenanceAdvice::PRICE_KINDS)))
-            || (array_key_exists('price_kind',$fields) && $price!=='' && $priceKind==='')) {
+            || ($price!=='' && $priceKind==='')) {
             throw new \InvalidArgumentException('Kies de herkomstsoort bij een bronprijs.');
         }
         if(!preg_match('/^(0|[1-9][0-9]{0,2})$/D',$cycle)||!in_array($fallback,['0','1'],true)
