@@ -29,7 +29,15 @@ Object.entries(configs).forEach(([type,cfg])=>{
  let moving=null,busy=false;
  const notify=message=>{if(feedback)feedback.textContent=message;};
  const clear=()=>zones.forEach(z=>{z.classList.remove('crm-board-drop-target');z.removeAttribute('data-drop-active');});
- const allowed=(card,target)=>!!card&&(cfg.next[stage(card)]||[]).includes(target);
+ const allowed=(card,target)=>{
+  if(!card)return false;
+  if(type==='deal'){
+   if(stage(card)==='onhold'&&card.dataset.crmResumeStage)
+    return [card.dataset.crmResumeStage,'lost'].includes(target);
+   if(card.dataset.crmAutoStage==='1')return ['onhold','lost'].includes(target);
+  }
+  return (cfg.next[stage(card)]||[]).includes(target);
+ };
  const lossReasons={price:'Prijs',technical:'Technisch',internal:'Interne fout',planning:'Planning of capaciteit',commercial:'Commercieel',competition:'Concurrentie',contract:'Contractvoorwaarden',customer_cancelled:'Project geannuleerd',own_decision:'Eigen beslissing',unknown:'Onbekend'};
  function askLoss(){
   return new Promise(resolve=>{
@@ -86,7 +94,7 @@ Object.entries(configs).forEach(([type,cfg])=>{
   finally{busy=false;moving=null;clear();cards.forEach(item=>{const button=item.querySelector('.lead-move-button');if(button)button.disabled=false;});}
  }
  cards.forEach(card=>{
-  const targets=cfg.next[stage(card)]||[];
+  const targets=zones.filter(z=>allowed(card,stage(z))).map(stage);
   card.draggable=targets.length>0;
   card.querySelectorAll('a').forEach(a=>a.draggable=false);
   card.addEventListener('dragstart',e=>{
