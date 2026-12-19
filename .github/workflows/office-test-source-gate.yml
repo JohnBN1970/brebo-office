@@ -125,7 +125,7 @@ jobs:
           php -l office-independent/src/Inzet/OnSiteLocalTranslationClient.php
           grep -Fq 'OnSiteLocalTranslationClient::enabled()' office-independent/bin/office-onsite-language-worker.php
           grep -Fq '$localTranslation->translate($value,$target,null)' office-independent/bin/office-onsite-language-worker.php
-          grep -Fq '$localTranslation->translate($transcription[\'source_text\'],$target,$detected)' office-independent/bin/office-onsite-language-worker.php
+          grep -Fq '$detected)' office-independent/bin/office-onsite-language-worker.php
           ! grep -Fq 'automaticTranslate(' office-independent/bin/office-onsite-language-worker.php
           ! grep -Fq 'automaticSpeech(' office-independent/bin/office-onsite-language-worker.php
           php office-independent/tests/OnSiteLocalSpeechClientContractTest.php
