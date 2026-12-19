@@ -206,8 +206,8 @@ final class OfficeProjectPortfolioGantt {
       .'<span>Klik op projectnaam of balk om te openen · klik op de regel om te selecteren · dubbelklik op de regel om te openen</span>'
       .'<strong>'.$e($from->format('d-m-Y').' – '.$end->format('d-m-Y')).'</strong>'
       .'<span>'.count($visible).' van '.count($projects).' toegankelijke projecten</span>'
-      .'<span class="overall-key overall-green">Op schema</span><span class="overall-key overall-red">Kritiek</span>'
-      .'<span class="overall-key overall-orange">Aandacht</span><span class="overall-key overall-gray">Nog niet beoordeeld / afgesloten</span>'
+      .'<span class="overall-key overall-green">Op lineaire planning</span><span class="overall-key overall-darkgreen">Voor op planning</span>'
+      .'<span class="overall-key overall-purple">Achter / einddatum verstreken</span><span class="overall-key overall-gray">Voortgang onbekend</span>'
       .'<span class="overall-key overall-today-key">Vandaag</span></div>';
 
     $gridClass = $weekly ? 'overall-weeks-'.$periodCount : 'overall-months-48';
@@ -247,12 +247,31 @@ final class OfficeProjectPortfolioGantt {
       $finishDate = self::date($project['planned_end'] ?? null);
       $valid = $startDate && $finishDate && $finishDate >= $startDate;
       $dateLabel = $valid ? $startDate->format('d-m-Y').' / '.$finishDate->format('d-m-Y') : 'Niet vastgesteld';
+      $progress = is_array($project['progress_summary'] ?? null) ? $project['progress_summary'] : null;
+      $verifiedCompletedOnTime = ($progress['available'] ?? false) === true
+        && ($progress['all_done'] ?? false) === true && ($progress['overdue'] ?? true) === false;
+      $endExpired = $valid && !$closed($project) && $finishDate < $today && !$verifiedCompletedOnTime;
+      $progressColor = $endExpired ? 'purple'
+        : (in_array($progress['color'] ?? null,['purple','gray','green','darkgreen','red'],true) ? $progress['color'] : 'gray');
+      $progressLabel = match($progressColor) {
+        'purple'=>'Achter / einddatum verstreken','green'=>'Op lineaire planning','darkgreen'=>'Voor op planning',
+        'red'=>'Kritieke afhankelijkheid','gray'=>'Voortgang onbekend',default=>'Voortgang onbekend'
+      };
+      $progressText = 'Werkelijke voortgang niet beschikbaar';
+      if (($progress['available'] ?? false) === true) {
+        $delta = (float)$progress['delta_percent_points'];
+        $progressText = 'Werkelijk '.number_format((float)$progress['actual_percent'],1,',','.').'% · kalenderreferentie '
+          .number_format((float)$progress['planned_percent'],1,',','.').'% · afwijking '.($delta>0?'+':'')
+          .number_format($delta,1,',','.').' procentpunt · peildatum '.(string)$progress['observed_at'];
+      } elseif (is_string($progress['reason'] ?? null)) {
+        $progressText = (string)$progress['reason'];
+      }
       $html .= '<tr class="overall-project-row" data-project-url="'.$e($detail).'" title="Dubbelklik om de projectregel te openen">'
         .'<th scope="row" class="overall-project"><a class="overall-project-name" href="'.$e($detail).'">'.$e($project['title']).'</a>'
-        .'<details class="overall-detail"><summary class="overall-key overall-'.$e($light['color']).'">'.$e($light['label']).'</summary><div>'
-        .$e($light['reason']).'<br>'.$e(OfficeProjectPlanReader::laborLabel($project)).'<br><a href="'.$e($detail).'">Project openen →</a></div></details></th>'
+        .'<details class="overall-detail"><summary class="overall-key overall-'.$e($progressColor).'">'.$e($progressLabel).'</summary><div>'
+        .$e($progressText).'<br>Projectbewaking: '.$e($light['label'].' · '.$light['reason']).'<br>'.$e(OfficeProjectPlanReader::laborLabel($project)).'<br><a href="'.$e($detail).'">Project openen →</a></div></details></th>'
         .'<td class="overall-dates">'.$e($dateLabel).'</td><td colspan="'.$periodCount.'" class="overall-track">';
-      $html .= '<svg class="overall-geometry" viewBox="0 0 '.($periodCount*100).' 32" preserveAspectRatio="none" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$light['label']).'">';
+      $html .= '<svg class="overall-geometry" viewBox="0 0 '.($periodCount*100).' 32" preserveAspectRatio="none" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$progressText.'; '.$light['label'].' '.$light['reason']).'">';
       for ($i=1; $i<$periodCount; $i++) {
         $lineClass = !$weekly && $i % 12 === 0 ? 'overall-year-line' : ($weekly ? 'overall-week-line' : 'overall-month-line');
         $html .= '<line class="'.$lineClass.'" x1="'.($i*100).'" x2="'.($i*100).'" y1="0" y2="32"/>';
@@ -265,7 +284,22 @@ final class OfficeProjectPortfolioGantt {
         $right = max(0.0, min((float)$periodCount, $positionForDate($finishExclusive)));
         $outsidePeriod = $right <= $left;
         if (!$outsidePeriod) {
-          $html .= '<a class="overall-bar overall-'.$e($light['color']).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$light['label']).'"><title>'.$e($dateLabel.' · '.$light['reason']).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round(($right-$left)*100,3).'" height="14"/></a>';
+          $barWidth = $right - $left;
+          $actualLeft = $left;
+          $actualWidth = 0.0;
+          if (($progress['available'] ?? false) === true) {
+            $fullLeft = $positionForDate($startDateForPosition);
+            $fullRight = $positionForDate($finishExclusive);
+            $fullWidth = max(0.0,$fullRight-$fullLeft);
+            $actualEnd = $fullLeft + $fullWidth * max(0.0,min(100.0,(float)$progress['actual_percent'])) / 100.0;
+            $actualLeft = max(0.0,min((float)$periodCount,$fullLeft));
+            $actualRight = max(0.0,min((float)$periodCount,$actualEnd));
+            $actualWidth = max(0.0,$actualRight-$actualLeft);
+          }
+          $barLabel = $progressText.'; '.$progressLabel;
+          $html .= '<a class="overall-bar overall-'.$e($progressColor).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$barLabel).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round($barWidth*100,3).'" height="14"/>';
+          if ($actualWidth > 0) $html .= '<rect class="overall-actual-progress" x="'.round($actualLeft*100,3).'" y="12" width="'.round($actualWidth*100,3).'" height="8"/>';
+          $html .= '</a>';
         }
       }
       if ($todayPosition >= 0 && $todayPosition < $periodCount) {
@@ -274,6 +308,11 @@ final class OfficeProjectPortfolioGantt {
       $html .= '</svg>';
       if (!$valid) $html .= '<span class="overall-empty">Planning nog niet beschikbaar</span>';
       elseif ($outsidePeriod) $html .= '<span class="overall-empty">Buiten periode</span>';
+      if (($progress['available'] ?? false) === true) {
+        $html .= '<span class="overall-progress-value">'.$e(number_format((float)$progress['actual_percent'],1,',','.').'% werkelijk · '.number_format((float)$progress['planned_percent'],1,',','.').'% lineaire kalenderreferentie').'</span>';
+      } else {
+        $html .= '<span class="overall-progress-value">Voortgang niet beschikbaar</span>';
+      }
       $html .= '</td></tr>';
     }
     if ($visible === []) $html .= '<tr><td colspan="'.($periodCount+2).'">Geen projecten voor deze selectie.</td></tr>';
@@ -295,7 +334,7 @@ final class OfficeProjectPortfolioGantt {
         .'});})();</script>';
     }
     if (!$weekly) $html .= '<p class="portfolio-gantt-note">Vierjaars-overzicht per maand. Kies Kwartaal of 4 weken voor weekdetail.</p>';
-    $html .= '<p class="portfolio-gantt-note">Kleur toont alleen de vastgelegde planningsstatus of een geregistreerd knelpunt; geen voor- of achterstand ten opzichte van een vastgestelde basisplanning.</p>';
+    $html .= '<p class="portfolio-gantt-note">Paars markeert een aantoonbaar verstreken einddatum of achterstand; grijs betekent dat voortgang niet betrouwbaar is vastgesteld. Groen en donkergroen volgen uitsluitend actuele voortgangsbewijzen ten opzichte van de lineaire kalenderreferentie. Deze referentie is geen resource-loaded basisplanning. Rood wordt pas gebruikt wanneer een kritieke afhankelijkheid aantoonbaar is.</p>';
     if ($window['mode'] === 'capacity') $html .= '<p class="portfolio-gantt-note">Geplande uren zijn de som van bruto geplande diensten uit Inzet voor alle toegankelijke projecten, onafhankelijk van de projectfilter. Dit is geen capaciteits- of bezettingsgraad: benodigde en beschikbare medewerkers zijn nog niet gekoppeld. — = bron niet beschikbaar.</p>';
     return $html.'</div>';
   }
