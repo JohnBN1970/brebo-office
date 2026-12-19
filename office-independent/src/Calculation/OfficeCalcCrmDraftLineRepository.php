@@ -1327,7 +1327,9 @@ final class OfficeCalcCrmDraftLineRepository
                 ||!is_string($externalSource['source_sha256']??null)
                 ||!preg_match('/^[a-f0-9]{64}$/D',$externalSource['source_sha256'])
                 ||!is_int($externalSource['source_ordinal']??null)
-                ||$externalSource['source_ordinal']<1))
+                ||$externalSource['source_ordinal']<1
+                ||!is_string($externalSource['source_code']??null)
+                ||!is_string($externalSource['memo']??null)))
                 throw new DomainException('De oorspronkelijke .calc-herkomst van deze regel is beschadigd.');
             require_once __DIR__.'/OfficeCalcComponentAdjustments.php';
             $results[]=[
