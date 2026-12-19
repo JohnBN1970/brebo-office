@@ -122,3 +122,42 @@ jobs:
           python3 -m unittest discover -s scripts/onsite -p 'test_local_translation_benchmark.py'
           python3 -m py_compile scripts/onsite/prepare_translation_benchmark.py scripts/onsite/run_madlad_local.py scripts/onsite/score_translation_benchmark.py scripts/onsite/score_fleurs_benchmark.py
           bash -n scripts/onsite/run_local_translation_pilot.sh
+          bash -n scripts/onsite/stage_translation_pilot_scripts.sh
+          pilot_tmp="$(mktemp -d)"
+          trap 'chmod u+w "$pilot_tmp/scripts" 2>/dev/null || true; rm -rf "$pilot_tmp"' EXIT
+          bash scripts/onsite/stage_translation_pilot_scripts.sh "$pilot_tmp/scripts"
+          python3 "$pilot_tmp/scripts/run_madlad_local.py" --help
+          python3 "$pilot_tmp/scripts/score_translation_benchmark.py" --help
+          test -s "$pilot_tmp/scripts/onsite_translation_preservation.py"
+
+      - name: Validate OnSite same-language transcription routing
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l office-independent/bin/office-onsite-language-worker.php
+          php -l office-independent/src/Inzet/OnSiteLocalSpeechClient.php
+          php office-independent/tests/OnSiteLocalSpeechTranslationTest.php
+          php office-independent/tests/OnSiteLocalWorkerReadinessTest.php
+
+      - name: Validate private OnSite local MADLAD runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s office-independent/tests -p 'test_onsite_local_translation_engine.py'
+          python3 -m py_compile office-independent/local-services/onsite_translation_engine.py office-independent/local-services/onsite_translation_preservation.py
+          php -l office-independent/src/Inzet/OnSiteLocalTranslationClient.php
+          bash -n office-independent/deployment/vps/install_onsite_local_translation_engine.sh
+          grep -Fq 'Model source ancestors must be root-owned directories' office-independent/deployment/vps/install_onsite_local_translation_engine.sh
+          grep -Fq 'self.capacity.acquire(blocking=False)' office-independent/local-services/onsite_translation_engine.py
+          grep -Fq 'local_translation_queue_full' office-independent/local-services/onsite_translation_engine.py
+          grep -Fq 'negations_preserved' office-independent/local-services/onsite_translation_engine.py
+          grep -Fq 'negation_mismatch' office-independent/local-services/onsite_translation_engine.py
+          grep -Fq 'negations_preserved' office-independent/src/Inzet/OnSiteLocalTranslationClient.php
+          grep -Fq 'HF_HUB_OFFLINE=1' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
+          grep -Fq 'PrivateNetwork=yes' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
+          grep -Fq '/var/lib/brebo/office-test-onsite-translation/secret.key' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
+          ! grep -Fq 'InaccessiblePaths=-/etc/brebo' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
+          grep -Fq 'AF_UNIX' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
+          grep -Fq 'human_review_required' office-independent/local-services/onsite_translation_engine.py
+          grep -Fq 'replay_rejected' office-independent/local-services/onsite_translation_engine.py
+          grep -Fq 'No paid transcription/translation provider' docs/ONSITE_LOCAL_TRANSLATION_BENCHMARK.md

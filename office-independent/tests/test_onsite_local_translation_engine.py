@@ -1,0 +1,136 @@
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import tempfile
+import time
+import unittest
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "local-services"))
+
+from onsite_translation_engine import (
+    RequestServer, measurement_signature, number_signature, negation_signature, negations_preserved, enforce_input_length, enforce_output_length, TranslationLengthError
+)
+
+
+class FakeTranslator:
+    model_hash = "a" * 64
+    model_source = {"revision": "b" * 40}
+
+    def translate(self, text, target):
+        return "raam 1200 mm"
+
+
+class LocalTranslationServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.secret_path = Path(self.temp.name) / "secret"
+        self.secret = secrets.token_hex(32).encode('ascii')
+        self.secret_path.write_bytes(self.secret)
+        os.chmod(self.secret_path, 0o600)
+        self.server = RequestServer(
+            str(Path(self.temp.name) / "engine.sock"),
+            str(self.secret_path), FakeTranslator()
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def request(self, text="okno 1200 mm", target="nl", nonce=None, source=None):
+        timestamp = int(time.time())
+        nonce = nonce or os.urandom(16).hex()
+        payload = f"{timestamp}\n{nonce}\n{source or chr(0)}\n{target}\n{text}".encode()
+        return {
+            "timestamp": timestamp,
+            "nonce": nonce,
+            "target_language": target,
+            "source_language": source,
+            "source_text": text,
+            "signature": hmac.new(self.secret, payload, hashlib.sha256).hexdigest(),
+        }
+
+    def test_auth_accepts_valid_request(self):
+        self.server._auth(self.request())
+
+    def test_auth_accepts_explicit_source_language(self):
+        self.server._auth(self.request(source="pl"))
+
+    def test_source_language_is_bound_to_signature(self):
+        request = self.request(source="pl")
+        request["source_language"] = "uk"
+        with self.assertRaises(PermissionError):
+            self.server._auth(request)
+
+    def test_auth_rejects_replayed_nonce(self):
+        request = self.request()
+        self.server._auth(request)
+        with self.assertRaises(PermissionError):
+            self.server._auth(request)
+
+    def test_auth_rejects_modified_text(self):
+        request = self.request()
+        request["source_text"] = "attacker text"
+        with self.assertRaises(PermissionError):
+            self.server._auth(request)
+
+    def test_auth_rejects_stale_timestamp(self):
+        request = self.request()
+        request["timestamp"] -= 600
+        with self.assertRaises(ValueError):
+            self.server._auth(request)
+
+    def test_auth_rejects_unknown_language(self):
+        with self.assertRaises(ValueError):
+            self.server._auth(self.request(target="xx"))
+
+    def test_auth_rejects_oversized_text(self):
+        with self.assertRaises(ValueError):
+            self.server._auth(self.request(text="x" * 12001))
+
+    def test_number_and_unit_signatures_preserve_area_and_dimensions(self):
+        self.assertEqual(number_signature("1200 m²"), ["1200"])
+        self.assertEqual(number_signature("1200 m2"), ["1200"])
+        self.assertEqual(measurement_signature("3 square meters"), [("3", "m2")])
+        self.assertNotEqual(
+            measurement_signature("1200 mm"),
+            measurement_signature("1200 cm")
+        )
+
+    def test_runtime_accepts_the_same_spelled_out_measurements_as_benchmark(self):
+        for text, expected in (("1200 milimetre", [("1200", "mm")]),
+                               ("12 santimetre", [("12", "cm")]),
+                               ("3 square meters", [("3", "m2")])):
+            self.assertEqual(measurement_signature(text), expected)
+        self.assertNotEqual(measurement_signature("1200 milimetre"),
+                            measurement_signature("1200 santimetre"))
+
+    def test_translation_length_limits_reject_possible_truncation(self):
+        enforce_input_length([0] * 512)
+        with self.assertRaisesRegex(TranslationLengthError, "input_token_limit"):
+            enforce_input_length([0] * 513)
+        enforce_output_length(["x"] * 254)
+        for size in (255, 256):
+            with self.assertRaisesRegex(TranslationLengthError, "output_token_limit"):
+                enforce_output_length(["x"] * size)
+
+    def test_negation_preservation_is_language_aware(self):
+        self.assertEqual(negation_signature("niet plaatsen", "nl"), ["not"])
+        self.assertTrue(negations_preserved("do not install", "niet plaatsen", "en", "nl"))
+        self.assertTrue(negations_preserved("nie montować", "niet monteren", "pl", "nl"))
+        self.assertFalse(negations_preserved("nie montować", "monteren", "pl", "nl"))
+        self.assertTrue(negations_preserved("install now", "nu plaatsen", "en", "nl"))
+        self.assertFalse(negations_preserved("nu monta", "monteren", "ro", "nl"))
+        self.assertFalse(negations_preserved("nie montować", "niet monteren", None, "nl"))
+
+    def test_private_secret_file_is_required(self):
+        os.chmod(self.secret_path, 0o644)
+        with self.assertRaises(RuntimeError):
+            RequestServer(str(Path(self.temp.name) / "other.sock"),
+                          str(self.secret_path), FakeTranslator())
+
+
+if __name__ == "__main__":
+    unittest.main()

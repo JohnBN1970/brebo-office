@@ -1,7 +1,7 @@
 import unittest
 
 from prepare_translation_benchmark import build_cases
-from run_madlad_local import measurement_signature, number_signature
+from run_madlad_local import measurement_signature, number_signature, negation_signature, negations_preserved, enforce_input_length, enforce_output_length, TranslationLengthError
 from score_translation_benchmark import chrf, score
 
 
@@ -101,13 +101,40 @@ class LocalTranslationTests(unittest.TestCase):
         self.assertNotEqual(measurement_signature("3.5 cm"),
                             measurement_signature("3.5 mm"))
 
+    def test_benchmark_accepts_spelled_out_measurements(self):
+        for text, expected in (("1200 milimetre", [("1200", "mm")]),
+                               ("12 santimetre", [("12", "cm")]),
+                               ("3 square meters", [("3", "m2")])):
+            self.assertEqual(measurement_signature(text), expected)
+        self.assertNotEqual(measurement_signature("1200 milimetre"),
+                            measurement_signature("1200 santimetre"))
+
+    def test_translation_length_limits_reject_possible_truncation(self):
+        enforce_input_length([0] * 512)
+        with self.assertRaisesRegex(TranslationLengthError, "input_token_limit"):
+            enforce_input_length([0] * 513)
+        enforce_output_length(["x"] * 254)
+        for size in (255, 256):
+            with self.assertRaisesRegex(TranslationLengthError, "output_token_limit"):
+                enforce_output_length(["x"] * size)
+
+    def test_negation_signature_detects_instruction_reversal(self):
+        self.assertEqual(negation_signature("niet monteren", "nl"), ["not"])
+        self.assertTrue(negations_preserved("do not install", "niet monteren", "en", "nl"))
+        self.assertFalse(negations_preserved("do not install", "monteren", "en", "nl"))
+        self.assertTrue(negations_preserved("install now", "nu monteren", "en", "nl"))
+        self.assertFalse(negations_preserved("nu monteren", "monteren", "ro", "nl"))
+        self.assertFalse(negations_preserved("do not install", "niet monteren", None, "nl"))
+        self.assertFalse(negations_preserved("install", "niet monteren", "en", "nl"))
+
     def test_score_reports_unit_preservation_separately(self):
         manifest = [{"case_id": "1:pl>nl", "source_language": "pl",
                      "target_language": "nl", "source_text": "okno 1200 mm",
                      "reference_text": "raam 1200 mm"}]
         prediction = {"case_id": "1:pl>nl", "source_language": "pl",
                       "target_language": "nl", "translation": "raam 1200 cm",
-                      "numbers_preserved": True, "measurements_preserved": False}
+                      "numbers_preserved": True, "measurements_preserved": False,
+                      "negations_preserved": True}
         result = score(manifest, {"1:pl>nl": prediction})
         self.assertEqual(result["pairs"]["pl->nl"]["number_preservation_rate"], 1)
         self.assertEqual(result["pairs"]["pl->nl"]["measurement_preservation_rate"], 0)
@@ -115,13 +142,32 @@ class LocalTranslationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             score(manifest, {"1:pl>nl": forged})
 
+    def test_score_reports_negation_mismatch_and_rejects_missing_or_incorrect_flag(self):
+        manifest = [{"case_id": "1:en>nl", "source_language": "en",
+                     "target_language": "nl", "source_text": "do not install 1200 mm",
+                     "reference_text": "niet monteren 1200 mm"}]
+        prediction = {"case_id": "1:en>nl", "source_language": "en",
+                      "target_language": "nl", "translation": "monteren 1200 mm",
+                      "numbers_preserved": True, "measurements_preserved": True,
+                      "negations_preserved": False}
+        result = score(manifest, {"1:en>nl": prediction})
+        self.assertEqual(result["pairs"]["en->nl"]["negation_preservation_rate"], 0)
+        correct = dict(prediction, translation="niet monteren 1200 mm", negations_preserved=True)
+        self.assertEqual(score(manifest, {"1:en>nl": correct})["pairs"]["en->nl"]["negation_preservation_rate"], 1)
+        self.assertEqual(result["pairs"]["en->nl"]["measurement_preservation_rate"], 1)
+        for invalid in (dict(prediction, negations_preserved=True),
+                        {k: v for k, v in prediction.items() if k != "negations_preserved"}):
+            with self.assertRaisesRegex(ValueError, "Negation-preservation flag mismatch"):
+                score(manifest, {"1:en>nl": invalid})
+
     def test_score_requires_complete_prediction_set(self):
         manifest = [{"case_id": "1:pl>nl", "source_language": "pl",
                      "target_language": "nl", "source_text": "okno 1200 mm",
                      "reference_text": "raam 1200 mm"}]
         prediction = {"case_id": "1:pl>nl", "source_language": "pl",
                       "target_language": "nl", "translation": "raam 1200 mm",
-                      "numbers_preserved": True, "measurements_preserved": True}
+                      "numbers_preserved": True, "measurements_preserved": True,
+                      "negations_preserved": True}
         result = score(manifest, {"1:pl>nl": prediction})
         self.assertEqual(result["total_cases"], 1)
         self.assertEqual(result["pairs"]["pl->nl"]["wer"], 0)

@@ -40,3 +40,7 @@ The pilot requires at least three logical CPUs, 7 GiB available RAM and 10 GiB f
 - Model downloads are allowed only as controlled administrator installation steps from pinned public model revisions. Runtime inference must be offline, with outbound network disabled. A missing model, socket timeout, unsupported language, uncertain result or number/unit mismatch must not trigger external-provider fallback.
 
 No production activation is included.
+
+The negation metric is a language-specific lexical marker check, not semantic proof. Ambiguous source language with any recognized negation marker is conservatively flagged for review. Correct matching marker categories across known source/target languages are counted separately from number and unit preservation; grammatical scope, inflections and construction meaning still require human acceptance.
+
+Runtime and benchmark import the same pure preservation module from `office-independent/local-services/onsite_translation_preservation.py`; the installer copies it alongside the runtime. The pilot stages this module with its four Python scripts through the same staging helper exercised by CI.

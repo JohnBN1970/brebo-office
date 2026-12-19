@@ -7,58 +7,25 @@ passed to the model.
 import argparse
 import hashlib
 import json
-import re
 import statistics
+import sys
 import time
 from importlib.metadata import version
 from pathlib import Path
 
 
-NUMBER_TOKEN = r"[+\-−]?(?:\d{1,3}(?:[ .,'’\u00a0\u202f]\d{3})+|\d+)(?:[.,]\d+)?"
-NUMBER_RE = re.compile(rf"(?<!\d){NUMBER_TOKEN}(?!\d)")
-
-
-AREA_ASCII_EXPONENT_RE = re.compile(r"(?i)(?:(?<=\d)|(?<!\w))(?:mm|мм|cm|см|m|м)2(?!\w)")
-
-
-def number_signature(text):
-    # The trailing ASCII 2 is a unit exponent in m2/cm2/mm2, not a second
-    # measurement value. Preserve it in measurement_signature instead.
-    normalized = AREA_ASCII_EXPONENT_RE.sub(lambda match: match.group()[:-1], text)
-    return [re.sub(r"[ \u00a0\u202f]", "", match.group()) for match in NUMBER_RE.finditer(normalized)]
-
-
-UNIT_RULES = [
-    ("mm2", r"mm(?:²|2)|мм(?:²|2)|square\s+millimeters?|square\s+millimetres?|millimeters?\s*(?:square|squared)|millimetres?\s*(?:square|squared)"),
-    ("cm2", r"cm(?:²|2)|см(?:²|2)|square\s+centimeters?|square\s+centimetres?|centimeters?\s*(?:square|squared)|centimetres?\s*(?:square|squared)"),
-    ("m2", r"m(?:²|2)|м(?:²|2)|square\s+meters?|square\s+metres?|meters?\s*(?:square|squared)|metres?\s*(?:square|squared)"),
-    ("mm", r"mm|мм|millimeters?|millimetres?|milimeters?|milimetres?|milimetr(?:y|ů|ów|ow)?|milimet(?:er|ers|re|res|ro|ros|ri)|milimetro(?:s)?|milímetros?|milimetri|міліметр\w*|миллиметр\w*"),
-    ("cm", r"cm|см|centimeters?|centimetres?|centymetr(?:y|ů|ów|ow)?|centimet(?:er|ers|re|res|ro|ros|ri)|centimetr(?:y|ů|ów|ow)?|centimetro(?:s)?|centímetros?|centimetri|santimet(?:er|re|ri|ro)?|сантиметр\w*"),
-    ("kg", r"kg|кг|kilograms?|kilogram(?:y|ów|ow)?|кілограми|килограмм\w*"),
-    ("g", r"g|г|grams?|gram(?:y|ów|ow)?|gramos?"),
-    ("m", r"m|м|meters?|metres?|metr(?:y|ů|ów|ow)?|met(?:er|ers|re|res|ro|ros)|метр\w*|метри|metri"),
-    ("l", r"l|л|lit(?:er|ers|re|res)|litro(?:s)?|litry|літр\w*"),
-    ("%", r"%|percent(?:age)?|procent(?:y|ów|ow)?|відсот\w*|процент\w*"),
-]
-UNIT_PATTERN = re.compile(
-    rf"(?<!\d)(?P<number>{NUMBER_TOKEN})(?:\s*)(?P<unit>" +
-    "|".join(f"(?:{pattern})" for _, pattern in UNIT_RULES) +
-    r")(?![\w])", re.IGNORECASE
+# Prefer the sibling module staged by the pilot. Source-tree unit tests
+# use the same canonical module from the Office checkout.
+script_dir = Path(__file__).resolve().parent
+if (script_dir / "onsite_translation_preservation.py").is_file():
+    sys.path.insert(0, str(script_dir))
+else:
+    sys.path.insert(0, str(script_dir.parents[1] / "office-independent" / "local-services"))
+from onsite_translation_preservation import (
+    number_signature, measurement_signature, negation_signature, negations_preserved,
+    MAX_INPUT_TOKENS, MAX_OUTPUT_TOKENS, TranslationLengthError,
+    enforce_input_length, enforce_output_length,
 )
-
-
-def measurement_signature(text):
-    result = []
-    for match in UNIT_PATTERN.finditer(text):
-        raw_unit = match.group("unit").casefold()
-        canonical = None
-        for name, pattern in UNIT_RULES:
-            if re.fullmatch(pattern, raw_unit, re.IGNORECASE):
-                canonical = name
-                break
-        if canonical is not None:
-            result.append((re.sub(r"[ \u00a0\u202f]", "", match.group("number")), canonical))
-    return result
 
 
 def load_model_hash(model_dir):
@@ -113,10 +80,13 @@ def run(manifest, model_dir, output, threads=2, beam_size=2, limit=None):
                 raise ValueError("Identity translation is not a benchmark case")
             prompt = f'<2{row["target_language"]}> {row["source_text"]}'
             input_ids = tokenizer.encode(prompt, add_special_tokens=True)
+            enforce_input_length(input_ids)
             input_tokens = tokenizer.convert_ids_to_tokens(input_ids)
             started = time.monotonic()
             result = translator.translate_batch(
-                [input_tokens], beam_size=beam_size, max_decoding_length=256)[0]
+                [input_tokens], beam_size=beam_size, max_input_length=MAX_INPUT_TOKENS,
+                max_decoding_length=MAX_OUTPUT_TOKENS)[0]
+            enforce_output_length(result.hypotheses[0])
             elapsed = time.monotonic() - started
             output_tokens = result.hypotheses[0]
             output_ids = tokenizer.convert_tokens_to_ids(output_tokens)
@@ -133,6 +103,7 @@ def run(manifest, model_dir, output, threads=2, beam_size=2, limit=None):
                 "source_measurements": measurement_signature(row["source_text"]),
                 "translated_measurements": measurement_signature(translated),
                 "measurements_preserved": measurement_signature(row["source_text"]) == measurement_signature(translated),
+                "negations_preserved": negations_preserved(row["source_text"], translated, row["source_language"], row["target_language"]),
                 "model_sha256": model_hash,
                 "model_repo": source["repo"],
                 "model_revision": source["revision"],
