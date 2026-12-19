@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import os
+import socket
 import secrets
 import tempfile
 import time
@@ -155,6 +156,20 @@ class LocalTranslationServiceTests(unittest.TestCase):
         self.assertTrue(negations_preserved("install now", "nu plaatsen", "en", "nl"))
         self.assertFalse(negations_preserved("nu monta", "monteren", "ro", "nl"))
         self.assertFalse(negations_preserved("nie montować", "niet monteren", None, "nl"))
+
+    def test_runtime_uses_source_and_target_languages_for_number_guard(self):
+        client, server_conn = socket.socketpair()
+        try:
+            request = self.request(text="dziesięć paneli", target="nl", source="pl")
+            client.sendall(json.dumps(request).encode("utf-8") + b"\\n")
+            client.shutdown(socket.SHUT_WR)
+            self.server._handle(server_conn)
+            response = json.loads(client.recv(8192).decode("utf-8"))
+            self.assertFalse(response["numbers_preserved"])
+            self.assertEqual(response["status"], "uncertain")
+            self.assertTrue(response["human_review_required"])
+        finally:
+            client.close()
 
     def test_private_secret_file_is_required(self):
         os.chmod(self.secret_path, 0o644)
