@@ -912,7 +912,7 @@ echo '</div><aside class="panel"><h2>Werkstroom</h2><p>Huidige fase: '.$h(\Brebo
 foreach (array_unique($instruments??[]) as $instrument) {
     echo '<div class="contact-row"><strong>'.$h($instrument).'</strong>';
     if ($instrument==='Calculatie') echo '<p><a href="'.$h($dealUrl.'&tab=calculaties').'">Naar calculaties</a></p>';
-    elseif ($instrument==='Offertestudio') echo '<p><a class="office-button" href="'.$h($dealUrl.'&tab=offertes').'">Offerte maken en bewerken</a></p><p>De offerte wordt vanuit deze Deal opgebouwd met de geselecteerde calculatierevisie. Concept, tekst, prijs en uitgifte staan bij elkaar in het tabblad Offertes.</p>';
+    elseif ($instrument==='Offertestudio') echo '<p><a href="'.$h($dealUrl.'&tab=offertes').'">Offerte maken en bewerken</a></p><p>De offerte wordt vanuit deze Deal opgebouwd met de geselecteerde calculatierevisie. Concept, tekst, prijs en uitgifte staan bij elkaar in het tabblad Offertes.</p>';
     else echo '<p>Werkbankkoppeling nog niet beschikbaar</p>';
     echo '</div>';
 }
