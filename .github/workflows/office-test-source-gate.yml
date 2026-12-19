@@ -131,4 +131,5 @@ jobs:
           grep -Fq 'chmod 0600 "$LOCK_FILE"' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           ! grep -Fq '/tmp/onsite-local-speech-requirements.lock' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
           grep -Fq 'Benchmark venv must not be group/world writable' office-independent/deployment/vps/install_onsite_local_speech_engine.sh
+          grep -Fxq 'TimeoutStartSec=660' office-independent/deployment/vps/brebo-office-test-onsite-language.service
           test -s office-independent/deployment/vps/brebo-office-test-onsite-local-speech.service
