@@ -54,7 +54,7 @@ $next=$item['status']==='open' ? (\Brebo\Office\Crm\OfficeCrmFunnel::NEXT[$store
 if (getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
     && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
     require_once dirname(__DIR__).'/src/Crm/OfficeCrmOpportunityProgress.php';
-    $enriched=\Brebo\Office\Crm\OfficeCrmOpportunityProgress::enrich($db,[$item]);
+    $enriched=\Brebo\Office\Crm\OfficeCrmOpportunityProgress::enrich($db,[$item],(int)$operator->operatorId);
     $item=$enriched[0]??$item;
     if ($storedStage==='onhold') {
         $resume=(string)($item['workflow_resume_stage']??'prospect');
