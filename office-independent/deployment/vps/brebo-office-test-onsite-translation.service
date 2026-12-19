@@ -13,7 +13,7 @@ Environment=HF_HUB_DISABLE_TELEMETRY=1
 Environment=OMP_NUM_THREADS=2
 Environment=OPENBLAS_NUM_THREADS=2
 Environment=MKL_NUM_THREADS=2
-ExecStart=/opt/brebo-office-test-onsite-translation/venv/bin/python /opt/brebo-office-test-onsite-translation/onsite_translation_engine.py --model /var/lib/brebo/office-test-onsite-translation/model --socket /run/brebo-office-test-onsite-translation/engine.sock --secret-file /etc/brebo/office-test-onsite-translation.key --threads 2
+ExecStart=/opt/brebo-office-test-onsite-translation/venv/bin/python /opt/brebo-office-test-onsite-translation/onsite_translation_engine.py --model /var/lib/brebo/office-test-onsite-translation/model --socket /run/brebo-office-test-onsite-translation/engine.sock --secret-file /var/lib/brebo/office-test-onsite-translation/secret.key --threads 2
 Restart=on-failure
 RestartSec=10
 StartLimitIntervalSec=300
