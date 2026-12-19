@@ -159,7 +159,9 @@ $completedEarlyBoard=OfficeProjectPortfolioGantt::renderCompact([
   'progress_summary'=>['available'=>true,'actual_percent'=>100.0,'planned_percent'=>100.0,'delta_percent_points'=>0.0,
     'all_done'=>true,'overdue'=>false,'observed_at'=>'2025-12-20 10:00:00','color'=>'darkgreen','reason'=>'Alle werkpakketten aantoonbaar tijdig afgerond']],
 ],'/office-test',$fourYearWindow);
-checkGantt(str_contains($completedEarlyBoard,'overall-darkgreen')&&!str_contains($completedEarlyBoard,'overall-purple'),
+preg_match('/<tr class="overall-project-row" data-project-url="[^"]*id=45".*?<\/tr>/s',$completedEarlyBoard,$completedEarlyRow);
+checkGantt(isset($completedEarlyRow[0])&&str_contains($completedEarlyRow[0],'overall-darkgreen')
+  &&!str_contains($completedEarlyRow[0],'overall-purple'),
   'verified early completion is not relabelled overdue after the planned end date');
 $octoberWindow=OfficeProjectPortfolioGantt::window(['from'=>'2026-10-05','range'=>'4'],$today);
 $pastProgressEndpoint=OfficeProjectPortfolioGantt::renderCompact([
