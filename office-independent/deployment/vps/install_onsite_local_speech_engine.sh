@@ -149,7 +149,7 @@ trap 'rm -f -- "$LOCK_FILE"' EXIT
 chown root:root "$LOCK_FILE"
 chmod 0600 "$LOCK_FILE"
 "$SOURCE_VENV/bin/pip" freeze --all > "$LOCK_FILE"
-if grep -Eq '(^-e | @ file:| @ https?:)' /tmp/onsite-local-speech-requirements.lock; then
+if grep -Eq '(^-e | @ file:| @ https?:)' "$LOCK_FILE"; then
   echo "Benchmark venv contains non-reproducible editable or direct-URL packages"; exit 2;
 fi
 grep -Fxq 'faster-whisper==1.2.1' "$LOCK_FILE" || {
