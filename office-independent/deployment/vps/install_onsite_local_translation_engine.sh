@@ -18,7 +18,7 @@ USER=brebo-office-test-translation
 APP=/opt/brebo-office-test-onsite-translation
 DATA=/var/lib/brebo/office-test-onsite-translation
 MODEL="$DATA/model"
-KEY=/etc/brebo/office-test-onsite-translation.key
+KEY=/var/lib/brebo/office-test-onsite-translation/secret.key
 UNIT=/etc/systemd/system/brebo-office-test-onsite-translation.service
 SOURCE="$(realpath -e -- "$1")"
 
@@ -84,7 +84,7 @@ python3 -m venv "$APP/venv"
 chown root:root "$APP/packages.lock"
 chmod 0444 "$APP/packages.lock"
 
-install -d -o root -g root -m 0755 /etc/brebo
+install -d -o root -g root -m 0755 "$DATA"
 if [[ ! -e "$KEY" ]]; then
   tmp="$(mktemp /run/onsite-madlad-key.XXXXXX)"
   openssl rand -hex 32 > "$tmp"
