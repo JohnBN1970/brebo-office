@@ -199,6 +199,21 @@ try {
                 if($jsonRequested){header('Content-Type: application/json; charset=utf-8');echo json_encode(['knowledge_id'=>$id,'status'=>'draft','revision'=>$revision],JSON_THROW_ON_ERROR);exit;}
                 header('Location: /office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'inspection','scenario_id'=>$scenarioId,'scope'=>$scope,'knowledge_project'=>$project,'knowledge_domain'=>$domain,'knowledge_created'=>'1']).'#mjop-knowledge',true,303);exit;
             }
+            if ($action==='save_material_price_evidence') {
+                if($tab!=='inspection'||isset($_GET['report'])||isset($_GET['view']))throw new InvalidArgumentException('Open de inspectiewerkplek.');
+                $current=$repository->load($actor,$buildingId);
+                if($current['revision']!==$revision)throw new DomainException('Revisieconflict: open de inspectiewerkplek opnieuw.');
+                $project=filter_var($_POST['knowledge_project']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                $domain=$_POST['knowledge_domain']??null;$token=$_POST['material_source_token']??null;
+                if(!is_int($project)||$domain!=='construction'||!is_string($token))throw new InvalidArgumentException('Ongeldige materiaalprijsselectie.');
+                require_once $src.'Maintenance/OfficeMaintenanceKnowledge.php';
+                $service=new \\Brebo\\Office\\Maintenance\\OfficeMaintenanceKnowledge($db);
+                if(!$service->canCreate($actor,$buildingId,$project,'construction'))$respondError(403,'Kennis aanmaken niet toegestaan.');
+                $id=$service->createMaterialPriceEvidence($actor,$buildingId,$project,'construction',$token);
+                if($jsonRequested){header('Content-Type: application/json; charset=utf-8');echo json_encode(['knowledge_id'=>$id,'status'=>'draft','revision'=>$revision,'price_kind'=>'cost'],JSON_THROW_ON_ERROR);exit;}
+                header('Location: /office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'inspection','scenario_id'=>$scenarioId,'scope'=>$scope,
+                    'knowledge_project'=>$project,'knowledge_domain'=>'construction','knowledge_price_created'=>'1']).'#mjop-knowledge',true,303);exit;
+            }
             if ($action === 'export_twinq') {
                 // A download must never mutate the dossier or issue a report.
                 // Keep the existing authenticated building ACL, CSRF and revision check.
@@ -424,14 +439,15 @@ try {
     }
     // Rebuild only the authorized authoring context after a recoverable validation error.
     // Never rebase a stale submission or select an advice source from an authoring POST.
-    $retryKnowledge=$method==='POST' && ($action??null)==='save_knowledge_rule'
+    $retryKnowledge=$method==='POST' && in_array(($action??null),['save_knowledge_rule','save_material_price_evidence'],true)
         && ($status??null)===422 && $error!=='' && $state['revision']===$revision
         && !isset($_GET['report']) && !isset($_GET['view']);
     if ($tab==='inspection' && ($method==='GET'||$retryKnowledge)) {
         require_once $src . 'Maintenance/OfficeMaintenanceKnowledge.php';
         try {
             $knowledgeQuery=$retryKnowledge
-                ? ['knowledge_project'=>$_POST['knowledge_project']??'', 'knowledge_domain'=>$_POST['knowledge_domain']??'inspection']
+                ? ['knowledge_project'=>$_POST['knowledge_project']??'', 'knowledge_domain'=>$_POST['knowledge_domain']??'inspection',
+                    'material_browse'=>'1','material_source'=>$_POST['material_source_token']??'']
                 : $_GET;
             $target=null;
             if ($method==='GET' && $canManage && $csrf!=='' && preg_match('/^new-measure(?:-for-defect)?:/D',$context['edit'])) {
