@@ -26,8 +26,13 @@ ENV_FILE=/etc/brebo/office-test-onsite-local-speech.env
 UNIT=/etc/systemd/system/brebo-office-test-onsite-local-speech.service
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 
-id "$USER" >/dev/null 2>&1 || { echo "Missing service account $USER"; exit 2; }
 getent group "$GROUP" >/dev/null || { echo "Missing service group $GROUP"; exit 2; }
+if ! id "$USER" >/dev/null 2>&1; then
+  useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --gid "$GROUP" "$USER"
+fi
+id -Gn "$USER" | tr ' ' '\n' | grep -Fxq "$GROUP" || {
+  echo "Dedicated speech account must belong to $GROUP"; exit 2;
+}
 [[ -x "$SOURCE_VENV/bin/python" && -x "$SOURCE_VENV/bin/pip" ]] || {
   echo "Existing benchmark venv is incomplete"; exit 2;
 }
