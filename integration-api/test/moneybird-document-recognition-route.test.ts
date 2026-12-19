@@ -125,7 +125,7 @@ describe("authenticated Moneybird document-recognition routes", () => {
     vi.stubGlobal("fetch", fetchMock);
     const response = await router.fetch(await signedRequest(path, "POST", body), baseEnv as Parameters<typeof router.fetch>[1]);
     expect(response.status).toBe(422);
-    expect((await response.json()).error.code).toBe("invalid_document");
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("invalid_document");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
