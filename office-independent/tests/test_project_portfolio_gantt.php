@@ -138,4 +138,20 @@ checkGantt(str_contains($interactive,"event.target.closest('a,details,button,inp
 checkGantt(str_contains($interactive,'event.detail===0')&&str_contains($interactive,'event.preventDefault()'),'keyboard activation is not intercepted by row selection');
 checkGantt(str_contains($interactive,"pointer.type==='touch'")&&str_contains($interactive,'window.location.assign(target.dataset.projectUrl)'),'touch and double-click open the selected project');
 checkGantt(str_contains($interactive,'href="/office-test/projecten/detail?id=7"'),'compact project row keeps a direct project link');
+$progressBoard=OfficeProjectPortfolioGantt::renderCompact([
+ ['id'=>41,'title'=>'Voortgang aantoonbaar','status'=>'active','planned_start'=>'2026-01-01','planned_end'=>'2029-12-31',
+  'progress_summary'=>['available'=>true,'actual_percent'=>62.5,'planned_percent'=>50.0,'delta_percent_points'=>12.5,
+    'observed_at'=>'2026-12-19 10:00:00','color'=>'darkgreen','reason'=>'Voor op lineaire kalenderreferentie']],
+ ['id'=>42,'title'=>'Einddatum verstreken','status'=>'active','planned_start'=>'2025-01-01','planned_end'=>'2025-12-31',
+  'progress_summary'=>['available'=>false,'color'=>'purple','reason'=>'Einddatum aantoonbaar verstreken']],
+ ['id'=>43,'title'=>'Geen voortgangsbewijs','status'=>'active','planned_start'=>'2026-01-01','planned_end'=>'2029-12-31',
+  'progress_summary'=>['available'=>false,'color'=>'gray','reason'=>'Voortgangsbewijs ontbreekt']],
+],'/office-test',$fourYearWindow);
+checkGantt(str_contains($progressBoard,'overall-darkgreen'),'BREBO dark green means verified ahead of linear calendar reference');
+checkGantt(str_contains($progressBoard,'overall-purple'),'BREBO purple remains the overdue/behind state');
+checkGantt(str_contains($progressBoard,'overall-gray'),'unknown progress remains gray');
+checkGantt(str_contains($progressBoard,'Werkelijk 62,5%')&&str_contains($progressBoard,'kalenderreferentie 50,0%'),'show actual and planned progress separately');
+checkGantt(str_contains($progressBoard,'procentpunt'),'show variance in percentage points');
+checkGantt(str_contains($progressBoard,'class="overall-actual-progress"'),'show actual progress as an inner progress bar');
+checkGantt(str_contains($progressBoard,'Voortgang niet beschikbaar'),'do not invent missing percentages');
 echo "OVERALL_PLANNING_RENDER_TEST_OK\n";
