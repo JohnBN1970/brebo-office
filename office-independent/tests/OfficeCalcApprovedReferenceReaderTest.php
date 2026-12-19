@@ -166,6 +166,11 @@ $expect(($calcWorkspace['calc_reference_data']['selector']??null)==='approved:'.
     &&($calcWorkspace['calc_selected']['recipe']['instance_id']??null)==='fixture'
     &&($calcWorkspace['selected']['id']??null)===$calcEvidenceId,
     'MJOP workspace can browse, resolve and reopen exact approved Calc recipe evidence by knowledge revision/hash.');
+$calcWorkspaceJson=json_encode($calcWorkspace,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+$expect(str_contains($calcWorkspaceJson,'norm_source')&&!str_contains($calcWorkspaceJson,'historical_direct_cost')
+    &&!str_contains($calcWorkspaceJson,'unit_costs')&&!str_contains($calcWorkspaceJson,'effective_quantity'),
+    'MJOP workspace JSON exposes only norm structure, never historical Calc quantities or cost components.');
+
 $viewMethod=new ReflectionMethod(\Brebo\Office\Maintenance\OfficeMaintenanceView::class,'knowledgeWorkspace');
 $viewMethod->setAccessible(true);
 $viewHtml=$viewMethod->invoke(null,['knowledge_workspace'=>$calcWorkspace,'building'=>['id'=>1],
