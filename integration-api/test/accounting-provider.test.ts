@@ -63,7 +63,7 @@ describe("Moneybird accounting provider adapter", () => {
         period: null, row_order: 0, tax_report_reference: ["NL/5b", null], is_optional: false, is_selected: true }],
       fiscal_allocations: [{ provider_allocation_id: "792", ledger_account_id: "321", private_ledger_account_id: "654",
         percentage: "10.0", price: "10.00", price_base: "10.00" }],
-      payments: [{ provider_payment_id: "111", amount: "121.00", date: "2026-09-01", financial_mutation_id: "222",
+      payments: [{ provider_payment_id: "111", amount: "121.0000", date: "2026-09-01", financial_mutation_id: "222",
         financial_account_id: "333", transaction_identifier: "TX-1", linked_payment_id: null }],
       attachments: [{ provider_attachment_id: "900", filename: "invoice.pdf", content_type: "application/pdf", size: 500 }],
     }]);
