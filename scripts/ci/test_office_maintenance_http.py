@@ -356,7 +356,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             selected_material_query = {**material_query,"material_source":material_token}
             status, _, page = request(query=selected_material_query, accept="text/html")
             demand(status==200 and b"Geselecteerd prijsbewijs" in page and b"Prijsbewijs als concept opslaan" in page
-                   and b"geen onderhoudsraming" in page,
+                   and b"niet rechtstreeks in de MJOP-raming" in page,
                    "Selected material price evidence is not clearly distinguished from an estimate")
             material_post = {**controls(),"action":"save_material_price_evidence","knowledge_project":"1",
                              "knowledge_domain":"construction","material_source_token":material_token}
