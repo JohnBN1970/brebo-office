@@ -226,6 +226,9 @@ async function submitRecognitionDocument(request: Request, env: Env, path: strin
   const isPng = parsed.data.content_type === "image/png" && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
     && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
   if (!isPdf && !isJpeg && !isPng) return errorResponse(422, "invalid_document", "Document content does not match its declared type.", requestId);
+  const extension = parsed.data.filename.split(".").pop()?.toLowerCase();
+  const expectedExtensions = parsed.data.content_type === "application/pdf" ? ["pdf"] : parsed.data.content_type === "image/jpeg" ? ["jpg", "jpeg"] : ["png"];
+  if (!extension || !expectedExtensions.includes(extension)) return errorResponse(422, "invalid_document", "Document filename does not match its declared type.", requestId);
 
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const sourceSha256 = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
@@ -295,9 +298,10 @@ async function accountingProviderSnapshot(request: Request, env: Env, path: stri
   }
   try {
     const provider = new MoneybirdAccountingProvider(env);
-    const [purchase_invoices, ledger_accounts] = await Promise.all([
+    const [purchase_invoices, ledger_accounts, tax_rates] = await Promise.all([
       provider.listPurchaseInvoices(),
       provider.listLedgerAccounts(),
+      provider.listTaxRates(),
     ]);
     return Response.json({
       status: "ok",
@@ -305,6 +309,7 @@ async function accountingProviderSnapshot(request: Request, env: Env, path: stri
       provider: provider.provider,
       purchase_invoices,
       ledger_accounts,
+      tax_rates,
     }, { headers: { "Cache-Control": "no-store, private" } });
   } catch (error) {
     const providerStatus = error instanceof MoneybirdResponseError ? error.status : null;

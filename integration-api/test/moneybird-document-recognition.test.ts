@@ -38,6 +38,8 @@ describe("Moneybird document-recognition adapter", () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(String(fetchMock.mock.calls[0]![0])).toContain("/documents/typeless_documents.json?filter=");
+    expect(String(fetchMock.mock.calls[0]![0])).toContain("reference%3ACCDOC-");
+    expect(String(fetchMock.mock.calls[0]![0])).not.toContain("period%3A");
     expect(String(fetchMock.mock.calls[1]![0])).toBe("https://moneybird.com/api/v2/999/documents/typeless_documents.json");
     expect(JSON.parse(String((fetchMock.mock.calls[1]![1] as RequestInit).body))).toEqual({ typeless_document: { reference } });
     const attachCall = fetchMock.mock.calls[2]![1] as RequestInit;
@@ -116,6 +118,8 @@ describe("Moneybird document-recognition adapter", () => {
     }]));
     vi.stubGlobal("fetch", fetchMock);
     const result = await new MoneybirdDocumentRecognitionProvider(env).listPending();
+    expect(String(fetchMock.mock.calls[0]![0])).toContain("state%3Anew");
+    expect(String(fetchMock.mock.calls[0]![0])).not.toContain("period%3A");
     expect(result).toEqual([{
       provider: "moneybird", provider_document_id: "123", reference: "CCDOC-" + "a".repeat(64),
       document_date: "2026-12-19", state: "new", created_at: "2026-12-19T10:00:00Z",

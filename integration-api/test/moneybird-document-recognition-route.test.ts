@@ -129,6 +129,27 @@ describe("authenticated Moneybird document-recognition routes", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("validates filename compatibility before reserving the source hash", async () => {
+    const input = await fixture();
+    const wrongBody = JSON.stringify({ filename: "synthetic.png", content_type: "application/pdf", content_base64: toBase64(input.bytes) });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json({ id: "987654321", reference: "CCDOC-" + input.sourceHash, state: "new", attachments: [] }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ id: "55" }))
+      .mockResolvedValueOnce(Response.json({
+        id: "987654321", reference: "CCDOC-" + input.sourceHash, state: "new",
+        attachments: [{ id: "55", filename: "cc-" + input.sourceHash.slice(0, 12) + "-synthetic-invoice.pdf", content_type: "application/pdf", size: input.bytes.byteLength }],
+      }));
+    vi.stubGlobal("fetch", fetchMock);
+    const rejected = await router.fetch(await signedRequest(path, "POST", wrongBody), baseEnv as Env);
+    expect(rejected.status).toBe(422);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const correctedBody = JSON.stringify({ filename: "synthetic-invoice.pdf", content_type: "application/pdf", content_base64: toBase64(input.bytes) });
+    const accepted = await router.fetch(await signedRequest(path, "POST", correctedBody), baseEnv as Env);
+    expect(accepted.status).toBe(202);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
   it("requires reconciliation after an uncertain provider response and does not retry the write", async () => {
     const input = await fixture();
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response("private-provider-token", { status: 403 }));

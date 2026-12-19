@@ -64,13 +64,14 @@ export interface AccountingPurchaseInvoice {
 }
 
 export interface AccountingLedgerAccount {
-  provider_account_id: string;
-  name: string;
-  account_type: string;
-  account_code: string | null;
-  parent_provider_account_id: string | null;
-  active: boolean;
-  allowed_document_types: string[];
+  provider_account_id: string; name: string; account_type: string; account_code: string | null;
+  parent_provider_account_id: string | null; active: boolean; allowed_document_types: string[];
+  taxonomy: { version: string | null; code: string | null; name: string | null; english_name: string | null; reference: string | null; } | null;
+  financial_account_id: string | null; created_at: string | null; updated_at: string | null;
+}
+export interface AccountingTaxRate {
+  provider_tax_rate_id: string; name: string; percentage: string; tax_rate_type: string;
+  show_tax: boolean | null; active: boolean | null; country: string | null;
 }
 
 /**
@@ -81,4 +82,5 @@ export interface AccountingProvider {
   readonly provider: string;
   listPurchaseInvoices(): Promise<AccountingPurchaseInvoice[]>;
   listLedgerAccounts(): Promise<AccountingLedgerAccount[]>;
+  listTaxRates(): Promise<AccountingTaxRate[]>;
 }

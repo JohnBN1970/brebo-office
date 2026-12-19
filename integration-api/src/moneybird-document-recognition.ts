@@ -102,7 +102,7 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
   async listPending(): Promise<DocumentRecognitionPendingDocument[]> {
     const documents: MoneybirdTypelessDocument[] = [];
     for (let page = 1; page <= 10; page++) {
-      const filter = "period:this_year,state:new,attachment:with";
+      const filter = "state:new";
       const url = `${this.base}/documents/typeless_documents.json?filter=${encodeURIComponent(filter)}&per_page=100&page=${page}`;
       const response = await moneybirdFetch(url, this.env, { method: "GET", signal: AbortSignal.timeout(10000) });
       const raw: unknown = await response.json();
@@ -125,7 +125,7 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
   }
 
   private async findByReference(reference: string): Promise<MoneybirdTypelessDocument | null> {
-    const filter = `period:this_year,reference:${reference}`;
+    const filter = `reference:${reference}`;
     const url = `${this.base}/documents/typeless_documents.json?filter=${encodeURIComponent(filter)}&per_page=100&page=1`;
     const response = await moneybirdFetch(url, this.env, { method: "GET", signal: AbortSignal.timeout(10000) });
     const raw: unknown = await response.json();

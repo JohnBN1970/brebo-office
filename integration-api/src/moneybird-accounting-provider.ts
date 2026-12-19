@@ -1,9 +1,10 @@
 import type {
   AccountingLedgerAccount,
   AccountingProvider,
+  AccountingTaxRate,
   AccountingPurchaseInvoice,
 } from "./accounting-provider";
-import { listLedgerAccounts, listPurchaseInvoices } from "./moneybird";
+import { listLedgerAccounts, listPurchaseInvoices, listTaxRates } from "./moneybird";
 
 type MoneybirdAccountingEnv = Pick<Env, "MONEYBIRD_ADMINISTRATION_ID" | "MONEYBIRD_ACCESS_TOKEN">;
 
@@ -78,6 +79,14 @@ export class MoneybirdAccountingProvider implements AccountingProvider {
     }));
   }
 
+  async listTaxRates(): Promise<AccountingTaxRate[]> {
+    const rates = await listTaxRates(this.env as Env);
+    return rates.map(rate => ({
+      provider_tax_rate_id: rate.id, name: rate.name, percentage: rate.percentage,
+      tax_rate_type: rate.tax_rate_type, show_tax: rate.show_tax, active: rate.active, country: rate.country,
+    }));
+  }
+
   async listLedgerAccounts(): Promise<AccountingLedgerAccount[]> {
     const accounts = await listLedgerAccounts(this.env as Env);
     return accounts.map(account => ({
@@ -88,6 +97,14 @@ export class MoneybirdAccountingProvider implements AccountingProvider {
       parent_provider_account_id: account.parent_id,
       active: account.active,
       allowed_document_types: account.allowed_document_types,
+      taxonomy: account.taxonomy_item ? {
+        version: account.taxonomy_item.taxonomy_version, code: account.taxonomy_item.code,
+        name: account.taxonomy_item.name, english_name: account.taxonomy_item.name_english,
+        reference: account.taxonomy_item.reference,
+      } : null,
+      financial_account_id: account.financial_account_id,
+      created_at: account.created_at,
+      updated_at: account.updated_at,
     }));
   }
 }

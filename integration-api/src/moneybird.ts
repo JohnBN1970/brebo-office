@@ -31,9 +31,18 @@ export interface MoneybirdPurchaseInvoiceResult {
   attachments: MoneybirdPurchaseInvoiceAttachmentResult[]; version: string | number | null; origin: string | null;
 }
 export interface MoneybirdLedgerAmount { ledger_account_id:string; ledger_account_name:string|null; account_type:string|null; value:string; }
+export interface MoneybirdLedgerTaxonomyItemResult {
+  taxonomy_version: string | null; code: string | null; name: string | null; name_english: string | null; reference: string | null;
+}
 export interface MoneybirdLedgerAccountResult {
   id: string; name: string; account_type: string; account_id: string | null; parent_id: string | null;
-  active: boolean; allowed_document_types: string[];
+  active: boolean; allowed_document_types: string[]; taxonomy_item: MoneybirdLedgerTaxonomyItemResult | null;
+  financial_account_id: string | null; created_at: string | null; updated_at: string | null;
+}
+export interface MoneybirdTaxRateResult {
+  id: string; name: string; percentage: string; tax_rate_type: string;
+  show_tax: boolean | null; active: boolean | null; country: string | null;
+  created_at: string | null; updated_at: string | null;
 }
 export interface MoneybirdBusinessHealthResult { period:string; profit_loss:{total_revenue:string;gross_profit:string;operating_profit:string;net_profit:string;total_expenses:string;revenue_by_ledger_account:MoneybirdLedgerAmount[];direct_costs_by_ledger_account:MoneybirdLedgerAmount[];expenses_by_ledger_account:MoneybirdLedgerAmount[];other_income_expenses_by_ledger_account:MoneybirdLedgerAmount[];}; bank:{opening_balance:string;closing_balance:string;accounts:Array<{id:string;name:string;identifier:string;type:string;currency:string;opening_balance:string;closing_balance:string}>;}; }
 export async function checkMoneybirdConnection(env: Env): Promise<MoneybirdConnectionResult> { const administrationId=env.MONEYBIRD_ADMINISTRATION_ID; const response=await moneybirdFetch("https://moneybird.com/api/v2/administrations.json",env,{method:"GET"}); const value:unknown=await response.json(); if(!Array.isArray(value)) throw new MoneybirdResponseError(502,"Invalid Moneybird response."); const administration=value.find(candidate=>!!candidate&&typeof candidate==="object"&&String((candidate as Record<string,unknown>).id??"")===administrationId); if(!administration||typeof administration!=="object") throw new MoneybirdResponseError(404,"Configured Moneybird administration is not accessible."); return {administration_id:administrationId,administration_name:typeof (administration as Record<string,unknown>).name==="string"?(administration as Record<string,unknown>).name as string:null}; }
@@ -50,13 +59,53 @@ export async function listLedgerAccounts(env: Env): Promise<MoneybirdLedgerAccou
     const name = stringValue(row.name) ?? "";
     const accountType = stringValue(row.account_type) ?? "";
     if (!/^\d+$/.test(id) || !name || !accountType) throw new MoneybirdResponseError(502, "Invalid Moneybird ledger account response.");
+    const taxonomyRaw = row.taxonomy_item && typeof row.taxonomy_item === "object" && !Array.isArray(row.taxonomy_item)
+      ? row.taxonomy_item as Record<string, unknown> : null;
     return {
       id, name, account_type: accountType, account_id: stringValue(row.account_id),
-      parent_id: stringValue(row.parent_id), active: typeof row.active === "boolean" ? row.active : false,
+      parent_id: stringValue(row.parent_id), active: typeof row.active === "boolean" ? row.active : row.archived !== true,
       allowed_document_types: Array.isArray(row.allowed_document_types)
         ? row.allowed_document_types.filter((entry): entry is string => typeof entry === "string") : [],
+      taxonomy_item: taxonomyRaw ? {
+        taxonomy_version: stringValue(taxonomyRaw.taxonomy_version), code: stringValue(taxonomyRaw.code),
+        name: stringValue(taxonomyRaw.name), name_english: stringValue(taxonomyRaw.name_english),
+        reference: stringValue(taxonomyRaw.reference),
+      } : null,
+      financial_account_id: stringValue(row.financial_account_id),
+      created_at: stringValue(row.created_at), updated_at: stringValue(row.updated_at),
     };
   });
+}
+export async function listTaxRates(env: Env): Promise<MoneybirdTaxRateResult[]> {
+  const base = `https://moneybird.com/api/v2/${encodeURIComponent(env.MONEYBIRD_ADMINISTRATION_ID)}`;
+  const result: MoneybirdTaxRateResult[] = [];
+  for (let page = 1; page <= 100; page++) {
+    const response = await moneybirdFetch(`${base}/tax_rates.json?per_page=100&page=${page}`, env, {
+      method: "GET", signal: AbortSignal.timeout(10000),
+    });
+    const raw: unknown = await response.json();
+    if (!Array.isArray(raw)) throw new MoneybirdResponseError(502, "Invalid Moneybird tax rate response.");
+    const rows = raw.map(candidate => {
+      if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) throw new MoneybirdResponseError(502, "Invalid Moneybird tax rate response.");
+      const row = candidate as Record<string, unknown>;
+      const id = String(row.id ?? "");
+      const name = stringValue(row.name) ?? "";
+      const percentage = stringValue(row.percentage) ?? "";
+      const taxRateType = stringValue(row.tax_rate_type) ?? "";
+      if (!/^\d+$/.test(id) || !name || !/^-?\d+(?:\.\d+)?$/.test(percentage) || !taxRateType) {
+        throw new MoneybirdResponseError(502, "Invalid Moneybird tax rate response.");
+      }
+      return {
+        id, name, percentage, tax_rate_type: taxRateType,
+        show_tax: typeof row.show_tax === "boolean" ? row.show_tax : null,
+        active: typeof row.active === "boolean" ? row.active : null,
+        country: stringValue(row.country), created_at: stringValue(row.created_at), updated_at: stringValue(row.updated_at),
+      };
+    });
+    result.push(...rows);
+    if (rows.length < 100) break;
+  }
+  return result;
 }
 export async function listSalesInvoices(env: Env): Promise<MoneybirdSalesInvoiceReceivableResult[]> { const base=`https://moneybird.com/api/v2/${encodeURIComponent(env.MONEYBIRD_ADMINISTRATION_ID)}`; const byId=new Map<string,MoneybirdSalesInvoiceReceivableResult>(); await collectSalesInvoices(base,"period:this_year,state:all",env,byId); await collectSalesInvoices(base,"state:open",env,byId); return Array.from(byId.values()); }
 export async function getBusinessHealth(env:Env):Promise<MoneybirdBusinessHealthResult>{ const base=`https://moneybird.com/api/v2/${encodeURIComponent(env.MONEYBIRD_ADMINISTRATION_ID)}`; const [profitLossRaw,ledgerAccountsRaw,financialAccountsRaw,aggregateCashRaw]=await Promise.all([moneybirdJson(`${base}/reports/profit_loss.json?period=this_year`,env),moneybirdJson(`${base}/ledger_accounts.json`,env),moneybirdJson(`${base}/financial_accounts.json`,env),moneybirdJson(`${base}/reports/cash_flow.json?period=this_month`,env)]); if(!profitLossRaw||typeof profitLossRaw!=="object"||Array.isArray(profitLossRaw))throw new MoneybirdResponseError(502,"Invalid Moneybird profit-loss response."); if(!Array.isArray(ledgerAccountsRaw)||!Array.isArray(financialAccountsRaw))throw new MoneybirdResponseError(502,"Invalid Moneybird account response."); if(!aggregateCashRaw||typeof aggregateCashRaw!=="object"||Array.isArray(aggregateCashRaw))throw new MoneybirdResponseError(502,"Invalid Moneybird cash-flow response."); const ledgerNames=new Map<string,{name:string|null;account_type:string|null}>(); for(const candidate of ledgerAccountsRaw){if(!candidate||typeof candidate!=="object")continue;const row=candidate as Record<string,unknown>;const id=stringValue(row.id);if(!id)continue;ledgerNames.set(id,{name:stringValue(row.name),account_type:stringValue(row.account_type)});} const profitLoss=profitLossRaw as Record<string,unknown>,aggregateCash=aggregateCashRaw as Record<string,unknown>; const bankAccounts=financialAccountsRaw.filter((candidate):candidate is Record<string,unknown>=>!!candidate&&typeof candidate==="object"&&!Array.isArray(candidate)&&String((candidate as Record<string,unknown>).type??"").includes("BankAccount")); const accounts=await Promise.all(bankAccounts.map(async(account)=>{const id=String(account.id??"");let cash:Record<string,unknown>={};if(id){const raw=await moneybirdJson(`${base}/reports/cash_flow.json?period=this_month&financial_account_id=${encodeURIComponent(id)}`,env);if(raw&&typeof raw==="object"&&!Array.isArray(raw))cash=raw as Record<string,unknown>;}return{id,name:stringValue(account.name)??"Bankrekening",identifier:stringValue(account.identifier)??"",type:stringValue(account.type)??"BankAccount",currency:stringValue(account.currency)??"EUR",opening_balance:numberString(cash.opening_balance),closing_balance:numberString(cash.closing_balance)};})); return{period:"this_year",profit_loss:{total_revenue:numberString(profitLoss.total_revenue),gross_profit:numberString(profitLoss.gross_profit),operating_profit:numberString(profitLoss.operating_profit),net_profit:numberString(profitLoss.net_profit),total_expenses:numberString(profitLoss.total_expenses),revenue_by_ledger_account:ledgerAmounts(profitLoss.revenue_by_ledger_account,ledgerNames),direct_costs_by_ledger_account:ledgerAmounts(profitLoss.direct_costs_by_ledger_account,ledgerNames),expenses_by_ledger_account:ledgerAmounts(profitLoss.expenses_by_ledger_account,ledgerNames),other_income_expenses_by_ledger_account:ledgerAmounts(profitLoss.other_income_expenses_by_ledger_account,ledgerNames)},bank:{opening_balance:numberString(aggregateCash.opening_balance),closing_balance:numberString(aggregateCash.closing_balance),accounts}}; }
