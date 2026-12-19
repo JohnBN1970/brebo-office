@@ -16,17 +16,17 @@ $translation=[
     'target_language'=>'nl','human_review_required'=>true,
 ];
 $result=OnSiteLocalSpeechClient::translatedResult($transcription,$translation,'nl');
-assert($result['status']==='translated');
-assert($result['source_text']===$transcription['source_text']);
-assert($result['translated_text']===$translation['translated_text']);
-assert($result['detected_languages']===['pl']);
-assert($result['human_review_required']===true);
+if($result['status']!=='translated')throw new RuntimeException('translated_status');
+if($result['source_text']!==$transcription['source_text'])throw new RuntimeException('source_preserved');
+if($result['translated_text']!==$translation['translated_text'])throw new RuntimeException('translation_preserved');
+if($result['detected_languages']!==['pl'])throw new RuntimeException('language_preserved');
+if($result['human_review_required']!==true)throw new RuntimeException('review_required');
 
 $uncertain=$transcription;
 $uncertain['status']='uncertain';
 $uncertainResult=OnSiteLocalSpeechClient::translatedResult($uncertain,$translation,'nl');
-assert($uncertainResult['status']==='uncertain');
-assert($uncertainResult['translated_text']===null);
+if($uncertainResult['status']!=='uncertain')throw new RuntimeException('uncertain_status');
+if($uncertainResult['translated_text']!==null)throw new RuntimeException('uncertain_translation_hidden');
 
 $mismatch=$translation;
 $mismatch['source_text']='Different source';
