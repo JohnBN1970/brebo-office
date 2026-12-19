@@ -141,4 +141,6 @@ jobs:
           grep -Fq 'Final operating policy is fully local' docs/ONSITE_LOCAL_SPEECH_ENGINE.md
           grep -Fq 'local_translation_not_ready' office-independent/bin/office-onsite-language-worker.php
           ! grep -Fq '$client->automaticTranslate($transcription['"'"'source_text'"'"']' office-independent/bin/office-onsite-language-worker.php
+          ! grep -Fq 'automaticTranslate(' office-independent/bin/office-onsite-language-worker.php
+          ! grep -Fq 'automaticSpeech(' office-independent/bin/office-onsite-language-worker.php
           test -s office-independent/deployment/vps/brebo-office-test-onsite-local-speech.service
