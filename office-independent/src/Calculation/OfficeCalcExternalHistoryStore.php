@@ -56,6 +56,30 @@ SQL;
 
     public function __construct(private readonly PDO $db) {}
 
+    /** Serialize the global source-hash check without a second registry table. */
+    private array $sourceLocks=[];
+
+    private function acquireSourceLock():void
+    {
+        if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql')return;
+        // One short critical section avoids cross-Deal races and InnoDB
+        // gap-lock deadlocks on the existing source table (no global hash index).
+        $name='brebo_office_calc_source_registry';
+        $q=$this->db->prepare('SELECT GET_LOCK(?,10)');
+        $q->execute([$name]);
+        if((int)$q->fetchColumn()!==1)throw new DomainException('De bronregistratie is bezet. Probeer het opnieuw.');
+        $this->sourceLocks[$name]=true;
+    }
+
+    private function releaseSourceLocks():void
+    {
+        if($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'){$this->sourceLocks=[];return;}
+        foreach(array_keys($this->sourceLocks) as $name){
+            try{$q=$this->db->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$name]);}
+            finally{unset($this->sourceLocks[$name]);}
+        }
+    }
+
     private static function sha(mixed $value): bool
     {
         return is_string($value)&&preg_match('/^[a-f0-9]{64}$/D',$value)===1;
@@ -118,7 +142,8 @@ SQL;
     }
 
     /** Validate exact native readback, also on an idempotent retry. */
-    private function verifyStored(int $version,int $native,array $c,array $checked,array $tail):void
+    private function verifyStored(int $version,int $native,array $c,array $checked,array $tail,
+        string $expectedStatus=OfficeCalcVersionSelection::EXTERNAL_HISTORY):void
     {
         // Reconcile readback of stored fields before any commit; never
         // assume a DB driver preserved precision or source metadata.
@@ -144,7 +169,7 @@ SQL;
         $q=$this->db->prepare('SELECT calculation_id,status,direct_cost,sales_price FROM calculation_versions WHERE id=?');
         $q->execute([$version]);$savedVersion=$q->fetch(PDO::FETCH_ASSOC);
         self::require(is_array($savedVersion)&&(int)$savedVersion['calculation_id']===$native
-            &&$savedVersion['status']===OfficeCalcVersionSelection::EXTERNAL_HISTORY
+            &&$savedVersion['status']===$expectedStatus
             &&bccomp((string)$savedVersion['direct_cost'],$checked['direct_total'],8)===0
             &&bccomp((string)$savedVersion['sales_price'],$tail['sale_ex_vat_display'],2)===0,
             'Native revisiegrondslag wijkt af na opslag.');
@@ -224,6 +249,10 @@ SQL;
             $tail=$commercial['tail_rows']??null;
             self::require(is_array($tail)&&array_is_list($tail)&&count($tail)>=6&&count($tail)<=1000,
                 'Bevestigde commerciële bronstaart ontbreekt.');
+            $q=$db->prepare('SELECT v.id AS version_id,v.version_no,v.status,s.modified_at_utc,s.modified_origin,s.source_sha256
+                FROM office_calc_external_version_sources s JOIN calculation_versions v ON v.id=s.version_id
+                WHERE s.calculation_id=? ORDER BY s.modified_at_utc,v.version_no');
+            $q->execute([(int)$identity['id']]);$sourceHistory=$q->fetchAll(PDO::FETCH_ASSOC);
             unset($revision['commercial_json']);
             $hours='0.0000';
             foreach($rows as $row){$hours=bcadd($hours,(string)($row['calc_labor_hours']??'0'),4);}
@@ -242,7 +271,8 @@ SQL;
                 } catch(\DomainException|\RuntimeException|\JsonException $e){$structure=null;}
             }
             unset($revision['reviewed_by'],$revision['confirmed_by']);
-            return ['summary'=>$summary,'revision'=>$revision,'lines'=>$rows,'hours'=>$hours,'deal_id'=>(int)$identity['opportunity_id'],'structure'=>$structure,'tail'=>$tail];
+            return ['summary'=>$summary,'revision'=>$revision,'lines'=>$rows,'hours'=>$hours,'deal_id'=>(int)$identity['opportunity_id'],
+                'structure'=>$structure,'tail'=>$tail,'source_history'=>$sourceHistory];
         } catch(\Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
     }
 
@@ -332,7 +362,9 @@ SQL;
             $q->execute([$actor]);self::require($q->fetchColumn()!==false
                 &&(new \Brebo\Office\Approval\OfficeTestSiteAdministratorAccess($this->db))->isAuthorized((string)$actor,true),
                 'Bevoegde Office-test beheerder vereist.');
-            // Full original package is re-verified in private storage before any canonical write.
+
+            // Re-read and hash-check the complete original package before any
+            // canonical write. Browser fields never contain native rows.
             $embeddedRevision=null;
             $evidenceJson=$uploads->loadCalcPreviewEvidence((string)$actor,$deal,$dealRevision,$job,$previewSha,true,$embeddedRevision);
             if($embeddedRevision!==null) {
@@ -347,10 +379,12 @@ SQL;
             $candidate=$e['native_candidate'];$sourcePrice=$candidate['source_commercial_evidence']['sale_ex_vat_display'];
             self::require(bccomp(self::decimal($sale,2),$sourcePrice,2)===0&&bccomp($sale,'0',2)>0,
                 'Bevestig de exacte oorspronkelijke verkoopwaarde.');
+
             $q=$this->db->prepare('SELECT id,calculation_id,project_id FROM office_calc_crm_drafts WHERE opportunity_id=?'.$lock);
             $q->execute([$deal]);$drafts=$q->fetchAll(PDO::FETCH_ASSOC);
             self::require(count($drafts)<=1,'Kies eerst expliciet één canonieke calculatie.');
-            if (!$drafts) {
+            $newDraft=$drafts===[];
+            if($newDraft) {
                 $this->db->exec('INSERT INTO office_calc_calculations(project_id) VALUES(NULL)');
                 $identity=(int)$this->db->lastInsertId();
                 $q=$this->db->prepare('INSERT INTO office_calc_crm_drafts(opportunity_id,crm_revision,created_by,project_id,calculation_id) VALUES(?,?,?,NULL,?)');
@@ -361,22 +395,27 @@ SQL;
                 $draft=(int)$drafts[0]['id'];$identity=(int)$drafts[0]['calculation_id'];
                 self::require($drafts[0]['project_id']===null,'Calculatie is al overgedragen.');
             }
+
             $audit=new OfficeCalcDraftCollaboration($this->db);
             self::require($audit->canEdit($actor,$draft),'Calculatie is niet beschikbaar voor deze beheerder.');
             $state=$audit->state($draft);
-            if($state['calculation']===null) {
+            if($newDraft) {
+                self::require($state['calculation']===null,'Nieuwe Deal heeft al een native calculatie-identiteit.');
                 $q=$this->db->prepare("INSERT INTO calculations(office_project_id,office_calculation_id,code,title,status) VALUES(NULL,?,?,?,'draft')");
                 $q->execute([$identity,'CRM-DRAFT-'.$draft,'CRM calculatie #'.$draft]);
                 $native=(int)$this->db->lastInsertId();
-            } else $native=(int)$state['calculation']['id'];
-            if($state['version']===null) {
                 OfficeCalcVersionSelection::initialNumber($this->db,$native);
                 $q=$this->db->prepare("INSERT INTO calculation_versions(calculation_id,version_no,status) VALUES(?,1,'draft')");
                 $q->execute([$native]);
+            } else {
+                self::require(is_array($state['calculation'])&&$state['version']!==null
+                    &&($state['calculation']['status']??null)==='draft'
+                    &&in_array(($state['version']['status']??null),['draft',OfficeCalcVersionSelection::EXTERNAL_CONFIRMED],true),
+                    'De bestaande calculatie is vergrendeld of niet beschikbaar voor een bronrevisie.');
+                $native=(int)$state['calculation']['id'];
             }
+
             $state=$audit->state($draft);
-            self::require($state['lines']===[]&&($state['version']['status']??null)==='draft'
-                &&($state['calculation']['status']??null)==='draft','Bestaande actieve calculatie wordt niet overschreven.');
             $review=['contract'=>'office-calc-confirmed-external-structure-archive-v1','draft_id'=>$draft,'native_calculation_id'=>$native,
                 'reviewed_by'=>$actor,'source_retained'=>true,'identity_confirmed'=>true,'mapping_complete'=>false,
                 'archive_only'=>true,'structure_archive_confirmed'=>true,'source_manifest_sha256'=>$e['source_manifest_sha256'],
@@ -385,15 +424,36 @@ SQL;
                 'structure_evidence'=>$e];
             $raw=json_encode($review,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
             $reviewSha=hash('sha256',$raw);$loader=static fn()=>$raw;
+
+            if(!$newDraft) {
+                // A later upload is a source revision of the SAME canonical
+                // calculation. It is archived and audited, but never replaces
+                // the active editable/confirmed revision or creates a new Deal
+                // draft, calculation identity, quote or project.
+                $stored=$this->appendInternal($draft,$actor,$audit->token($state),$reviewSha,$rights,$loader,true);
+                if($stored['status']!=='already_registered')
+                    $uploads->retainCalcConfirmation((string)$actor,$deal,$dealRevision,$job,$previewSha,$reviewSha,$raw);
+                $stored['draft_id']=$draft;
+                $stored['active_version_changed']=false;
+                $stored['approved_for_execution']=false;
+                $stored['customer_accepted']=false;
+                $this->db->commit();
+                return $stored;
+            }
+
+            self::require($state['lines']===[]&&($state['version']['status']??null)==='draft',
+                'Bestaande actieve calculatie wordt niet overschreven.');
             $stored=$this->appendInternal($draft,$actor,$audit->token($state),$reviewSha,$rights,$loader,true);
             $result=$this->confirmInternal($draft,$actor,$stored['version_id'],$audit->token($audit->state($draft)),$reviewSha,$sale,$rights,$loader,true);
-            // The exact confirmation envelope is durable before DB commit. A
-            // failed commit may leave private evidence, never a partial active version.
+            // Retain the exact wrapper before commit. A failed commit may leave
+            // private evidence, never a partial active financial version.
             $uploads->retainCalcConfirmation((string)$actor,$deal,$dealRevision,$job,$previewSha,$reviewSha,$raw);
             $result['draft_id']=$draft;
             $this->db->commit();return $result;
         } catch (\Throwable $e) {
             if($this->db->inTransaction())$this->db->rollBack();throw $e;
+        } finally {
+            $this->releaseSourceLocks();
         }
     }
 
@@ -536,7 +596,7 @@ SQL;
             $audit->expect($expectedRevision,$before);
             $native=(int)($before['calculation']['id']??0);
             self::require($native>0&&($before['calculation']['status']??null)==='draft'
-                &&($before['version']['status']??null)==='draft',
+                &&in_array(($before['version']['status']??null),['draft',OfficeCalcVersionSelection::EXTERNAL_CONFIRMED],true),
                 'Eerst een bestaande actieve, niet-geaccepteerde calculatie vereist.');
             $q=$this->db->prepare('SELECT id FROM calculations WHERE id=?'.$lock);
             $q->execute([$native]);
@@ -579,19 +639,33 @@ SQL;
                 self::require(($c[$key]??null)===false,'Onjuiste kandidaatreviewgrens.');
             $checked=OfficeCalcExternalImportPreflight::review($c['source_sha256'],$c['mapping_version'],$c['pairs'],$c['source_totals']);
             $commercialJson=self::commercial($c,$checked);
+            $reviewContent=$structured?$r['structure_evidence']:$c;
+            $reviewContentSha=hash('sha256',json_encode($reviewContent,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
             $revision=$r['revision'];
             self::require(($revision['calculation_id']??null)===$native
                 &&($revision['source_sha256']??null)===$checked['source_sha256'],
                 'Revisie hoort niet bij deze broncalculatie.');
+            // Keep the lock until the outer upload transaction commits, so two
+            // concurrent Deals cannot both pass the global duplicate check.
+            $this->acquireSourceLock();
+            // The same exact .calc bytes may belong to only one canonical Office
+            // calculation. A second Deal must link to that calculation instead
+            // of silently creating a duplicate identity.
+            $q=$this->db->prepare('SELECT calculation_id FROM office_calc_external_version_sources WHERE source_sha256=? LIMIT 1'
+                .$lock);
+            $q->execute([$checked['source_sha256']]);$globalIdentity=$q->fetchColumn();
+            self::require($globalIdentity===false||(int)$globalIdentity===$native,
+                'Deze .calc-bron is al gekoppeld aan een andere Office-calculatie. Koppel de bestaande calculatie; maak geen duplicaat.');
 
             $q=$this->db->prepare('SELECT s.version_id,s.source_sha256,s.modified_at_utc,s.modified_origin,
-                       s.calculation_id,s.commercial_json,s.commercial_sha256,s.source_manifest_sha256,s.review_sha256,v.calculation_id AS native_id,v.status
+                       s.calculation_id,s.mapping_version,s.commercial_json,s.commercial_sha256,s.source_manifest_sha256,s.review_sha256,v.calculation_id AS native_id,v.status
                 FROM office_calc_external_version_sources s JOIN calculation_versions v ON v.id=s.version_id
                 WHERE s.calculation_id=?'.$lock);
             $q->execute([$native]);
             $persisted=[];$already=null;
             foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                self::require((int)$row['native_id']===$native&&$row['status']===OfficeCalcVersionSelection::EXTERNAL_HISTORY
+                self::require((int)$row['native_id']===$native
+                    &&in_array($row['status'],[OfficeCalcVersionSelection::EXTERNAL_HISTORY,OfficeCalcVersionSelection::EXTERNAL_CONFIRMED],true)
                     &&hash_equals((string)$row['commercial_sha256'],hash('sha256',(string)$row['commercial_json'])),
                     'Bestaande externe bronbinding is niet intact.');
                 $persisted[]=['calculation_id'=>$native,'version_id'=>(int)$row['version_id'],
@@ -604,13 +678,30 @@ SQL;
             if ($already!==null) {
                 self::require(hash_equals((string)$already['commercial_sha256'],hash('sha256',$commercialJson)),
                     'Bestaande bronrevisie heeft andere commerciële bronwaarden.');
-                // The exact confirmed private review binds raw structure and its
-                // ordinal-to-native projection, not merely the financial total.
-                self::require(hash_equals((string)$already['source_manifest_sha256'],$r['source_manifest_sha256'])
-                    &&hash_equals((string)$already['review_sha256'],$reviewSha),
-                    'Bestaande bronrevisie heeft een andere bevestigde reviewbinding.');
-                $this->verifyStored((int)$already['version_id'],$native,$c,$checked,json_decode($commercialJson,true,32,JSON_THROW_ON_ERROR));
-                if (!$joined) $this->db->commit();
+                // Exact source bytes are the idempotency key, but the complete
+                // source structure must also match. A new staging job may change
+                // the envelope; it may never silently replace text, notes or hierarchy.
+                self::require((string)$already['mapping_version']===$checked['mapping_version']
+                    &&hash_equals((string)$already['source_manifest_sha256'],(string)$r['source_manifest_sha256']),
+                    'Bestaande bronrevisie heeft een andere bronmanifest- of mappingbinding.');
+                $q=$this->db->prepare('SELECT after_json FROM office_calc_crm_draft_changes WHERE draft_id=? AND event_kind=? ORDER BY id DESC');
+                $q->execute([$draft,'revision_saved']);$priorContentSha=null;$priorReviewSha=null;
+                foreach($q->fetchAll(PDO::FETCH_COLUMN) as $auditJson){
+                    $event=json_decode((string)$auditJson,true);
+                    $binding=$event['external_history']??null;
+                    if(is_array($binding)&&($binding['source_sha256']??null)===$checked['source_sha256']){
+                        $priorContentSha=$binding['review_content_sha256']??null;
+                        $priorReviewSha=$binding['review_sha256']??null;
+                        break;
+                    }
+                }
+                self::require(is_string($priorContentSha)
+                    ? hash_equals($priorContentSha,$reviewContentSha)
+                    : is_string($priorReviewSha)&&hash_equals($priorReviewSha,$reviewSha),
+                    'De volledige bronstructuur wijkt af van de eerder vastgelegde revisie.');
+                $this->verifyStored((int)$already['version_id'],$native,$c,$checked,
+                    json_decode($commercialJson,true,32,JSON_THROW_ON_ERROR),(string)$already['status']);
+                if (!$joined) {$this->db->commit();$this->releaseSourceLocks();}
                 return ['status'=>'already_registered','version_id'=>(int)$already['version_id'],
                     'active_version_changed'=>false,'approved_for_execution'=>false]
                     +($structured?['structure_archive_only'=>true,'source_record_count'=>$inventory['record_count']]:[]);
@@ -649,18 +740,20 @@ SQL;
             $after=$audit->state($draft);
             self::require($audit->token($before)===$audit->token($after),'Actieve calculatie is onverwacht gewijzigd.');
             $after['external_history']=['version_id'=>$version,'version_no'=>$number,
-                'source_sha256'=>$checked['source_sha256'],'review_sha256'=>$reviewSha,'modified_at_utc'=>$date['modified_at_utc']];
+                'source_sha256'=>$checked['source_sha256'],'review_sha256'=>$reviewSha,
+                'review_content_sha256'=>$reviewContentSha,'modified_at_utc'=>$date['modified_at_utc']];
             if ($structured) $after['external_history']+=['structure_archive_only'=>true,
                 'source_record_count'=>$inventory['record_count'],'record_kinds'=>$inventory['record_kinds'],
                 'native_priced_row_count'=>count($c['pairs']),'source_manifest_sha256'=>$r['source_manifest_sha256']];
             $audit->record($draft,$actor,'revision_saved',$structured
                 ?'Historische bronstructuur gearchiveerd; alleen financiële projectie':'Historische externe calculatieversie toegevoegd',$before,$after);
-            if (!$joined) $this->db->commit();
+            if (!$joined) {$this->db->commit();$this->releaseSourceLocks();}
             return ['status'=>'historical_revision_stored','version_id'=>$version,'version_no'=>$number,
                 'active_version_changed'=>false,'approved_for_execution'=>false]
                 +($structured?['structure_archive_only'=>true,'source_record_count'=>$inventory['record_count']]:[]);
         } catch (\Throwable $e) {
             if (!$joined && $this->db->inTransaction()) $this->db->rollBack();
+            if(!$joined)$this->releaseSourceLocks();
             throw $e;
         }
     }
