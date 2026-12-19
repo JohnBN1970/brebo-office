@@ -355,7 +355,8 @@ final class OfficeMaintenanceView
                 foreach ($suggestions as $row) {
                     $s=$row['suggestion'];
                     $cycle=$s['cycle_years']===0?'Eenmalig':($s['cycle_years']===1?'Jaarlijks':'Elke '.$s['cycle_years'].' jaar');
-                    $price=$s['price_year']===null?'Geen bronraming':'Prijspeil '.$s['price_year'];
+                    $priceKind=$s['price_kind']??null;
+                    $price=$s['price_year']===null?'Geen bronprijs':match($priceKind){'estimate'=>'Onderhoudsraming · prijspeil '.$s['price_year'],'cost'=>'Historische kostprijs · '.$s['price_year'],'offer'=>'Historische offerteprijs · '.$s['price_year'],'actual'=>'Werkelijke kosten · '.$s['price_year'],default=>'Oude bronprijs niet geclassificeerd'};
                     $token=$row['id'].':'.$row['revision'].':'.$row['sha256'];
                     $url=self::url($c,['tab'=>'inspection','edit'=>$c['edit'],'knowledge_project'=>$k['project'],'knowledge_domain'=>$k['domain'],'knowledge_source'=>$token]);
                     $h.='<article><h4>'.self::h($s['description']).'</h4><p>'.self::h(implode(' · ',[ucfirst($s['kind']),$s['material'],$s['unit'],$cycle,$price])).'</p>'
@@ -402,7 +403,7 @@ final class OfficeMaintenanceView
             $f.='<h3>Concept – nog niet opgeslagen</h3>'.OfficeMaintenanceReport::table(['Advies','Uitkomst'],[
                 ['Voorgesteld uitvoeringsjaar',$a['recommended_year']??'Onbekend'],['Cyclusdatum',$a['cycle_due']??'Onbekend'],
                 ['Technisch uiterlijk jaar',$a['technical_latest']??'Niet vastgelegd'],['Bevestigde conditie',$a['condition']??'Onbekend'],
-                ['Eenheidsraming excl. btw',$a['unit_cost_cents']!==null?number_format($a['unit_cost_cents']/100,0,',','.').' euro / '.$a['unit']:'Nog te bepalen'],['Prijspeil bron',$a['price_year']??'Onbekend']]);
+                ['Eenheidsraming excl. btw',$a['unit_cost_cents']!==null?number_format($a['unit_cost_cents']/100,0,',','.').' euro / '.$a['unit']:'Nog te bepalen'],['Prijssoort bron',isset($a['price_kind'])&&isset(OfficeMaintenanceAdvice::PRICE_KINDS[$a['price_kind']])?OfficeMaintenanceAdvice::PRICE_KINDS[$a['price_kind']]:($a['price_year']!==null?'Niet geclassificeerd':'Niet vastgelegd')],['Prijspeil bron',$a['price_year']??'Onbekend']]);
             $f.='<ul>';foreach($a['warnings'] as $warning)$f.='<li>'.self::h($warning).'</li>';$f.='</ul><p class="mjop-note">Neem uitsluitend gecontroleerde waarden over in het bestaande maatregelformulier. Bron-ID '.self::h($s['id']).' · SHA-256 '.self::h($s['sha256']).'.</p>';
         }
         return self::panel('Onderhoudsadvies',$f);
