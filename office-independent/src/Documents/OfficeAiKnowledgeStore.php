@@ -10,7 +10,19 @@ use Throwable;
 
 final class OfficeAiKnowledgeStore
 {
-    public function __construct(private readonly PDO $db, private readonly Closure $authorize, private readonly ?Closure $validateSource=null) {}
+    private readonly PDO $db;
+    private readonly Closure $authorize;
+    private readonly Closure $validateSource;
+
+    public function __construct(PDO $db,Closure $authorize,?Closure $validateSource=null)
+    {
+        $this->db=$db;$this->authorize=$authorize;
+        if($validateSource===null){
+            require_once __DIR__.'/OfficeAiKnowledgeSourceValidator.php';
+            $validateSource=Closure::fromCallable(new OfficeAiKnowledgeSourceValidator($db));
+        }
+        $this->validateSource=$validateSource;
+    }
 
     private function access(string $actor, string $type, string $scope, string $action): void
     {
