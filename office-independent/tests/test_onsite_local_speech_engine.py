@@ -7,14 +7,18 @@ import tempfile
 import unittest
 import uuid
 import sys
+import socket
+import threading
+import time
+import http.client
 from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'local-services'))
 
 from onsite_speech_engine import (
-    CONTRACT, ModelRegistry, ReplayGuard, decode_pcm_wav, normalized_transcript,
-    transcript_reasons, valid_signature,
+    CONTRACT, Handler, ModelRegistry, ReplayGuard, ThreadingUnixHTTPServer,
+    decode_pcm_wav, normalized_transcript, transcript_reasons, valid_signature,
 )
 
 
@@ -54,6 +58,77 @@ class FakeModel:
 
 
 class LocalSpeechEngineTests(unittest.TestCase):
+
+    def test_signed_unix_socket_request_and_replay_rejection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = str(Path(temp) / "engine.sock")
+            secret = b"s" * 32
+
+            class Engine:
+                def transcribe(self, _pcm):
+                    return {
+                        "status": "transcribed", "transcript": "Bună ziua",
+                        "detected_language": "ro", "language_probability": 0.99,
+                        "second_read": False, "secondary_transcript": None,
+                        "secondary_language": None, "secondary_language_probability": None,
+                        "review_required": False, "review_reasons": [],
+                        "models": {"primary": "whisper-large-v3-turbo", "primary_sha256": "a" * 64,
+                                   "secondary": None, "secondary_sha256": None},
+                        "latency_ms": 10,
+                    }
+
+            server = ThreadingUnixHTTPServer(path, Handler)
+            server.secret = secret
+            server.engine = Engine()
+            server.replay_guard = ReplayGuard()
+            server.capacity = threading.BoundedSemaphore(4)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                encoded = base64.b64encode(wav_bytes()).decode("ascii")
+                body = json.dumps({"contract": CONTRACT, "audio_base64": encoded},
+                                  separators=(",", ":")).encode()
+                request_id = str(uuid.uuid4())
+                timestamp = str(int(time.time()))
+                canonical = "\n".join(("POST", "/v1/transcribe",
+                                        hashlib.sha256(body).hexdigest(), timestamp, request_id))
+                signature = hmac.new(secret, canonical.encode(), hashlib.sha256).hexdigest()
+
+                def send(sig):
+                    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    sock.settimeout(3)
+                    sock.connect(path)
+                    headers = (
+                        "POST /v1/transcribe HTTP/1.1\r\nHost: localhost\r\n"
+                        "Content-Type: application/json\r\nConnection: close\r\n"
+                        f"Content-Length: {len(body)}\r\n"
+                        f"X-BREBO-Request-Id: {request_id}\r\n"
+                        f"X-BREBO-Timestamp: {timestamp}\r\n"
+                        f"X-BREBO-Signature: {sig}\r\n\r\n"
+                    ).encode()
+                    sock.sendall(headers + body)
+                    response = http.client.HTTPResponse(sock)
+                    response.begin()
+                    payload = response.read()
+                    status = response.status
+                    response.close()
+                    sock.close()
+                    return status, json.loads(payload)
+
+                status, result = send(signature)
+                self.assertEqual(status, 200)
+                self.assertEqual(result["request_id"], request_id)
+                self.assertEqual(result["transcript"], "Bună ziua")
+                status, result = send(signature)
+                self.assertEqual(status, 409)
+                self.assertEqual(result["code"], "replayed_request")
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
+                if Path(path).exists():
+                    Path(path).unlink()
+
     def test_valid_pcm_wave(self):
         raw = wav_bytes()
         pcm = decode_pcm_wav(base64.b64encode(raw).decode())
