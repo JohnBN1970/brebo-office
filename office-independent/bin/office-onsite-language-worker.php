@@ -64,7 +64,8 @@ try{
                     ))),
                 ];
             }
-            $translated=$localTranslation->translate($transcription['source_text'],$target,$detected);
+            $translated=OnSiteLocalSpeechClient::translateDetectedTranscript(
+                $transcription['source_text'],$detected,$target,[$localTranslation,'translate']);
             return [
                 'status'=>$translated['status']??'uncertain',
                 'source_text'=>$transcription['source_text'],

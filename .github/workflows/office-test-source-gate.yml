@@ -123,6 +123,14 @@ jobs:
           python3 -m py_compile scripts/onsite/prepare_translation_benchmark.py scripts/onsite/run_madlad_local.py scripts/onsite/score_translation_benchmark.py scripts/onsite/score_fleurs_benchmark.py
           bash -n scripts/onsite/run_local_translation_pilot.sh
 
+      - name: Validate OnSite same-language transcription routing
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l office-independent/bin/office-onsite-language-worker.php
+          php -l office-independent/src/Inzet/OnSiteLocalSpeechClient.php
+          php office-independent/tests/OnSiteLocalSpeechTranslationTest.php
+
       - name: Validate private OnSite local MADLAD runtime
         shell: bash
         run: |

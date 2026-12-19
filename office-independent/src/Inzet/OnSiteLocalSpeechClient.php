@@ -114,6 +114,19 @@ final class OnSiteLocalSpeechClient
         ];
     }
 
+    /** A validated transcript in the requested language does not need translation. */
+    public static function translateDetectedTranscript(string $text,string $detected,string $target,callable $translate): array {
+        if($detected!==$target)return $translate($text,$target,$detected);
+        $hasText=trim($text)!=='';
+        return [
+            'status'=>$hasText?'translated':'uncertain',
+            'source_text'=>$text,'target_language'=>$target,
+            'translated_text'=>$hasText?$text:null,
+            'human_review_required'=>true,
+            'review_reasons'=>$hasText?[]:['empty_transcript'],
+        ];
+    }
+
     /** Merge local transcription with the existing text-translation contract. */
     public static function translatedResult(array $transcription,array $translation,string $target): array {
         if(!in_array($target,['nl','pl','uk','cs','ro','tr','en'],true)
