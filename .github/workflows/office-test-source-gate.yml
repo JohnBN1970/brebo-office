@@ -137,6 +137,8 @@ jobs:
           grep -Fq 'local_translation_queue_full' office-independent/local-services/onsite_translation_engine.py
           grep -Fq 'HF_HUB_OFFLINE=1' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
           grep -Fq 'PrivateNetwork=yes' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
+          grep -Fq '/var/lib/brebo/office-test-onsite-translation/secret.key' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
+          ! grep -Fq 'InaccessiblePaths=-/etc/brebo' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
           grep -Fq 'AF_UNIX' office-independent/deployment/vps/brebo-office-test-onsite-translation.service
           grep -Fq 'human_review_required' office-independent/local-services/onsite_translation_engine.py
           grep -Fq 'replay_rejected' office-independent/local-services/onsite_translation_engine.py
