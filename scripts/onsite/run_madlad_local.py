@@ -14,7 +14,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 
-NUMBER_TOKEN = r"(?:\d{1,3}(?:[ .,'’\u00a0\u202f]\d{3})+|\d+)(?:[.,]\d+)?"
+NUMBER_TOKEN = r"[+\-−]?(?:\d{1,3}(?:[ .,'’\u00a0\u202f]\d{3})+|\d+)(?:[.,]\d+)?"
 NUMBER_RE = re.compile(rf"(?<!\d){NUMBER_TOKEN}(?!\d)")
 
 
@@ -23,7 +23,7 @@ def number_signature(text):
 
 
 UNIT_RULES = [
-    ("mm2", r"mm(?:²|2)|мм(?:²|2)?|millimeters?\s*(?:square|squared)|millimetres?\s*(?:square|squared)"),
+    ("mm2", r"mm(?:²|2)|мм(?:²|2)|millimeters?\s*(?:square|squared)|millimetres?\s*(?:square|squared)"),
     ("cm2", r"cm(?:²|2)|сm(?:²|2)?|centimeters?\s*(?:square|squared)|centimetres?\s*(?:square|squared)"),
     ("m2", r"m(?:²|2)|meters?\s*(?:square|squared)|metres?\s*(?:square|squared)"),
     ("mm", r"mm|мм|millimeters?|millimetres?|milimeters?|milimetres?|milimetr(?:y|ů|ów|ow)?|milimet(?:er|ers|re|res|ro|ros|ri)|milimetro(?:s)?|milímetros?|milimetri|міліметр\w*|миллиметр\w*"),
