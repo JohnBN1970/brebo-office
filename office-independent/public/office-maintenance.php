@@ -207,7 +207,7 @@ try {
                 $domain=$_POST['knowledge_domain']??null;$token=$_POST['material_source_token']??null;
                 if(!is_int($project)||$domain!=='construction'||!is_string($token))throw new InvalidArgumentException('Ongeldige materiaalprijsselectie.');
                 require_once $src.'Maintenance/OfficeMaintenanceKnowledge.php';
-                $service=new \\Brebo\\Office\\Maintenance\\OfficeMaintenanceKnowledge($db);
+                $service=new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db);
                 if(!$service->canCreate($actor,$buildingId,$project,'construction'))$respondError(403,'Kennis aanmaken niet toegestaan.');
                 $id=$service->createMaterialPriceEvidence($actor,$buildingId,$project,'construction',$token);
                 if($jsonRequested){header('Content-Type: application/json; charset=utf-8');echo json_encode(['knowledge_id'=>$id,'status'=>'draft','revision'=>$revision,'price_kind'=>'cost'],JSON_THROW_ON_ERROR);exit;}
