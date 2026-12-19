@@ -344,7 +344,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                               "material_browse":"1","material_search":"EPDM"}
             status, _, page = request(query=material_query, accept="text/html")
             demand(status==200 and b"Beoordeelde materiaalprijs als prijsbewijs toevoegen" in page
-                   and b"CI Leverancier" in page and b"EPDM-1" in page and b"12.34" in page,
+                   and b"CI Leverancier" in page and b"EPDM-1" in page and b"12,34" in page,
                    "Reviewed material price source picker missing or unauthorized")
             material_token = "1:1:1:" + material_hash
             selected_material_query = {**material_query,"material_source":material_token}
