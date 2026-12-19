@@ -51,12 +51,18 @@ if ($buildingReady) {
 }
 $storedStage=(string)$item['stage'];
 $next=$item['status']==='open' ? (\Brebo\Office\Crm\OfficeCrmFunnel::NEXT[$storedStage]??[]) : [];
-if ($method==='GET' && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
+if (getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
     && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
     require_once dirname(__DIR__).'/src/Crm/OfficeCrmOpportunityProgress.php';
     $enriched=\Brebo\Office\Crm\OfficeCrmOpportunityProgress::enrich($db,[$item]);
     $item=$enriched[0]??$item;
-    if (!empty($item['workflow_auto_stage'])) $next=array_values(array_intersect($next,['onhold','lost']));
+    if ($storedStage==='onhold') {
+        $resume=(string)($item['workflow_resume_stage']??'prospect');
+        $next=array_values(array_intersect([$resume,'lost'],\Brebo\Office\Crm\OfficeCrmFunnel::NEXT['onhold']));
+    } elseif (!empty($item['workflow_auto_stage'])) {
+        $next=array_values(array_intersect(['onhold','lost'],$next));
+        if (!$next) $next=['onhold','lost'];
+    }
 }
 $directEnabled=\Brebo\Office\Intake\OfficeMount::isTest()
     && getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_ENABLED')==='enabled'
@@ -739,7 +745,7 @@ if ($method==='POST') {
     $to=is_string($_POST['stage']??null)?$_POST['stage']:'';
     if (!in_array($to,$next,true)) { http_response_code(400); exit('Ongeldige faseovergang.'); }
     try {
-        $ok=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->transition($id,(string)$item['stage'],$to,(int)$operator->operatorId,$to==='lost'?['primary'=>$_POST['loss_primary']??null,'reasons'=>array_merge(is_string($_POST['loss_primary']??null)?[$_POST['loss_primary']]:[],is_string($_POST['loss_secondary']??null)&&$_POST['loss_secondary']!==''?[$_POST['loss_secondary']]:[]),'explanation'=>$_POST['loss_explanation']??'']:null);
+        $ok=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->transition($id,(string)($item['stored_stage']??$storedStage),$to,(int)$operator->operatorId,$to==='lost'?['primary'=>$_POST['loss_primary']??null,'reasons'=>array_merge(is_string($_POST['loss_primary']??null)?[$_POST['loss_primary']]:[],is_string($_POST['loss_secondary']??null)&&$_POST['loss_secondary']!==''?[$_POST['loss_secondary']]:[]),'explanation'=>$_POST['loss_explanation']??'']:null);
         if (!$ok) { http_response_code(409); exit('De deal is intussen gewijzigd. Vernieuw de pagina.'); }
         $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
         header('Location: /office-test/crm/verkoopkansen?updated='.$id,true,303); exit;
@@ -780,6 +786,7 @@ require_once dirname(__DIR__).'/src/Intake/OfficePhaseChevronView.php';
 $dealPhases=[];
 foreach (['prospect','opportunity','proposal','negotiation','onhold','won','lost'] as $phase) $dealPhases[$phase]=\Brebo\Office\Crm\OfficeCrmFunnel::label($phase);
 echo \Brebo\Office\Intake\OfficePhaseChevronView::render($dealPhases,(string)$item['stage'],'Dealfasen');
+if (!empty($item['workflow_status'])) echo '<p class="crm-progress-status" role="status"><strong>Actuele voortgang:</strong> '.$h($item['workflow_status']).'</p>';
 if (!empty($item['workflow_status'])) echo '<p class="crm-progress-status" role="status"><strong>Actuele voortgang:</strong> '.$h($item['workflow_status']).' <span>· Fase volgt automatisch uit calculatie en offerte.</span></p>';
 echo '<div class="metrics"><div><small>Status</small><strong>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</strong></div><div><small>Dataversie</small><strong>'.(int)$item['revision'].'</strong></div></div><nav class="tabs" aria-label="Dealwerkruimte">';
 foreach ($tabs as $key=>$label) echo '<a href="'.$h($dealUrl.'&tab='.$key).'"'.($tab===$key?' class="active" aria-current="page"':'').'>'.$h($label).'</a>';
