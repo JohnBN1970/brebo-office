@@ -38,6 +38,7 @@ final class OfficeCrmOpportunityProgress
                 $item['workflow_calc_draft_id']=$map[$id]['calc_draft_id'];
                 $item['workflow_quotation_id']=$map[$id]['quotation_id'];
                 $item['workflow_calc_revision']=$map[$id]['calc_revision'];
+                $item['workflow_resume_stage']=$map[$id]['resume_stage']??$map[$id]['stage'];
             }
         }
         unset($item);
