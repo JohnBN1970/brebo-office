@@ -76,22 +76,32 @@ echo "GANTT_RENDER_TEST_OK\n";
 
 $today=new DateTimeImmutable('2026-12-30',new DateTimeZone('Europe/Amsterdam'));
 $window=OfficeProjectPortfolioGantt::window(['from'=>'2026-12-28','weeks'=>'4','scope'=>'all','mode'=>'capacity'],$today);
-checkGantt($window['from']->format('Y-m-d')==='2026-12-28'&&$window['weeks']===4,'validated window');
+checkGantt($window['from']->format('Y-m-d')==='2026-12-28'&&$window['weeks']===4&&$window['range']==='4','validated weekly window');
+$fourYearWindow=OfficeProjectPortfolioGantt::window([],$today);
+checkGantt($fourYearWindow['range']==='4y'&&$fourYearWindow['from']->format('Y-m-d')==='2026-01-01'&&$fourYearWindow['months']===48,'default four-year monthly overview');
+$fourYearHtml=OfficeProjectPortfolioGantt::renderCompact([
+ ['id'=>31,'title'=>'Vierjaarsproject','status'=>'active','planned_start'=>'2026-01-01','planned_end'=>'2029-12-31'],
+],'/office-test',$fourYearWindow);
+checkGantt(str_contains($fourYearHtml,'overall-months-48')&&substr_count($fourYearHtml,'colspan="12"')===4,'four calendar years grouped by month');
+checkGantt(str_contains($fourYearHtml,'2026')&&str_contains($fourYearHtml,'2029')&&str_contains($fourYearHtml,'jan')&&str_contains($fourYearHtml,'dec'),'Dutch monthly labels and four-year range');
+checkGantt(str_contains($fourYearHtml,'<rect x="0" y="9" width="4800" height="14"/>'),'four-year project bar spans full monthly range');
+$capacityFourYear=OfficeProjectPortfolioGantt::window(['range'=>'4y','mode'=>'capacity'],$today);
+checkGantt($capacityFourYear['range']==='13'&&$capacityFourYear['weeks']===13,'weekly planned-hours mode resets from four-year view');
 $compact=OfficeProjectPortfolioGantt::renderCompact([
  ['id'=>21,'title'=>'Project <compact>','status'=>'active','planned_start'=>'2026-12-27','planned_end'=>'2027-01-03','critical_note'=>'<unsafe>'],
  ['id'=>22,'title'=>'Onbekende planning','status'=>'active'],
  ['id'=>23,'title'=>'Afgerond project','status'=>'completed','planned_start'=>'2026-12-29','planned_end'=>'2026-12-31'],
 ],'/office-test',$window,[3600,0,null,7200]);
 checkGantt(str_contains($compact,'W53')&&str_contains($compact,'2027'),'ISO year boundary');
-checkGantt(str_contains($compact,'x1="2" x2="2"'),'standline actual day');
-checkGantt(str_contains($compact,'<rect x="0" y="9" width="7" height="14"/>'),'clipped inclusive dates');
+checkGantt(str_contains($compact,'x1="28.571" x2="28.571"'),'weekly standline fractional position');
+checkGantt(str_contains($compact,'<rect x="0" y="9" width="100" height="14"/>'),'clipped inclusive weekly dates');
 checkGantt(str_contains($compact,'overall-bar overall-red'),'critical source shown');
 checkGantt(str_contains($compact,'Project &lt;compact&gt;')&&!str_contains($compact,'<unsafe>'),'safe text');
 checkGantt(str_contains($compact,'Planning nog niet beschikbaar'),'missing source visible');
 checkGantt(str_contains($compact,'<td>1,0</td><td>0,0</td><td>—</td><td>2,0</td>'),'zero and unknown capacity distinct');
 checkGantt(!preg_match('/<style\b|\sstyle\s*=/i',$compact),'compact uses external CSS');
 $open=OfficeProjectPortfolioGantt::window(['from'=>'2026-02-30','weeks'=>999],$today);
-checkGantt($open['weeks']===13&&$open['from']->format('Y-m-d')==='2026-12-14','invalid range falls back');
+checkGantt($open['range']==='4y'&&$open['weeks']===0&&$open['from']->format('Y-m-d')==='2026-01-01','invalid range falls back to safe four-year overview');
 checkGantt(!str_contains(OfficeProjectPortfolioGantt::renderCompact([['id'=>23,'title'=>'Afgerond project','status'=>'completed']],'/office-test',$open),'Afgerond project'),'closed excluded by default');
 $outside=OfficeProjectPortfolioGantt::window(['from'=>'2027-03-01','weeks'=>4],$today);
 checkGantt(!str_contains(OfficeProjectPortfolioGantt::renderCompact($projects,'/office-test',$outside),'class="overall-standline"'),'no misleading standline outside period');
