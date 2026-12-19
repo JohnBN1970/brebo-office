@@ -46,12 +46,13 @@ def number_signature(text, language=None):
                                    key=lambda item: len(item[0]), reverse=True):
             normalized = re.sub(rf"(?<!\w){re.escape(word)}(?!\w)",
                                 f" {number} ", normalized, flags=re.IGNORECASE)
+    decades = re.findall(r"\bdecade:\d{2,4}s\b", normalized)
+    numeric_text = re.sub(r"\bdecade:\d{2,4}s\b", " ", normalized)
     numbers = [
         re.sub(r"[ \u00a0\u202f]", "", match.group())
-        for match in NUMBER_RE.finditer(normalized)
+        for match in NUMBER_RE.finditer(numeric_text)
     ]
-    return numbers + re.findall(r"\bdecade:\d{2,4}s\b", normalized)
-
+    return numbers + decades
 
 UNIT_RULES = [
     ("mm2", r"mm(?:²|2)|мм(?:²|2)|square\s+millimeters?|square\s+millimetres?|millimeters?\s*(?:square|squared)|millimetres?\s*(?:square|squared)"),
