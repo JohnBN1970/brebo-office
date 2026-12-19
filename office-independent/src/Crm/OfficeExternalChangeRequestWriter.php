@@ -20,7 +20,8 @@ final class OfficeExternalChangeRequestWriter
         $q->execute([$deal]);
         $storedStage=$q->fetchColumn();
         $stage=$effectiveStage??(string)$storedStage;
-        if (!$storedStage || !in_array($stage,['proposal','negotiation'],true)) {
+        // The locked stored phase remains authoritative for pause/terminal decisions.
+        if (!in_array($storedStage,['prospect','opportunity','proposal','negotiation'],true) || !in_array($stage,['proposal','negotiation'],true)) {
             throw new \DomainException('Open Deal in offer or negotiation phase required.');
         }
         // External changes are valid only after a real dispatch, even if the visible phase
