@@ -397,13 +397,16 @@ final class OfficeCalcExternalRevisionPromoter
                 $expectedHeadings=count(array_filter($review['structure_evidence']['records'],
                     static fn(array $node):bool=>in_array($node['kind'],['group_candidate','paragraph_candidate'],true)));
             }
+            $componentsMatch=true;
+            foreach($checked['component_totals'] as $component=>$amount)
+                if(bccomp($totals['component_totals'][$component],$amount,8)!==0)$componentsMatch=false;
             $this->require($lineCount===$expectedLines&&$headingCount===$expectedHeadings
-                &&count($newRows)===$expectedLines
+                &&count($newRows)===$expectedLines&&$componentsMatch
                 &&bccomp($totals['direct_total'],$checked['direct_total'],8)===0
                 &&bccomp($totals['options_total'],$checked['options_total'],8)===0
                 &&bccomp($hours,(string)$candidate['source_totals']['labor_hours'],4)===0
                 &&bccomp($optionHours,(string)$candidate['source_totals']['option_labor_hours'],4)===0,
-                'De nieuwe bewerkbare regels sluiten niet aan op de oorspronkelijke kosten, uren of structuur.');
+                'De nieuwe bewerkbare regels sluiten niet aan op de oorspronkelijke kostensoorten, uren of structuur.');
             $this->db->prepare('UPDATE calculation_versions SET direct_cost=?,sales_price=NULL WHERE id=? AND status=?')
                 ->execute([$totals['direct_total'],$targetVersion,'draft']);
             $after=$audit->state($draft);
