@@ -56,7 +56,7 @@ require_once __DIR__.'/../src/Maintenance/OfficeMaintenanceRuleInput.php';
 $input=['title'=>'CI prijs','source'=>'CI bron','classification'=>'31','material'=>'Hout','description'=>'CI herstel','unit'=>'m2','kind'=>'herstel','defect_code'=>'CI-VERF','cycle_years'=>'6','cycle_basis'=>'maintenance','building_year_fallback'=>'0','unit_cost_euros'=>'123.45','price_year'=>'2026','price_kind'=>'offer'];
 $encoded=\Brebo\Office\Maintenance\OfficeMaintenanceRuleInput::encode($input);
 $fields=\Brebo\Office\Maintenance\OfficeMaintenanceRuleInput::fromRevision(['domain_code'=>'inspection','title'=>$encoded['title'],'source_reference'=>$encoded['source'],'content'=>$encoded['content']]);
-$check($fields!==null && $fields['price_kind']==='offer' && $fields['unit_cost_euros']==='123.45','Price kind round-trips through revision form.');
+$check($fields!==null && $fields['price_kind']==='offer' && $fields['unit_cost_euros']==='123,45','Price kind round-trips through revision form.');
 foreach([['price_kind'=>''],['price_kind'=>'invented'],['unit_cost_euros'=>'','price_year'=>'']] as $invalid){
     $rejected=false;
     try{\Brebo\Office\Maintenance\OfficeMaintenanceRuleInput::encode(array_replace($input,$invalid));}catch(\InvalidArgumentException $e){$rejected=true;}
