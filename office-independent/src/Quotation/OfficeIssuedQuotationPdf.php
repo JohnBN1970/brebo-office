@@ -67,6 +67,7 @@ final class OfficeIssuedQuotationPdf
         // sections and the native calculation-to-quotation draft. Render every
         // customer-facing field explicitly; never silently drop unknown fields.
         $calculationSource=array_key_exists('source',$snapshot);
+        $vatSummary=null;
         $allowed=$calculationSource
             ? ['source','title','currency','direct_cost_ex_vat','commercial_sale_price_ex_vat',
                 'status','lines','amount_ex_vat_cents','term_schedule','commercial_breakdown','execution_snapshot_schema','customer_text']
@@ -117,6 +118,17 @@ final class OfficeIssuedQuotationPdf
                     || !is_string($commercial['source_hash']??null)
                     || !preg_match('/^[a-f0-9]{64}$/D',$commercial['source_hash'])) {
                     throw new DomainException('Commerciële berekening wijkt af van de vastgelegde offerte.');
+                }
+                if ($commercial['method']==='external_confirmed_source') {
+                    // Only the confirmed original VAT amounts are eligible, never a guessed rate.
+                    $vat=$commercial['vat_amount']??null;$inclusive=$commercial['sale_incl_vat']??null;
+                    if (!is_string($vat)||!is_string($inclusive)
+                        || !preg_match('/^(?:0|[1-9][0-9]{0,11})\.[0-9]{2}$/D',$vat)
+                        || !preg_match('/^(?:0|[1-9][0-9]{0,11})\.[0-9]{2}$/D',$inclusive)
+                        || bccomp(bcmul($commercial['sales_price_ex_vat'],'100',0),(string)$cents,0)!==0
+                        || bccomp(bcadd($commercial['sales_price_ex_vat'],$vat,2),$inclusive,2)!==0)
+                        throw new DomainException('De bevestigde btw en het totaalbedrag sluiten niet aan.');
+                    $vatSummary=['vat'=>(int)bcmul($vat,'100',0),'inclusive'=>(int)bcmul($inclusive,'100',0)];
                 }
             }
         } elseif (!is_array($snapshot['sections']??null) || !$snapshot['sections']) {
@@ -189,20 +201,34 @@ final class OfficeIssuedQuotationPdf
             }
         }
         if ($calculationSource) {
-            foreach (['technical','exclusions','planning','validity','warranty','acceptance'] as $key) {
+            foreach (['technical','exclusions','planning'] as $key) {
                 if (isset($customerText[$key])) {
                     $section(OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS[$key]);
                     $line($customerText[$key]);
                 }
             }
         }
+        $formatCents=static fn(int $value):string=>number_format(intdiv($value,100),0,',','.').','.sprintf('%02d',$value%100);
+        $ensureSpace($vatSummary===null?45:75);
         $section('Investering');
-        $line('Totaal exclusief btw: '.$currency.' '.number_format(intdiv((int)$cents,100),0,',','.').','.sprintf('%02d',(int)$cents%100));
+        $line('Totaal exclusief btw: '.$currency.' '.$formatCents((int)$cents));
+        if ($vatSummary!==null) {
+            $line('Btw: '.$currency.' '.$formatCents($vatSummary['vat']));
+            $line('Totaal inclusief btw: '.$currency.' '.$formatCents($vatSummary['inclusive']),true);
+        }
         $schedule = $snapshot['term_schedule'] ?? [];
         $amounts = OfficeQuotationTermSchedule::amounts($schedule, (int)$cents);
         if ($schedule) $section('Termijnschema exclusief btw');
         foreach ($schedule as $index => $term) {
             $line(($index + 1).'. '.$term['description'].' - '.OfficeQuotationTermSchedule::percentage($term['basis_points']).'% - '.$currency.' '.$amounts[$index]);
+        }
+        if ($calculationSource) {
+            foreach (['validity','warranty','acceptance'] as $key) {
+                if (isset($customerText[$key])) {
+                    $section(OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS[$key]);
+                    $line($customerText[$key]);
+                }
+            }
         }
         return $pdf->render();
     }
