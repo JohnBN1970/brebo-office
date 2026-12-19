@@ -28,7 +28,8 @@ $noDate=$d;$noDate['defects'][0]['latest_year']=null;$noDate['elements'][0]['con
 $a=$preview($noDate,$s,array_replace($q,['advice_year'=>'','advice_basis'=>'']));
 $check($a['recommended_year']===null&&$a['condition']===null,'Unknown dates and condition are not invented.');
 $check($preview($d,$source(array_replace($r,['price_year'=>2025])),$q)['unit_cost_cents']===null,'Stale price is not inflated or reused.');
-$check($preview($d,$source(array_replace($r,['unit_cost_cents'=>null,'price_year'=>null])),$q)['unit_cost_cents']===null,'Missing price is not zero.');
+$noPrice=$r;unset($noPrice['price_kind']);$noPrice['unit_cost_cents']=null;$noPrice['price_year']=null;
+$check($preview($d,$source($noPrice),$q)['unit_cost_cents']===null,'Missing price is not zero.');
 $check(!$preview($d,$source(array_replace($r,['classification'=>'47'])),$q)['available'],'Classification mismatch.');
 $check(!$preview($d,$source(array_replace($r,['defect_code'=>'OTHER'])),$q)['available'],'Defect mismatch.');
 $check(!$preview($d,array_replace($s,['content'=>'Free text']),$q)['available'],'Unstructured knowledge is not a rule.');
@@ -39,7 +40,7 @@ $draft=OfficeMaintenanceAdvice::draftFields($preview($d,$s,$q),2027,2026);
 $check($draft['description']==='CI herstel'&&$draft['unit']==='m2'&&$draft['cycle_years']===6&&$draft['first_year']===2030&&$draft['latest_year']===2030,'New draft copies only validated advice fields.');
 $check($draft['unit_cost_euros']==='123.45'&&$draft['quantity']===''&&$draft['vat_percent']==='','Exact source cents retained; quantity and tax require input.');
 $check(str_contains($draft['source'],$s['sha256'])&&str_contains($draft['notes'],$s['source']),'Draft preserves knowledge identity and reference.');
-$unknown=OfficeMaintenanceAdvice::draftFields($preview($noDate,$source(array_replace($r,['unit_cost_cents'=>null,'price_year'=>null])),array_replace($q,['advice_year'=>'','advice_basis'=>''])),2027,2026);
+$unknown=OfficeMaintenanceAdvice::draftFields($preview($noDate,$source($noPrice),array_replace($q,['advice_year'=>'','advice_basis'=>''])),2027,2026);
 $check($unknown['first_year']===''&&$unknown['unit_cost_euros']===''&&$unknown['source']==='','Missing date and price stay blank, never zero or default plan year.');
 $late=OfficeMaintenanceAdvice::draftFields($preview($overdue,$s,$q),2027,2026);
 $check($late['first_year']===''&&$late['latest_year']===2024&&str_contains($late['notes'],'2024'),'Overdue advice remains visible but not silently scheduled.');
