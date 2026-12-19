@@ -62,4 +62,8 @@ foreach([['price_kind'=>''],['price_kind'=>'invented'],['unit_cost_euros'=>'','p
     try{\Brebo\Office\Maintenance\OfficeMaintenanceRuleInput::encode(array_replace($input,$invalid));}catch(\InvalidArgumentException $e){$rejected=true;}
     $check($rejected,'Inconsistent price kind input rejected.');
 }
+$withoutKind=$input;unset($withoutKind['price_kind']);
+$rejected=false;
+try{\Brebo\Office\Maintenance\OfficeMaintenanceRuleInput::encode($withoutKind);}catch(\InvalidArgumentException $e){$rejected=true;}
+$check($rejected,'Omitted price kind cannot bypass validation.');
 echo "MJOP_SOURCE_BACKED_ADVICE_PASS checks=$n\n";
