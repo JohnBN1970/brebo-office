@@ -23,11 +23,23 @@ final class OfficeMaintenanceKnowledge
 {
     private const DOMAINS = ['inspection','construction'];
     private readonly OfficeAiKnowledgeStore $store;
+    private ?PDO $catalogDb;
 
-    public function __construct(private readonly PDO $db)
+    public function __construct(private readonly PDO $db, ?PDO $catalogDb=null)
     {
+        $this->catalogDb=$catalogDb;
         $access = new OfficeAiKnowledgeAccess($db);
         $this->store = new OfficeAiKnowledgeStore($db, \Closure::fromCallable($access));
+    }
+
+    /** Material prices live in the existing canonical catalogue connection, not necessarily the Office core DB. */
+    private function materialCatalogDatabase():PDO
+    {
+        if($this->catalogDb===null){
+            require_once dirname(__DIR__).'/Materials/MaterialCatalogConnection.php';
+            $this->catalogDb=\Brebo\Office\Materials\MaterialCatalogConnection::fromEnvironment();
+        }
+        return $this->catalogDb;
     }
 
     private function authorize(int $actor, int $building, int $project, string $domain): void
@@ -94,7 +106,7 @@ final class OfficeMaintenanceKnowledge
             throw new DomainException('Geen leesrecht op de beoordeelde materialenprijslijst.');
         if(!preg_match('/^([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):([a-f0-9]{64})$/D',$token,$m))
             throw new DomainException('Ongeldige materiaalprijsbron.');
-        $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->db);
+        $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->materialCatalogDatabase());
         $row=$reader->reviewedPriceById((int)$m[1],(int)$m[2],(int)$m[3]);
         $current=$reader->currentArticle((int)$m[1],gmdate('Y-m-d'));
         if(!is_array($row)||!is_array($current)||(int)$current['price_id']!==(int)$m[2]
@@ -115,7 +127,7 @@ final class OfficeMaintenanceKnowledge
         $this->authorize($actor,$building,$project,$domain);
         if(!(new \Brebo\Office\Materials\OfficeMaterialAccess($this->db))->allows((string)$actor,'read'))
             throw new DomainException('Geen leesrecht op de beoordeelde materialenprijslijst.');
-        $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->db);
+        $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->materialCatalogDatabase());
         $rows=$reader->search($search,null,gmdate('Y-m-d'),0,true);
         $result=[];
         foreach($rows as $candidate){
@@ -176,11 +188,13 @@ final class OfficeMaintenanceKnowledge
         $result['price_created']=$priceCreated==='1';
         $result['material_search']=$materialSearch;$result['material_browse']=$materialBrowse==='1';
         $result['can_read_materials']=(new \Brebo\Office\Materials\OfficeMaterialAccess($this->db))->allows((string)$actor,'read');
-        if($domain==='construction'&&$result['can_create']&&$result['can_read_materials']&&$materialBrowse==='1')
-            $result['material_sources']=$this->materialSources($actor,$building,$projectId,$domain,$materialSearch);
+        if($domain==='construction'&&$result['can_create']&&$result['can_read_materials']&&$materialBrowse==='1'){
+            try{$result['material_sources']=$this->materialSources($actor,$building,$projectId,$domain,$materialSearch);}
+            catch(\Throwable){$result['material_error']='De centrale materialenprijslijst is momenteel niet beschikbaar.';}
+        }
         if($materialToken!==''){
             try{$result['material_selected']=$this->resolveMaterialPrice($actor,$building,$projectId,$domain,$materialToken);}
-            catch(DomainException $e){$result['material_error']='Materiaalprijs niet meer beschikbaar of gewijzigd. Zoek de bron opnieuw.';}
+            catch(\Throwable){$result['material_error']='Materiaalprijs niet meer beschikbaar of gewijzigd. Zoek de bron opnieuw.';}
         }
         if ($token!=='') {
             if (!preg_match('/^([a-f0-9]{32}):([1-9][0-9]{0,9}):([a-f0-9]{64})$/D',$token,$m)) throw new DomainException('Ongeldige kennisbron.');
@@ -199,8 +213,10 @@ final class OfficeMaintenanceKnowledge
         try{$e=json_decode((string)($row['content']??''),true,32,JSON_THROW_ON_ERROR);}catch(\JsonException){return null;}
         if(!is_array($e)||($e['schema']??null)!=='mjop_price_evidence_v1'||($e['price_kind']??null)!=='cost'
             ||($e['source_type']??null)!=='reviewed_material_catalog')return null;
-        $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->db);
-        $source=$reader->reviewedPriceById((int)($e['supplier_article_id']??0),(int)($e['price_id']??0),(int)($e['import_id']??0));
+        try{
+            $reader=new \Brebo\Office\Materials\MaterialCatalogReadModel($this->materialCatalogDatabase());
+            $source=$reader->reviewedPriceById((int)($e['supplier_article_id']??0),(int)($e['price_id']??0),(int)($e['import_id']??0));
+        }catch(\Throwable){return null;}
         if(!is_array($source))return null;
         foreach(['supplier','article_code','description','unit','currency','net_price','valid_from','source_sha256','reviewed_at'] as $field){
             if(!is_string($e[$field]??null)||!is_string($source[$field]??null)||$e[$field]!==$source[$field])return null;
