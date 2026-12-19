@@ -94,7 +94,7 @@ if ($method==='POST') {
         $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
         $fetchSite=(string)($_SERVER['HTTP_SEC_FETCH_SITE']??'');
         if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
-            || $item['status']!=='open' || !in_array($item['stage'],['proposal','negotiation'],true)
+            || $item['status']!=='open'
             || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
             || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled'
             || ($origin!==''&&!hash_equals('https://'.$allowed,$origin))
