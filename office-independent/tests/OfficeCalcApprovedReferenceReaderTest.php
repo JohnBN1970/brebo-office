@@ -5,7 +5,7 @@ require_once __DIR__.'/../src/Calculation/OfficeCalcApprovedRecipeLibrary.php';
 require_once __DIR__.'/../src/Maintenance/OfficeMaintenanceKnowledge.php';
 require_once __DIR__.'/../src/Maintenance/OfficeMaintenanceView.php';
 require_once __DIR__.'/../src/Quotation/OfficeCalculationQuotationDraft.php';
-use Brebo\Office\Calculation\{OfficeCalcApprovedReferenceReader,OfficeCalcDraftComparison,OfficeCalcDraftCollaboration};
+use Brebo\Office\Calculation\{OfficeCalcApprovedRecipeLibrary,OfficeCalcApprovedReferenceReader,OfficeCalcDraftComparison,OfficeCalcDraftCollaboration};
 use Brebo\Office\Quotation\OfficeCalculationQuotationDraft;
 use Brebo\Office\Crm\OfficeOrderNumbers;
 
