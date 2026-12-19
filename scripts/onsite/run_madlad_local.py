@@ -14,7 +14,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 
-NUMBER_TOKEN = r"(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d+)?"
+NUMBER_TOKEN = r"(?:\d{1,3}(?:[ .,'’\u00a0\u202f]\d{3})+|\d+)(?:[.,]\d+)?"
 NUMBER_RE = re.compile(rf"(?<!\d){NUMBER_TOKEN}(?!\d)")
 
 
