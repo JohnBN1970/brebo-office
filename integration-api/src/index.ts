@@ -21,6 +21,7 @@ import { checkMoneybirdConnection, createAndSendSalesInvoice, getBusinessHealth,
 import { analyzeWithOpenAI, ProviderResponseError, ProviderTimeoutError } from "./openai";
 import { getMoneybirdBankData, MoneybirdBankResponseError } from "./moneybird-bank";
 import { MoneybirdDocumentRecognitionProvider } from "./moneybird-document-recognition";
+import { MoneybirdAccountingProvider } from "./moneybird-accounting-provider";
 export { ReplayGuard } from "./replay-guard";
 export { UsageGuard } from "./usage-guard";
 export { SalesInvoiceDispatchGuard } from "./sales-invoice-dispatch-guard";
@@ -46,6 +47,8 @@ export default {
         response = await documentRecognitionPending(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/document-recognition/documents" && request.method === "POST") {
         response = await submitRecognitionDocument(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/accounting/provider/snapshot" && request.method === "GET") {
+        response = await accountingProviderSnapshot(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/accounting/purchase-invoices" && request.method === "GET") {
         response = await accountingPurchaseInvoices(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/accounting/sales-invoices" && request.method === "GET") {
@@ -75,6 +78,7 @@ export default {
 
     if (url.pathname === "/v1/accounting/bank-data") response.headers.set("Cache-Control", "no-store, private");
     if (url.pathname.startsWith("/v1/document-recognition/")) response.headers.set("Cache-Control", "no-store, private");
+    if (url.pathname.startsWith("/v1/accounting/provider/")) response.headers.set("Cache-Control", "no-store, private");
     console.log(JSON.stringify({ event: "request_completed", request_hash: await sha256Hex(requestId), endpoint: url.pathname, status: response.status, duration_ms: Date.now() - startedAt, worker_version: env.WORKER_VERSION }));
     return response;
   },
@@ -272,6 +276,40 @@ async function submitRecognitionDocument(request: Request, env: Env, path: strin
     const providerStatus = error instanceof MoneybirdResponseError ? error.status : null;
     console.error(JSON.stringify({ event: "document_intake_failed", request_hash: await sha256Hex(requestId), provider_status: providerStatus, reconciliation_required: true }));
     return errorResponse(502, "document_reconciliation_required", "Moneybird document upload outcome requires reconciliation before retry.", requestId, { "Cache-Control": "no-store, private" });
+  }
+}
+
+async function accountingProviderSnapshot(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags = env as Env & { MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED?: string };
+  if (!env.BREBO_SHARED_SECRET || env.BREBO_SHARED_SECRET.length < 24) {
+    return errorResponse(503, "accounting_provider_not_configured", "Accounting provider is not configured.", requestId);
+  }
+  const auth = await authenticate(request, env, path, "", requestId);
+  if (auth) return auth;
+  if (flags.MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED !== "enabled") {
+    return errorResponse(503, "accounting_provider_read_disabled", "Accounting provider read access is not enabled.", requestId);
+  }
+  if (new URL(request.url).search !== "") return errorResponse(400, "invalid_request", "Unexpected query.", requestId);
+  if (!env.MONEYBIRD_ACCESS_TOKEN || !/^\d+$/.test(env.MONEYBIRD_ADMINISTRATION_ID ?? "")) {
+    return errorResponse(503, "accounting_provider_not_configured", "Accounting provider is not configured.", requestId);
+  }
+  try {
+    const provider = new MoneybirdAccountingProvider(env);
+    const [purchase_invoices, ledger_accounts] = await Promise.all([
+      provider.listPurchaseInvoices(),
+      provider.listLedgerAccounts(),
+    ]);
+    return Response.json({
+      status: "ok",
+      request_id: requestId,
+      provider: provider.provider,
+      purchase_invoices,
+      ledger_accounts,
+    }, { headers: { "Cache-Control": "no-store, private" } });
+  } catch (error) {
+    const providerStatus = error instanceof MoneybirdResponseError ? error.status : null;
+    console.error(JSON.stringify({ event: "accounting_provider_snapshot_failed", request_hash: await sha256Hex(requestId), provider_status: providerStatus }));
+    return errorResponse(502, "accounting_provider_read_failed", "Accounting provider snapshot could not be read.", requestId, { "Cache-Control": "no-store, private" });
   }
 }
 

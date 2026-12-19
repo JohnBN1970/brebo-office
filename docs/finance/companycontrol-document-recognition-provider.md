@@ -1,10 +1,18 @@
-# CompanyControl document recognition provider
+# CompanyControl document recognition and accounting providers
 
 ## Separation of responsibilities
 
-CompanyControl owns BREBO's operational core, project dimensions, forecasts, work budgets and management controls. The accounting provider owns the formal bookkeeping, VAT treatment and ledger posting. Document recognition is a separate provider contract: it can ingest and read documents but cannot post accounting entries or payments.
+CompanyControl owns BREBO's operational core, project dimensions, forecasts, work budgets and management controls. The accounting provider owns formal bookkeeping, VAT treatment and ledger posting. Document recognition is a separate provider contract: it can ingest and read documents but cannot post accounting entries or payments.
 
-The first recognition adapter is Moneybird. The provider-neutral contract lives in integration-api/src/document-recognition.ts; the Moneybird implementation lives in integration-api/src/moneybird-document-recognition.ts.
+The provider-neutral contracts are:
+- integration-api/src/document-recognition.ts
+- integration-api/src/accounting-provider.ts
+
+The first adapters are:
+- integration-api/src/moneybird-document-recognition.ts
+- integration-api/src/moneybird-accounting-provider.ts
+
+A future recognition model and a future accounting system implement these contracts independently. The CompanyControl domain must not store provider-specific IDs as its own business identifiers; it stores them as external references.
 
 ## Current Moneybird API boundary
 
@@ -13,11 +21,12 @@ Moneybird's API supports creating a typeless document and attaching the original
 - status: uploaded_untyped
 - recognition_status: manual_classification_required
 
-This is not evidence that Scan & Recognize has completed. After an operator classifies/processes the document in Moneybird, the existing read-only purchase-invoice endpoint can retrieve the typed invoice and its details. The actual email-inbox → Scan & Recognize → typed invoice chain must still be proven with a synthetic Moneybird sandbox document before automatic email forwarding is enabled.
+This is not evidence that Scan & Recognize has completed. After an operator classifies/processes the document in Moneybird, the read-only purchase-invoice endpoint can retrieve the typed invoice and its details. The actual email-inbox → Scan & Recognize → typed invoice → detail-lines chain must still be proven with a synthetic Moneybird sandbox document before automatic email forwarding is enabled.
 
 Official references:
 - [Typeless documents](https://developer.moneybird.com/api/documents-typeless-documents/)
 - [Purchase invoices and detail lines](https://developer.moneybird.com/api/documents-purchase-invoices/)
+- [Ledger accounts](https://developer.moneybird.com/api/ledger-accounts/)
 - [Moneybird incoming invoices and receipts](https://www.moneybird.com/features/purchase-invoices/)
 
 ## API contract
@@ -44,18 +53,20 @@ GET /v1/document-recognition/pending
 
 Returns safe metadata for new typeless documents only. No attachment contents or event payloads are exposed.
 
-### Read recognised purchase invoices
+### Read the provider-neutral accounting snapshot
 
-GET /v1/accounting/purchase-invoices
+GET /v1/accounting/provider/snapshot
 
-The existing read-only route now includes invoice detail rows, ledger-account IDs, tax-rate IDs, project IDs, quantities, line descriptions, net line totals, tax references and attachment metadata. It still does not create, update or pay invoices.
+Returns normalized purchase invoices, detail rows, ledger accounts and provider references through the AccountingProvider contract. The read route requires MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED=enabled; it is disabled by default. Existing Moneybird-specific routes remain backward-compatible.
+
+The normalized invoice detail includes ledger-account IDs, tax-rate IDs, project IDs, quantities, line descriptions, net totals, tax references, fiscal allocations, payment references and attachment metadata. Provider IDs remain external identifiers.
 
 ## Safety and rollout
 
-- No journal entry, purchase invoice, VAT return or payment is created by document recognition.
+- No journal entry, purchase invoice, VAT return or payment is created by document recognition or the accounting snapshot.
 - No automatic email forwarding or production activation is included.
 - No Moneybird type assignment is attempted through the API.
 - Provider errors never return bearer tokens or provider response bodies.
 - A source with an uncertain upload result requires reconciliation before retry.
-- The API feature flags must remain disabled until a synthetic sandbox test proves the end-to-end recognition behaviour and the Moneybird administration has the required documents scope.
+- All three feature flags must remain disabled until a synthetic sandbox test proves the end-to-end recognition behaviour and the Moneybird administration has the required documents scope.
 - Human-reviewed corrections, model versions and final accounting classifications are a later training-data phase; this adapter does not treat raw OCR output as ground truth.
