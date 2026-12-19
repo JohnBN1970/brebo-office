@@ -1321,6 +1321,16 @@ final class OfficeCalcCrmDraftLineRepository
             $type=array_search($prefix,self::TYPES,true);
             if ($type===false || substr($code,1,1)!==':') continue;
             $ruleProjection=OfficeCalcLineRules::project($row);
+            $sourceDetails=json_decode((string)($row['source_details']??''),true);
+            $externalSource=is_array($sourceDetails)?($sourceDetails['_office_external_source_v1']??null):null;
+            if($externalSource!==null&&(!is_array($externalSource)
+                ||!is_string($externalSource['source_sha256']??null)
+                ||!preg_match('/^[a-f0-9]{64}$/D',$externalSource['source_sha256'])
+                ||!is_int($externalSource['source_ordinal']??null)
+                ||$externalSource['source_ordinal']<1
+                ||!is_string($externalSource['source_code']??null)
+                ||!is_string($externalSource['memo']??null)))
+                throw new DomainException('De oorspronkelijke .calc-herkomst van deze regel is beschadigd.');
             require_once __DIR__.'/OfficeCalcComponentAdjustments.php';
             $results[]=[
                 'component_adjustment'=>OfficeCalcComponentAdjustments::read($row),
@@ -1347,6 +1357,7 @@ final class OfficeCalcCrmDraftLineRepository
                 'distribution'=>$ruleProjection['distribution'],
                 'print_visibility'=>$ruleProjection['print_visibility'],
                 'description'=>$row['description'],
+                'external_source'=>$externalSource,
                 'quantity'=>(int)$row['quantity'],
                 'quantity_decimal'=>(string)$row['quantity'],
                 'net_quantity_decimal'=>(string)($row['calc_net_quantity']??$row['quantity']),
