@@ -151,7 +151,7 @@ describe("authenticated Moneybird document-recognition routes", () => {
     const correctedBody = JSON.stringify({ filename: "synthetic-invoice.pdf", content_type: "application/pdf", content_base64: toBase64(input.bytes) });
     const accepted = await router.fetch(await signedRequest(path, "POST", correctedBody), baseEnv as Parameters<typeof router.fetch>[1]);
     expect(accepted.status).toBe(202);
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 
   it("requires reconciliation after an uncertain provider response and does not retry the write", async () => {
