@@ -12,7 +12,7 @@ This is the persistent runtime counterpart to the offline 120-case MADLAD benchm
 - Limits: 12,000-character input, 32 KiB request/response, two concurrent jobs, bounded inference length and CPU/RAM limits.
 - Network: PrivateNetwork=yes, HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1; model download is a separate administrator installation step.
 - Privacy: request/response text and model outputs are never written to logs or persistent storage.
-- Quality: numbers and recognized metric measurements are checked again after inference. Any mismatch, unavailable socket, queue saturation or invalid response returns uncertain for human review.
+- Quality: numbers, recognized metric measurements and lexical negation markers are checked after inference. These checks do NOT prove semantic equivalence. Until a separately validated semantic validator and human approval workflow exist, every translation candidate is returned as `uncertain` with `semantic_review_required`; the PHP/OnSite path must not publish it as an approved translation. Any mismatch, unavailable socket, queue saturation or invalid response also remains uncertain.
 
 ## Installation
 
