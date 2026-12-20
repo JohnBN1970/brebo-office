@@ -4,6 +4,8 @@ For authorized paid tests only, set ONSITE_TEST_PREVIEW_ORIGIN and
 BREBO_SHARED_SECRET in the test environment and add --paid-preview N.
 Only freshly generated synthetic audio goes to the test endpoint.
 The noise variant uses pink noise rather than a real site recording.
+Use --only to resume named cases without replaying completed requests.
+The reservation cap is in Worker units, not dollars or actual provider cost.
 """
 import ctypes as c
 import json
@@ -55,7 +57,21 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("output", type=Path)
 parser.add_argument("--paid-preview", type=int, default=0, choices=range(15),
                     help="Explicit maximum number of synthetic requests. Default offline.")
+parser.add_argument("--only", nargs="+", metavar="WAV",
+                    help="Explicit synthetic fixture names; order is preserved.")
+parser.add_argument("--max-reserved-units", type=int, default=40000,
+                    help="Maximum estimated Worker reservations including output overhead.")
 args = parser.parse_args()
+if not 1 <= args.max_reserved_units <= 40000:
+    parser.error("Reservation cap must be between 1 and 40000 units")
+if args.only and (len(set(args.only)) != len(args.only) or
+                  any(name not in {f"{lang}-{variant}.wav"
+                                  for lang in ("nl", "pl", "uk", "cs", "ro", "tr", "en")
+                                  for variant in ("clean", "noise")}
+                      for name in args.only)):
+    parser.error("Use unique, known synthetic WAV names")
+if args.only and args.paid_preview and args.paid_preview != len(args.only):
+    parser.error("Paid request count must exactly match the named selection")
 origin = urlsplit(os.getenv("ONSITE_TEST_PREVIEW_ORIGIN", ""))
 secret = os.getenv("BREBO_SHARED_SECRET", "")
 if args.paid_preview and (origin.scheme != "https" or not origin.hostname or
@@ -115,15 +131,29 @@ for lang, text in lines.items():
                              synthetic=True, variant=variant))
 (out/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2))
 probes.sort(key=lambda item: "noise" in item[0])
-selected = probes[:args.paid_preview]
-print(f"{len(probes)} fixtures. Requests: {len(selected)}. Speech budget units:",
-      sum(((len(data)-44+31999)//32000)*100 for _, data, _ in selected))
+by_name = {item[0]: item for item in probes}
+planned = [by_name[name] for name in args.only] if args.only else probes[:args.paid_preview]
+selected = planned if args.paid_preview else []
+# Current Worker reserves rounded audio seconds * 100 plus 2000 per request.
+# This is a conservative test-series gate, not a balance check or currency cap.
+reserved = sum(((len(data)-44+31999)//32000)*100 + 2000 for _, data, _ in planned)
+if reserved > args.max_reserved_units:
+    parser.error(f"Planned reservations {reserved} exceed cap {args.max_reserved_units}; no requests sent")
+selected_names = {item[0] for item in planned}
+(out / "selected-manifest.json").write_text(json.dumps(
+    [item for item in manifest if item["file"] in selected_names],
+    ensure_ascii=False, indent=2), encoding="utf-8")
+print(f"{len(probes)} fixtures. Planned: {len(planned)}. Paid requests: {len(selected)}. "
+      f"Estimated reserved units (including overhead): {reserved}", flush=True)
 if selected:
     with (out / "predictions.jsonl").open("x", encoding="utf-8") as file:
         for name, data, target in selected:
+            started = time.monotonic()
             result = preview(data, target, origin, secret)
+            elapsed_ms = round((time.monotonic() - started) * 1000)
             languages = result.get("detected_languages", [])
             item = dict(file=name, language=languages[0] if len(languages)==1 else None,
                         transcript=result.get("source_text") or "", status=result["status"],
-                        target=target, translation=result.get("translated_text"))
+                        target=target, translation=result.get("translated_text"),
+                        elapsed_ms=elapsed_ms, request_id=result["request_id"])
             print(json.dumps(item, ensure_ascii=False), file=file, flush=True)
