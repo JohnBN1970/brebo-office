@@ -293,33 +293,30 @@ try {
         }
 
         $dealId=null;
-        if($relationId!==null) {
-            $q=$db->prepare('SELECT id,stage,status,description,expected_value FROM office_crm_opportunities WHERE relation_id=? AND title=? ORDER BY id');
-            $q->execute([$relationId,$dealTitle]);
-            $dealRows=$q->fetchAll(PDO::FETCH_ASSOC);
-            if(count($dealRows)>1) planboardDeny('DUPLICATE_DEAL_TITLE_'.$projectCode);
-            if(count($dealRows)===1) {
-                $dealId=(int)$dealRows[0]['id'];
-                if($dealRows[0]['stage']!=='prospect'||$dealRows[0]['status']!=='open'
-                    ||!str_contains((string)$dealRows[0]['description'],'PLANBOARD_V25_FICTITIOUS')) {
-                    planboardDeny('EXISTING_DEAL_NOT_SAFE_TO_REUSE_'.$projectCode);
-                }
-                $counts['existing_deal']++;
-            } else $counts['new_deal']++;
-        } else $counts['new_deal']++;
-
-        if($projectId!==null) {
-            $q=$db->prepare('SELECT id,stage,status,description FROM office_crm_opportunities WHERE title=? ORDER BY id');
-            $q->execute([$dealTitle]);
-            $dealRows=$q->fetchAll(PDO::FETCH_ASSOC);
-            if(count($dealRows)>1) planboardDeny('AMBIGUOUS_DEAL_TITLE_'.$projectCode);
-            if(count($dealRows)===1) {
-                if($dealRows[0]['stage']!=='prospect'||$dealRows[0]['status']!=='open'
-                    ||!str_contains((string)$dealRows[0]['description'],'PLANBOARD_V25_FICTITIOUS')) {
-                    planboardDeny('EXISTING_DEAL_NOT_SAFE_TO_REUSE_'.$projectCode);
-                }
-                $dealId=(int)$dealRows[0]['id'];
+        $q=$db->prepare(
+            "SELECT o.id,o.relation_id,o.stage,o.status,o.description,
+                    r.display_name,r.relation_kind,r.status AS relation_status
+             FROM office_crm_opportunities o
+             JOIN office_crm_relations r ON r.id=o.relation_id
+             WHERE o.title=? ORDER BY o.id"
+        );
+        $q->execute([$dealTitle]);
+        $dealRows=$q->fetchAll(PDO::FETCH_ASSOC);
+        if(count($dealRows)>1) planboardDeny('AMBIGUOUS_DEAL_TITLE_'.$projectCode);
+        if(count($dealRows)===1) {
+            $candidate=$dealRows[0];
+            if($candidate['display_name']!==$customerName||$candidate['relation_kind']!=='organization'
+                ||$candidate['relation_status']!=='active'||$candidate['stage']!=='prospect'
+                ||$candidate['status']!=='open'
+                ||!str_contains((string)$candidate['description'],'PLANBOARD_V25_FICTITIOUS')
+                ||($relationId!==null&&(int)$candidate['relation_id']!==$relationId)) {
+                planboardDeny('EXISTING_DEAL_NOT_SAFE_TO_REUSE_'.$projectCode);
             }
+            $relationId=(int)$candidate['relation_id'];
+            $dealId=(int)$candidate['id'];
+            $counts['existing_deal']++;
+        } else {
+            $counts['new_deal']++;
         }
 
         $contractId=null;
