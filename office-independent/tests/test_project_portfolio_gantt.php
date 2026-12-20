@@ -215,6 +215,21 @@ checkGantt(substr_count($currentBoard,'class="overall-bar overall-gray"')===2 &&
 checkGantt(substr_count($currentBoard,'class="overall-standline"')===5 && substr_count($currentBoard,'class="overall-actual-progress"')===1,'today line for every row and only current verified progress fill');
 checkGantt(stripos($currentBoard,'Bronplanning')===false && str_contains($currentBoard,'Overallplanning'),'current board terminology');
 checkGantt(!str_contains($currentBoard,'>Historische stand</a>') && !str_contains($currentBoard,'mode=source'), 'current planning offers no separate historical tab');
+
+$liveFixtures=$referenceFixtures;
+$liveFixtures[2]['planning_source']='wbs';
+$liveFixtures[2]['plan_items']=[['status'=>'in_progress']];
+$liveFixtures[2]['progress_summary']['fresh']=false;
+$liveBoard=OfficeProjectPortfolioGantt::renderCompact($liveFixtures,'/office-test',$fourYearWindow,null,false,'fixture-nonce',true);
+checkGantt(str_contains($liveBoard,'Automatische verversing elke minuut')&&str_contains($liveBoard,'window.setInterval(')&&str_contains($liveBoard,'window.location.reload()'),'live board re-reads current authorized source periodically');
+checkGantt(str_contains($liveBoard,'document.hidden')&&str_contains($liveBoard,'search.value!==search.defaultValue'),'refresh preserves hidden and edited search state');
+checkGantt(str_contains($liveBoard,'id=73&amp;tab=uitvoering')&&str_contains($liveBoard,'id=71&amp;tab=planning'),'link to existing actual entry or planning, not duplicate entry');
+checkGantt(str_contains($liveBoard,'Actualisatie nodig') && substr_count($liveBoard,'class="overall-actual-marker"')===1,'stale observation distinguished and only native actual progress marked');
+$demoBoard=OfficeProjectPortfolioGantt::renderCompact($liveFixtures,'/office-test',$fourYearWindow,null,true,'fixture-nonce',true);
+checkGantt(!str_contains($demoBoard,'window.setInterval(')&&!str_contains($demoBoard,'tab=uitvoering'),'demo cannot provide live progress entry');
+$historicalBoard=OfficeProjectPortfolioGantt::renderCompact([$sourceProject],'/office-test',$sourceWindow,null,false,'fixture-nonce',true);
+checkGantt(!str_contains($historicalBoard,'window.setInterval(')&&!str_contains($historicalBoard,'tab=uitvoering'),'historical audit remains non-live');
+
 checkGantt(!str_contains($sourceBoard,'>Historische stand</a>') && str_contains($sourceBoard,'>Overallplanning</a>'), 'historical audit deep link remains read-only and offers return to overallplanning');
 
 checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['source_sha256'=>str_repeat('a',64)]))===null,'unverified workbook hash rejected');
