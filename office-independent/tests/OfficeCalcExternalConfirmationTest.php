@@ -170,7 +170,7 @@ SQL);
                 $structure=['contract'=>'office-calc-access-structure-evidence-v1','records'=>[
                     ['ordinal'=>1,'parent_ordinal'=>null,'kind'=>'group_candidate'],['ordinal'=>2,'parent_ordinal'=>1,'kind'=>'paragraph_candidate'],
                     ['ordinal'=>3,'parent_ordinal'=>2,'kind'=>'priced_leaf'],['ordinal'=>4,'parent_ordinal'=>1,'kind'=>'closure_candidate'],['ordinal'=>5,'parent_ordinal'=>2,'kind'=>'nonfinancial_leaf_candidate'],['ordinal'=>6,'parent_ordinal'=>2,'kind'=>'nonfinancial_leaf_candidate']],
-                    'source_records'=>[array_merge($base,['rectype'=>'8','omschrijving'=>'FICTIEF groep']),array_merge($base,['rectype'=>'4','omschrijving'=>'FICTIEF paragraaf']),
+                    'source_records'=>[array_merge($base,['rectype'=>'8','omschrijving'=>'FICTIEF groep','stuurcode'=>'__OFFICE_NULL_REVIEW__','memotekst'=>'__OFFICE_NULL_REVIEW__']),array_merge($base,['rectype'=>'4','omschrijving'=>'FICTIEF paragraaf']),
                         array_merge($base,['rectype'=>'0','volgnr'=>'1','tabs'=>'0','aantal'=>'2','prijs'=>'3','kosteneh'=>'23','norm'=>'0.5','minuten'=>'30','omschrijving'=>$candidate['pairs'][0]['row']['description'],'eenheid'=>'st']),
                         array_merge($base,['rectype'=>'16']),
                         array_merge($base,['rectype'=>'0','volgnr'=>'0','tabs'=>'0','omschrijving'=>'FICTIEF tekst A','eenheid'=>'bron-eenheid','stuurcode'=>'/','memotekst'=>'FICTIEF memo']),
@@ -270,6 +270,10 @@ SQL);
             $ok((int)$q->fetchColumn()===5&&$promoted['note_count']===2&&$promoted['note_fragment_count']===4,'native_revision_contains_priced_row_and_two_editable_source_notes');
             $q=$db->prepare('SELECT COUNT(*) FROM office_calc_version_headings WHERE version_id=?');$q->execute([$promoted['version_id']]);
             $ok((int)$q->fetchColumn()===2,'native_revision_contains_chapter_and_paragraph');
+            $q=$db->prepare('SELECT title FROM office_calc_version_headings WHERE version_id=? ORDER BY sort_order');$q->execute([$promoted['version_id']]);
+            $titles=$q->fetchAll(PDO::FETCH_COLUMN);
+            $ok(count($titles)===2&&!str_contains(implode(' ',$titles),'__OFFICE_NULL_REVIEW__')
+                &&str_contains($titles[0],'FICTIEF groep'),'native_heading_omits_raw_null_marker');
             $q=$db->prepare('SELECT COUNT(*) FROM office_calc_heading_line_links WHERE calculation_line_id IN (SELECT id FROM calculation_lines WHERE version_id=?)');
             $q->execute([$promoted['version_id']]);$ok((int)$q->fetchColumn()===5,'native_revision_links_all_rows_to_paragraph');
             $nativeRepo=new \Brebo\Office\Calculation\OfficeCalcCrmDraftLineRepository($db);
