@@ -194,6 +194,43 @@ final class OfficeAiKnowledgeStore
         }
     }
 
+    /** Locate an existing source revision within an authorized scope. */
+    public function findSource(string $actor,string $type,string $scope,string $domain,string $source):?string
+    {
+        $this->access($actor,$type,$scope,'read');
+        if(!preg_match('/^[a-z0-9_-]{1,64}$/D',$domain)||trim($source)===''||strlen($source)>1000)
+            throw new RuntimeException('knowledge_invalid_input');
+        $q=$this->db->prepare('SELECT knowledge_id FROM office_ai_knowledge_revisions WHERE scope_type=? AND scope_id=? AND domain_code=? AND source_reference=? ORDER BY knowledge_id LIMIT 1');
+        $q->execute([$type,$scope,$domain,$source]);$id=$q->fetchColumn();
+        return is_string($id)?$id:null;
+    }
+
+    /** Idempotent publication of a fixed, immutable reference into an authorized knowledge scope.
+     * The deterministic ID prevents repeated/concurrent imports from creating parallel drafts.
+     */
+    public function createReferenceOnce(string $actor,string $type,string $scope,string $domain,
+        string $title,string $content,string $source):string
+    {
+        $this->access($actor,$type,$scope,'create');
+        $this->access($actor,$type,$scope,'read');
+        if(!preg_match('/^[a-z0-9_-]{1,64}$/D',$domain)||trim($title)===''||strlen($title)>255
+            ||trim($content)===''||strlen($content)>100000||trim($source)===''||strlen($source)>1000)
+            throw new RuntimeException('knowledge_invalid_input');
+        $existing=$this->findSource($actor,$type,$scope,$domain,$source);
+        if($existing!==null)return $existing;
+        $id=substr(hash('sha256',json_encode(['office-fixed-reference-v1',$type,$scope,$domain,$source],JSON_THROW_ON_ERROR)),0,32);
+        try{
+            $q=$this->db->prepare('INSERT INTO office_ai_knowledge_revisions
+                (knowledge_id,revision,scope_type,scope_id,domain_code,title,content,source_reference,content_sha256,authored_by)
+                VALUES (?,1,?,?,?,?,?,?,?,?)');
+            $q->execute([$id,$type,$scope,$domain,$title,$content,$source,hash('sha256',$content),$actor]);
+        }catch(\PDOException $e){
+            // Only reuse an actual matching reference, never suppress an unrelated storage error.
+            if($this->findSource($actor,$type,$scope,$domain,$source)!==$id)throw $e;
+        }
+        return $id;
+    }
+
     public function catalogue(string $actor, string $type, string $scope, string $domain,
         int $offset = 0): array
     {

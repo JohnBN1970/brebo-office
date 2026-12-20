@@ -91,3 +91,7 @@ services:
 
   brebo_glass.plate_solver_v1:
     class: Drupal\brebo_glass\Service\GlassPlateSolverV1
+
+  brebo_glass.native_calculation_handoff:
+    class: Drupal\brebo_glass\Service\GlassNativeCalculationHandoff
+    arguments: ['@brebo_glass.position_repository', '@brebo_calculation.norm_library', '@brebo_glass.price_resolver']

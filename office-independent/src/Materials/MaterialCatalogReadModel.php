@@ -11,8 +11,20 @@ final class MaterialCatalogReadModel
         if(!preg_match('/^[A-Za-z0-9_]{0,32}$/D',$prefix))throw new \InvalidArgumentException('Invalid catalogue prefix');
     }
     private function table(string $name):string{return '`'.$this->prefix.$name.'`';}
+    /** Legacy glass resolver uses the latest date and then the highest eligible quantity tier. */
+    private static function threshold(?string $quantity):string
+    {
+        if($quantity===null)return '1';
+        if(!preg_match('/^(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,4})?$/D',$quantity)||bccomp($quantity,'0',4)<=0)
+            throw new \InvalidArgumentException('Invalid price quantity');
+        return bccomp($quantity,'1',4)<0?'1':$quantity;
+    }
+    private function pricePrecedence(?string $quantity):string
+    {
+        return $quantity===null?'newer.id>p.id':'(newer.quantity_from>p.quantity_from OR (newer.quantity_from=p.quantity_from AND newer.id>p.id))';
+    }
     /** Current approved EUR price, including immutable price/import identifiers for Calc review. */
-    public function currentArticle(int $supplierArticleId, string $date): ?array
+    public function currentArticle(int $supplierArticleId, string $date, ?string $quantity=null): ?array
     {
         $parsed=\DateTimeImmutable::createFromFormat('!Y-m-d',$date);
         if($supplierArticleId<1||!$parsed||$parsed->format('Y-m-d')!==$date)throw new \InvalidArgumentException('Invalid article or price date');
@@ -26,17 +38,18 @@ final class MaterialCatalogReadModel
             JOIN '.$this->table('brebo_catalog_import').' ci ON ci.id=p.catalog_import_id
             JOIN '.$this->table('brebo_material_import_reviews').' r ON r.catalog_import_id=ci.id
             WHERE sa.id=? AND s.active=1 AND sa.active=1 AND a.active=1 AND ci.status=\'actief\'
-              AND p.currency=\'EUR\' AND p.quantity_from<=1 AND p.valid_from<=?
+              AND p.currency=\'EUR\' AND p.quantity_from<=? AND p.valid_from<=?
               AND (p.valid_until IS NULL OR p.valid_until=\'\' OR p.valid_until>=?)
               AND NOT EXISTS(SELECT 1 FROM '.$this->table('brebo_article_price').' newer
                 JOIN '.$this->table('brebo_catalog_import').' ni ON ni.id=newer.catalog_import_id
-                WHERE newer.supplier_article_id=sa.id AND newer.currency=p.currency AND newer.quantity_from<=1
+                WHERE newer.supplier_article_id=sa.id AND newer.currency=p.currency AND newer.quantity_from<=?
                   AND ni.status=\'actief\' AND newer.valid_from<=?
                   AND (newer.valid_until IS NULL OR newer.valid_until=\'\' OR newer.valid_until>=?)
-                  AND (newer.valid_from>p.valid_from OR (newer.valid_from=p.valid_from AND newer.id>p.id)))
+                  AND (newer.valid_from>p.valid_from OR (newer.valid_from=p.valid_from AND '.$this->pricePrecedence($quantity).')))
             ORDER BY p.id DESC LIMIT 1';
         $q=$this->db->prepare($sql);
-        $q->execute([$supplierArticleId,$date,$date,$date,$date]);
+        $threshold=self::threshold($quantity);
+        $q->execute([$supplierArticleId,$threshold,$date,$date,$threshold,$date,$date]);
         $row=$q->fetch(PDO::FETCH_ASSOC);
         return is_array($row)?$row:null;
     }
@@ -126,11 +139,11 @@ final class MaterialCatalogReadModel
     }
 
     /** @return list<array<string,mixed>> One current EUR base price per supplier article. */
-    public function search(string $search,?int $supplierId,string $date,int $page=0,bool $reviewedOnly=false):array
+    public function search(string $search,?int $supplierId,string $date,int $page=0,bool $reviewedOnly=false,?string $quantity=null):array
     {
         $parsed=\DateTimeImmutable::createFromFormat('!Y-m-d',$date);
         if(!$parsed||$parsed->format('Y-m-d')!==$date)throw new \InvalidArgumentException('Invalid price date');
-        $page=max(0,min(100000,$page));$search=mb_substr(trim($search),0,120);$values=[$date,$date,$date,$date];
+        $page=max(0,min(100000,$page));$search=mb_substr(trim($search),0,120);$threshold=self::threshold($quantity);$values=[$threshold,$date,$date,$threshold,$date,$date];
         $sql='SELECT sa.id AS supplier_article_id,s.name AS supplier,sa.supplier_article_no AS article_code,a.description,sa.use_unit AS unit,p.id AS price_id,p.net_price,p.currency,p.valid_from,p.valid_until,ci.id AS import_id,r.actor_id,r.reviewed_at
             FROM '.$this->table('brebo_supplier_article').' sa
             JOIN '.$this->table('brebo_supplier').' s ON s.id=sa.supplier_id
@@ -139,14 +152,14 @@ final class MaterialCatalogReadModel
             JOIN '.$this->table('brebo_catalog_import').' ci ON ci.id=p.catalog_import_id
             LEFT JOIN '.$this->table('brebo_material_import_reviews').' r ON r.catalog_import_id=ci.id
             WHERE s.active=1 AND sa.active=1 AND a.active=1 AND ci.status=\'actief\'
-              AND p.currency=\'EUR\' AND p.quantity_from<=1 AND p.valid_from<=?
+              AND p.currency=\'EUR\' AND p.quantity_from<=? AND p.valid_from<=?
               AND (p.valid_until IS NULL OR p.valid_until=\'\' OR p.valid_until>=?)
               AND NOT EXISTS(SELECT 1 FROM '.$this->table('brebo_article_price').' newer
                 JOIN '.$this->table('brebo_catalog_import').' ni ON ni.id=newer.catalog_import_id
-                WHERE newer.supplier_article_id=sa.id AND newer.currency=p.currency AND newer.quantity_from<=1
+                WHERE newer.supplier_article_id=sa.id AND newer.currency=p.currency AND newer.quantity_from<=?
                   AND ni.status=\'actief\' AND newer.valid_from<=?
                   AND (newer.valid_until IS NULL OR newer.valid_until=\'\' OR newer.valid_until>=?)
-                  AND (newer.valid_from>p.valid_from OR(newer.valid_from=p.valid_from AND newer.id>p.id)))';
+                  AND (newer.valid_from>p.valid_from OR(newer.valid_from=p.valid_from AND '.$this->pricePrecedence($quantity).')))';
         if($reviewedOnly)$sql.=' AND r.catalog_import_id IS NOT NULL AND p.net_price>0';
         if($supplierId!==null){$sql.=' AND sa.supplier_id=?';$values[]=$supplierId;}
         // LOCATE avoids wildcard interpretation of a literal article code or search term.
