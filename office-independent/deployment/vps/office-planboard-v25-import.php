@@ -170,9 +170,6 @@ try {
     require_once $release.'/src/Project/OfficeProjectmanagerRepository.php';
 
     $lockName='office_test_planboard_v25_import';
-    if($mode==='--apply' && (int)$db->query("SELECT GET_LOCK('".$lockName."',0)")->fetchColumn()!==1) {
-        planboardDeny('IMPORT_LOCK_UNAVAILABLE');
-    }
     $counts=['existing_project'=>0,'new_project'=>0,'existing_customer'=>0,'new_customer'=>0,
         'existing_deal'=>0,'new_deal'=>0,'existing_contract'=>0,'new_contract'=>0,
         'existing_activity'=>0,'new_activity'=>0,'existing_memo'=>0,'new_memo'=>0];
