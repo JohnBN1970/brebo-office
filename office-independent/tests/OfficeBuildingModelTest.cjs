@@ -1,9 +1,25 @@
 const assert=require('node:assert/strict');
-const {normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions,facadeProjection,facadeGeometry,facadeDetection}=require('../resources/office-building-model.js');
+const {normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions,facadeProjection,facadeGeometry,facadeDetection,envelopeView,envelopeProposal}=require('../resources/office-building-model.js');
 const elements=new Map([[7,{revision:2}]]);
 const p={position:'K01-01',element_id:7,element_revision:2,x:0,y:0,z:500,width:1200,depth:80,height:1300,measure:null,placement_source:'manual',source_label:''};
 const model={unit:'mm',envelope:{width:10000,depth:5000,height:3000},positions:[p]};
 assert.deepEqual(normalize(model,elements),model);
+const frontEvidence={face:'front',source_label:'front.png',image_width_px:320,image_height_px:240,reference_axis:'horizontal',reference_mm:2000,reference:[20,15,80,15],bounds:[10,30,310,120]};
+const sideEvidence={face:'right',source_label:'right.png',image_width_px:320,image_height_px:240,reference_axis:'vertical',reference_mm:2000,reference:[10,40,10,120],bounds:[20,40,220,160]};
+assert.equal(envelopeView(frontEvidence).span,10000);
+assert.equal(envelopeView(sideEvidence).span,5000);
+const proposal=envelopeProposal(frontEvidence,sideEvidence);
+assert.deepEqual(proposal.envelope,model.envelope);
+assert.deepEqual(normalize({...model,envelope_source:proposal.source},elements),{...model,envelope_source:proposal.source});
+assert.deepEqual(envelopeProposal({...frontEvidence,face:'back'},{...sideEvidence,face:'left'}).envelope,model.envelope);
+for(const bad of [{reference:[20,15,80,23]},{reference:[20,15,25,15]},{bounds:[310,30,10,120]},{bounds:[10,30,321,120]},{reference_mm:0},{image_width_px:1000000},{source_label:''},{reference_axis:'diagonal'},{bounds:[10,30,310,121.5]},{reference_mm:10000000}])assert.throws(()=>envelopeView({...frontEvidence,...bad}));
+assert.throws(()=>envelopeProposal(frontEvidence,{...sideEvidence,face:'front'}));
+assert.throws(()=>envelopeProposal(frontEvidence,{...sideEvidence,bounds:[20,40,220,170]}));
+assert.equal(envelopeProposal(frontEvidence,{...sideEvidence,bounds:[20,40,220,162]}).envelope.height,3025);
+assert.throws(()=>normalize({...model,envelope:{...model.envelope,width:10001},envelope_source:proposal.source},elements));
+assert.throws(()=>normalize({...model,envelope_source:null},elements));
+assert.deepEqual(normalize({unit:'mm',envelope:proposal.envelope,positions:[],envelope_source:proposal.source},elements).envelope,model.envelope);
+
 for (const bad of [{element_id:0,element_revision:undefined},{element_id:8,element_revision:undefined},{element_id:8},{element_revision:undefined},{element_revision:1},{height:3000},{x:-1},{width:0},{y:.5}])assert.throws(()=>normalize({...model,positions:[{...p,...bad}]},elements));
 assert.throws(()=>normalize({...model,positions:[p,{...p,position:'k01-01'}]},elements));
 const m=['width','height'].map(k=>({key:'opening.'+k+'.middle',provenance:'measured',method:'manual_tape',value:{value:1234.5,unit:'mm'},confidence:.8,uncertaintyMm:3}));
@@ -177,7 +193,7 @@ const node=()=>{
     replaceChildren(){this.children=[];}};
 };
 async function interactionTest(manage){
-  const names=['model-canvas','model-notice','position-list','save-button','position','element','source-label','measure','measure-status','envelope-apply','position-apply','position-new','place-graphic','measure-apply','measure-clear','measure-file','model-export','model-import','reference-file','reference-image','reference-face','trace-status','trace-calibrate','trace-opening','model-save','model-json','detect-openings','detection-panel','detection-preview','detection-list','detection-element','detection-prefix','detection-depth','detection-label','detection-apply','detection-status'];
+  const names=['model-canvas','model-notice','position-list','save-button','position','element','source-label','measure','measure-status','envelope-apply','position-apply','position-new','place-graphic','measure-apply','measure-clear','measure-file','model-export','model-import','reference-file','reference-image','reference-face','trace-status','trace-calibrate','trace-opening','model-save','model-json','detect-openings','detection-panel','detection-preview','detection-list','detection-element','detection-prefix','detection-depth','detection-label','detection-apply','detection-status','envelope-source-summary','envelope-view-status','envelope-proposal-status','envelope-reference-axis','envelope-reference-mm','envelope-capture','envelope-proposal-apply','envelope-proposal-clear'];
   const fields=Object.fromEntries(names.map(k=>[k,node()]));
   const geometryFields=Object.fromEntries(['x','y','z','width','depth','height'].map(k=>[k,node()]));
   const envelopeFields=Object.fromEntries(['width','depth','height'].map(k=>[k,node()]));
@@ -322,6 +338,45 @@ async function interactionTest(manage){
   assert.equal(manualTrace.source_face,'left');
   assert.equal(manualTrace.placement_source,'drawing_trace');
   assert.deepEqual(Object.fromEntries(Object.keys(expectedFaces.left).map(k=>[k,manualTrace[k]])),expectedFaces.left);
+  assert.equal(prevented,false);
+  const oldSnapshot=JSON.parse(fields['model-json'].value);
+  const mark=async evidence=>{
+    fields['reference-face'].value=evidence.face;await fields['reference-face'].dispatch('change');
+    fields['reference-file'].files=[{name:evidence.source_label,type:'image/png',size:100}];await fields['reference-file'].dispatch('change');
+    fields['envelope-reference-axis'].value=evidence.reference_axis;fields['envelope-reference-mm'].value=evidence.reference_mm;
+    await fields['envelope-capture'].dispatch('click');
+    const points=[...evidence.reference,...evidence.bounds];
+    for(let i=0;i<points.length;i+=2)await fields['reference-image'].dispatch('click',{clientX:points[i],clientY:points[i+1]});
+  };
+  await mark(frontEvidence);
+  assert.equal(fields['envelope-proposal-apply'].disabled,true);
+  await mark({...sideEvidence,bounds:[20,40,220,170]});
+  assert.equal(fields['envelope-proposal-apply'].disabled,true);
+  assert.match(fields['envelope-proposal-status'].textContent,/hoogten verschillen/);
+  await mark({...sideEvidence,bounds:[20,40,210,160]});
+  assert.equal(fields['envelope-proposal-apply'].disabled,false);
+  await fields['envelope-proposal-apply'].dispatch('click');
+  assert.match(fields['model-notice'].textContent,/bestaande posities/);
+  await mark(sideEvidence);
+  assert.match(fields['envelope-proposal-status'].textContent,/10000 × 5000 × 3000/);
+  await fields['model-save'].dispatch('submit',{preventDefault(){prevented=true;}});
+  assert.deepEqual(JSON.parse(fields['model-json'].value),oldSnapshot); // not yet applied
+  await fields['envelope-proposal-apply'].dispatch('click');
+  await fields['model-save'].dispatch('submit',{preventDefault(){prevented=true;}});
+  assert.deepEqual(JSON.parse(fields['model-json'].value),{...oldSnapshot,envelope_source:proposal.source});
+  assert.match(fields['envelope-source-summary'].textContent,/front.png.*right.png/);
+  assert.equal(fields['envelope-proposal-apply'].disabled,true);
+  // A changed source input cancels a partial mark. Manual changed dimensions invalidate the evidence.
+  await fields['envelope-capture'].dispatch('click');
+  await fields['reference-image'].dispatch('click',{clientX:10,clientY:40});
+  fields['envelope-reference-mm'].value=3000;
+  await fields['envelope-reference-mm'].dispatch('input');
+  assert.match(fields['envelope-view-status'].textContent,/geannuleerd/);
+  envelopeFields.width.value=11000;
+  await fields['envelope-apply'].dispatch('click');
+  await fields['model-save'].dispatch('submit',{preventDefault(){prevented=true;}});
+  assert.equal(JSON.parse(fields['model-json'].value).envelope_source,undefined);
+  assert.deepEqual(JSON.parse(fields['model-json'].value).positions,oldSnapshot.positions);
   assert.equal(prevented,false);
 }
 Promise.all([interactionTest(true),interactionTest(false)]).then(()=>console.log('BUILDING_MODEL_INTERACTION=PASS')).catch(err=>{console.error(err);process.exitCode=1;});
