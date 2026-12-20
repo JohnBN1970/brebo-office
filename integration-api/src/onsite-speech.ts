@@ -41,11 +41,11 @@ const providerSchema = z.object({
 // Digits alone cannot distinguish "23:35" from "23 35", or "20%" from "20".
 // Bind each symbol to its number, including Turkish prefix percentages.
 function speechNumberFormats(text: string): string[] {
-  return Array.from(text.matchAll(/\\p{N}+(?:[.,]\\p{N}+)*/gu), match => {
+  return Array.from(text.matchAll(/\p{N}+(?:[.,]\p{N}+)*/gu), match => {
     const before = text.slice(0, match.index);
     const after = text.slice(match.index + match[0].length);
-    if (/^\\s*:\\s*\\p{N}/u.test(after)) return "clock";
-    if (/^\\s*%/u.test(after) || /%$/u.test(before)) return "percent";
+    if (/^\s*:\s*\p{N}/u.test(after)) return "clock";
+    if (/^\s*%/u.test(after) || /%$/u.test(before)) return "percent";
     return "";
   });
 }
