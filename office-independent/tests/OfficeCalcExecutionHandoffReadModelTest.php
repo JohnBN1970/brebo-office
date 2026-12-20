@@ -130,7 +130,7 @@ if($fixtureDirectory!==null){
             $dashboard::progress('<p>Fictieve planning</p>',$base,$planStatus)
         );
         $page=$shell($heading.$workspace::navigation($base,'overzicht',$available)
-            .$dashboard::layout($kpis,$chart,'<p>01-10-2026 t/m 18-12-2026</p>','<p>Werkvoorbereiding controleren</p>',
+            .$dashboard::layout($kpis,$dashboard::details($chart),'<p>01-10-2026 t/m 18-12-2026</p>','<p>Werkvoorbereiding controleren</p>',
                 '<p><a href="/office-test/gebouwen?id=71">Fictief gebouw</a></p>','<p>Fictief projectteam</p>'));
         $page=\Brebo\Office\Intake\OfficeNavigation::decorate($page,'/office-test/projecten',['tab'=>'overzicht'],200,'text/html');
         if(file_put_contents($fixtureDirectory.'/'.$fixtureName.'.html',$annotation.$page)===false)throw new RuntimeException('Cannot save project dashboard fixture');

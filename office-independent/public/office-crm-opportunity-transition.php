@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 header('Cache-Control: no-store, private');
-// Native same-origin .calc form POST must retain its true Origin; never send a cross-site Referer.
-header('Referrer-Policy: '.(($_GET['tab']??null)==='calculaties' ? 'same-origin' : 'no-referrer'));
+// Native calculation and quotation forms retain same-origin context; never send a cross-site Referer.
+header('Referrer-Policy: '.(in_array($_GET['tab']??null,['calculaties','offertes'],true) ? 'same-origin' : 'no-referrer'));
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
@@ -49,7 +49,22 @@ if ($buildingReady) {
     $q->execute([$operator->operatorId,$operator->operatorId]);$choices=$q->fetchAll(PDO::FETCH_ASSOC);
     $missing=array_diff($linked,array_map('intval',array_column($choices,'id')));
 }
-$next=$item['status']==='open' ? (\Brebo\Office\Crm\OfficeCrmFunnel::NEXT[$item['stage']]??[]) : [];
+$storedStage=(string)$item['stage'];
+$next=$item['status']==='open' ? (\Brebo\Office\Crm\OfficeCrmFunnel::NEXT[$storedStage]??[]) : [];
+if (getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
+    && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
+    require_once dirname(__DIR__).'/src/Crm/OfficeCrmOpportunityProgress.php';
+    $enriched=\Brebo\Office\Crm\OfficeCrmOpportunityProgress::enrich($db,[$item],(int)$operator->operatorId);
+    $item=$enriched[0]??$item;
+    if ($storedStage==='onhold') {
+        $resume=$item['workflow_resume_stage']??null;
+        $next=is_string($resume)?array_values(array_intersect([$resume,'lost'],\Brebo\Office\Crm\OfficeCrmFunnel::NEXT['onhold'])):[];
+    } elseif (!empty($item['workflow_auto_stage'])) {
+        $effective=(string)$item['stage'];
+        $next=array_values(array_intersect(['onhold','won','lost'],\Brebo\Office\Crm\OfficeCrmFunnel::NEXT[$effective]??[]));
+    }
+}
+if (getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')!=='enabled') $next=array_values(array_diff($next,['onhold']));
 $directEnabled=\Brebo\Office\Intake\OfficeMount::isTest()
     && getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_ENABLED')==='enabled'
     && getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_SCHEMA_VERIFIED')==='enabled';
@@ -82,6 +97,38 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if ($action==='preview_quotation_pdf') {
+        $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
+        $fetchSite=(string)($_SERVER['HTTP_SEC_FETCH_SITE']??'');
+        if (!$operator->canEditCrm || !\Brebo\Office\Intake\OfficeMount::isTest()
+            || $item['status']!=='open'
+            || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
+            || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled'
+            || ($origin!==''&&!hash_equals('https://'.$allowed,$origin))
+            || ($fetchSite!==''&&!in_array($fetchSite,['same-origin','none'],true))) {
+            http_response_code(403);exit('Offertepreview niet beschikbaar.');
+        }
+        $quotationId=filter_var($_POST['quotation_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $quotationVersion=filter_var($_POST['quotation_version']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!is_int($quotationId)||!is_int($quotationVersion)) {http_response_code(400);exit('Ongeldige offerteversie.');}
+        try {
+            require_once dirname(__DIR__).'/src/Quotation/OfficeIssuedQuotationPdf.php';
+            $bytes=\Brebo\Office\Quotation\OfficeIssuedQuotationPdf::previewDraft(
+                $db,$id,$quotationId,$quotationVersion,(int)$operator->operatorId);
+            header('Content-Type: application/pdf');
+            header('Content-Disposition: inline; filename="offerte-concept-deal-'.$id.'-v'.$quotationVersion.'.pdf"');
+            header('Content-Length: '.strlen($bytes));
+            header('Cache-Control: no-store, private');
+            header('X-Robots-Tag: noindex, nofollow, noarchive');
+            echo $bytes;
+            exit;
+        } catch (\DomainException $e) {
+            http_response_code(409);exit($e->getMessage());
+        } catch (\Throwable $e) {
+            error_log('Deal quotation PDF preview failed ('.get_class($e).')');
+            http_response_code(503);exit('PDF-preview tijdelijk niet beschikbaar.');
+        }
+    }
     if ($action==='preview_external_calc') {
         if (!$calcPreviewAccess) {http_response_code(403);exit('Externe calculatieproef niet vrijgegeven.');}
         $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
@@ -309,7 +356,7 @@ if ($method==='POST') {
             $rights=$db->prepare('SELECT id FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 FOR UPDATE');
             $rights->execute([(int)$operator->operatorId]);
             if (!$rights->fetchColumn()) throw new \DomainException('Geen uitgifterecht.');
-            $dealLock=$db->prepare('SELECT id FROM office_crm_opportunities WHERE id=? AND status=\'open\' AND stage IN (\'proposal\',\'negotiation\') FOR UPDATE');
+            $dealLock=$db->prepare('SELECT id FROM office_crm_opportunities WHERE id=? AND status=\'open\' AND stage IN (\'prospect\',\'opportunity\',\'proposal\',\'negotiation\') FOR UPDATE');
             $dealLock->execute([$id]);
             if (!$dealLock->fetchColumn()) throw new \DomainException('Deal niet beschikbaar voor offerte-uitgifte.');
             $offer=$db->prepare("SELECT q.id FROM office_quotations q
@@ -348,7 +395,7 @@ if ($method==='POST') {
                 return $_POST[$key];
             };
             $received=str_replace('T',' ',$field('received_at')).':00';
-            (new \Brebo\Office\Crm\OfficeExternalChangeRequestWriter($db))->register($id,(int)$operator->operatorId,$field('requester'),$received,$field('reason'),$field('evidence'),['scope'=>$field('impact_scope'),'cost'=>$field('impact_cost'),'planning'=>$field('impact_planning')]);
+            (new \Brebo\Office\Crm\OfficeExternalChangeRequestWriter($db))->register($id,(int)$operator->operatorId,$field('requester'),$received,$field('reason'),$field('evidence'),['scope'=>$field('impact_scope'),'cost'=>$field('impact_cost'),'planning'=>$field('impact_planning')],(string)$item['stage']);
             $db->commit();
             $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
             $_SESSION['external_change_notice']='Wijzigingsverzoek geregistreerd.';
@@ -699,7 +746,7 @@ if ($method==='POST') {
     $to=is_string($_POST['stage']??null)?$_POST['stage']:'';
     if (!in_array($to,$next,true)) { http_response_code(400); exit('Ongeldige faseovergang.'); }
     try {
-        $ok=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->transition($id,(string)$item['stage'],$to,(int)$operator->operatorId,$to==='lost'?['primary'=>$_POST['loss_primary']??null,'reasons'=>array_merge(is_string($_POST['loss_primary']??null)?[$_POST['loss_primary']]:[],is_string($_POST['loss_secondary']??null)&&$_POST['loss_secondary']!==''?[$_POST['loss_secondary']]:[]),'explanation'=>$_POST['loss_explanation']??'']:null);
+        $ok=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->transition($id,(string)($item['stored_stage']??$storedStage),$to,(int)$operator->operatorId,$to==='lost'?['primary'=>$_POST['loss_primary']??null,'reasons'=>array_merge(is_string($_POST['loss_primary']??null)?[$_POST['loss_primary']]:[],is_string($_POST['loss_secondary']??null)&&$_POST['loss_secondary']!==''?[$_POST['loss_secondary']]:[]),'explanation'=>$_POST['loss_explanation']??'']:null,(string)$item['stage']);
         if (!$ok) { http_response_code(409); exit('De deal is intussen gewijzigd. Vernieuw de pagina.'); }
         $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
         header('Location: /office-test/crm/verkoopkansen?updated='.$id,true,303); exit;
@@ -740,6 +787,8 @@ require_once dirname(__DIR__).'/src/Intake/OfficePhaseChevronView.php';
 $dealPhases=[];
 foreach (['prospect','opportunity','proposal','negotiation','onhold','won','lost'] as $phase) $dealPhases[$phase]=\Brebo\Office\Crm\OfficeCrmFunnel::label($phase);
 echo \Brebo\Office\Intake\OfficePhaseChevronView::render($dealPhases,(string)$item['stage'],'Dealfasen');
+if (!empty($item['workflow_status'])) echo '<p class="crm-progress-status" role="status"><strong>Actuele voortgang:</strong> '.$h($item['workflow_status']).'</p>';
+if (!empty($item['workflow_status'])) echo '<p class="crm-progress-status" role="status"><strong>Actuele voortgang:</strong> '.$h($item['workflow_status']).' <span>· Fase volgt automatisch uit calculatie en offerte.</span></p>';
 echo '<div class="metrics"><div><small>Status</small><strong>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</strong></div><div><small>Dataversie</small><strong>'.(int)$item['revision'].'</strong></div></div><nav class="tabs" aria-label="Dealwerkruimte">';
 foreach ($tabs as $key=>$label) echo '<a href="'.$h($dealUrl.'&tab='.$key).'"'.($tab===$key?' class="active" aria-current="page"':'').'>'.$h($label).'</a>';
 echo '</nav></header><section class="workspace-body">';
@@ -1277,7 +1326,8 @@ if ($tab==='offertes') {
                 echo '<p>Prijsregister: '.($issued?'O-nummer geregistreerd':'niet uitgegeven').' · '.($isApproved?'goedgekeurde versie':'geen actuele goedkeuring').'</p>';
 
                 if ($offer['status']==='draft' && $version===(int)$offer['current_version']
-                    && $item['status']==='open' && $operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled') {
+                    && $item['status']==='open' && $operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled'
+                    && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
                     $fields='<input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">'
                         .'<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'">'
                         .'<input type="hidden" name="quotation_version" value="'.$version.'">';
@@ -1320,6 +1370,7 @@ if ($tab==='offertes') {
                         $customerFields.='<label>'.$h($label).'<textarea name="customer_text['.$h($key).']" maxlength="4000" rows="3">'.$h($priceSnapshot['customer_text'][$key]??'').'</textarea></label>';
                     }
                     echo '<form class="office-dossier-form" method="post">'.$fields.'<input type="hidden" name="action" value="set_quotation_sale_price"><label>Commerciële verkoopprijs excl. btw (€) <input name="sale_price" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required value="'.$h($priceSnapshot['commercial_sale_price_ex_vat']??'').'" placeholder="25000.00"></label><label>Termijnschema (optioneel, samen 100%)<textarea name="term_schedule" placeholder="20% Bij opdracht" maxlength="16000">'.$h(implode("\n",$termLines)).'</textarea></label>'.$customerFields.'<button type="submit" name="generate_customer_text" value="1">Basisoffertetekst opstellen</button><button type="submit">Offerteconcept opslaan als nieuwe versie</button></form>';
+                    echo '<form class="office-dossier-form" method="post">'.$fields.'<input type="hidden" name="action" value="preview_quotation_pdf"><button type="submit">PDF-preview bekijken</button></form>';
                     if ($validCents && (int)$priceCents>0 && in_array($item['stage'],['proposal','negotiation'],true)
                         && !in_array((int)$operator->operatorId,[(int)$offer['quotation_creator'],(int)$offer['version_creator']],true)) {
                         echo '<form class="office-dossier-form" method="post">'.$fields.'<button name="action" value="approve_quotation">Offerteversie goedkeuren</button></form>';

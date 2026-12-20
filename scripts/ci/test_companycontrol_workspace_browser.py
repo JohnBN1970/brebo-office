@@ -223,8 +223,13 @@ window.addEventListener('load', () => setTimeout(() => {
       const headings=[...(dashboard?.querySelectorAll('.project-dashboard-grid > article > h3')||[])].map(h=>h.textContent);
       check(JSON.stringify(headings)===JSON.stringify(['Planning & uitvoering','Aandachtspunten','Gebouwen','Projectteam']),'Dashboard four cards missing or in wrong order');
       check(dashboard?.querySelectorAll('.project-dashboard-kpis .project-metric').length===6,'Dashboard six KPIs missing');
-      const chartGrid=dashboard?.querySelector('.project-chart-grid');
-      check(chartGrid?.querySelectorAll('.project-chart-card').length===4 && !dashboard?.querySelector('.project-chart-tabs'),'Four simultaneous dashboard charts missing');
+      const detailPanel=dashboard?.querySelector('.project-dashboard-details');
+      check(!!detailPanel && !detailPanel.open && detailPanel?.querySelector('summary')?.textContent==='Meer projectinformatie','Secondary project information must be collapsed by default');
+      const chartGrid=detailPanel?.querySelector('.project-chart-grid');
+      check(chartGrid?.querySelectorAll('.project-chart-card').length===4 && !dashboard?.querySelector('.project-chart-tabs'),'Four detailed dashboard charts missing');
+      check(!detailPanel?.open,'Secondary project information must stay collapsed on initial render');
+      detailPanel?.querySelector('summary')?.click();
+      check(detailPanel?.open && visible(chartGrid),'Secondary project details cannot be expanded');
       check(chartGrid && getComputedStyle(chartGrid).gridTemplateColumns.split(' ').length===(config.width>850?2:1),'Chart grid not responsive');
       const graph=dashboard?.querySelector('.project-cost-chart');
       check(visible(graph) && graph?.querySelectorAll('rect.project-chart-paid').length===3 && graph?.querySelectorAll('rect.project-chart-open').length===3 && !graph?.querySelector('polyline'),'Gross payment columns missing or misleading line');
@@ -247,6 +252,8 @@ window.addEventListener('load', () => setTimeout(() => {
       detail?.querySelector('summary')?.click();
       check(detail?.open && visible(detail?.querySelector('table')),'Exact amounts table cannot open');
       detail?.querySelector('summary')?.click();
+      detailPanel?.querySelector('summary')?.click();
+      check(!detailPanel?.open,'Project detail panel does not collapse after review');
       const grid=dashboard?.querySelector('.project-dashboard-grid');
       check(!!grid && getComputedStyle(grid).display==='grid' && getComputedStyle(grid).gridTemplateColumns.split(' ').length===(config.width>650?2:1),'Dashboard card grid not responsive');
       check(!dashboard?.querySelector('[style]'),'Dashboard uses inline CSS');

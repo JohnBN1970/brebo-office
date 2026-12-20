@@ -389,7 +389,7 @@ final class OfficeCalculationQuotationDraft
         $db->beginTransaction();
         try {
             $row = self::lockDraftVersion($db,$dealId,$quotationId,$version,$actor);
-            if (!in_array($row['stage'], ['proposal','negotiation'], true)) {
+            if (!in_array($row['stage'], ['prospect','opportunity','proposal','negotiation'], true)) {
                 throw new DomainException('De Deal moet in de offerte- of onderhandelingsfase staan.');
             }
             if (in_array($actor, [(int)$row['quotation_creator'], (int)$row['version_creator']], true)) {
@@ -410,6 +410,84 @@ final class OfficeCalculationQuotationDraft
         } catch (\Throwable $e) {
             if ($db->inTransaction()) $db->rollBack();
             throw $e;
+        }
+    }
+
+    /** Read the exact current draft snapshot for a non-persistent customer PDF preview. */
+    public static function previewSource(PDO $db,int $dealId,int $quotationId,int $version,int $actor): array
+    {
+        if (min($dealId,$quotationId,$version,$actor)<1 || $db->inTransaction()) {
+            throw new DomainException('Ongeldige offertepreview.');
+        }
+        $db->beginTransaction();
+        try {
+            $row=self::lockDraftVersion($db,$dealId,$quotationId,$version,$actor);
+            $snapshot=json_decode((string)$row['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
+            if (!is_array($snapshot)) throw new DomainException('Offerteconcept bevat geen geldige snapshot.');
+            if ($row['version_status']==='external_confirmed' || isset($snapshot['commercial_breakdown'])) {
+                self::assertCommercialSnapshot($db,$row,$snapshot);
+            }
+            self::assertCostSnapshot($db,$row);
+            if (!is_int($snapshot['amount_ex_vat_cents']??null) || $snapshot['amount_ex_vat_cents']<1
+                || (string)$snapshot['amount_ex_vat_cents']!==(string)$row['amount_ex_vat_cents']) {
+                throw new DomainException('Leg eerst een geldige verkoopprijs vast voordat je de PDF bekijkt.');
+            }
+            $result=['snapshot'=>$snapshot,'calculation_version'=>(int)$row['calculation_version']];
+            $db->commit();
+            return $result;
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
+    }
+
+    /** Read-only progress check: verify current cost and commercial source without changing the quote. */
+    public static function sourceIsCurrentForProgress(PDO $db,int $dealId,int $quotationId,int $version,int $actor): ?bool
+    {
+        if(min($dealId,$quotationId,$version)<1) return false;
+        if($actor<1) return null;
+        $ownsTransaction=!$db->inTransaction();
+        try {
+            // Commercial snapshotForVersion deliberately requires a source transaction.
+            // Own a read-only transaction for board/detail reads; never commit caller work.
+            if($ownsTransaction) $db->beginTransaction();
+            // The freshness badge is advisory for users who may read CRM but do not edit this Calc.
+            // Keep the existing Calc write permissions intact; distinguish no access from stale content.
+            $access=$db->prepare("SELECT 1 FROM office_operator_accounts a
+                JOIN office_quotation_budget_bindings b ON b.opportunity_id=? AND b.quotation_id=? AND b.quotation_version=?
+                JOIN office_calc_crm_drafts d ON d.id=b.draft_id
+                WHERE a.id=? AND a.active=1 AND a.can_edit_crm=1
+                  AND (d.created_by=a.id OR EXISTS (SELECT 1 FROM office_calc_crm_draft_collaborators k WHERE k.draft_id=d.id AND k.operator_id=a.id))
+                LIMIT 1");
+            $access->execute([$dealId,$quotationId,$version,$actor]);
+            if(!$access->fetchColumn()) return null;
+            $q=$db->prepare("SELECT v.snapshot_json,v.snapshot_sha256,b.cost_json,b.cost_sha256,
+                    cv.id AS native_version_id,cv.status AS version_status
+                FROM office_quotations q
+                JOIN office_crm_opportunities o ON o.id=q.opportunity_id AND o.status='open' AND o.relation_id=q.relation_id
+                JOIN office_quotation_versions v ON v.quotation_id=q.id AND v.version=q.version
+                JOIN office_quotation_budget_bindings b ON b.quotation_id=v.quotation_id AND b.quotation_version=v.version
+                  AND b.opportunity_id=q.opportunity_id AND b.calculation_version=q.calculation_version
+                JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=b.opportunity_id AND d.project_id IS NULL
+                JOIN calculations c ON c.office_calculation_id=d.calculation_id AND c.office_project_id IS NULL
+                JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.version_no=b.calculation_version AND cv.status<>'external_history'
+                WHERE q.id=? AND q.opportunity_id=? AND q.version=?
+                  AND q.status IN ('draft','approved','sent','accepted','rejected','withdrawn')");
+            $q->execute([$quotationId,$dealId,$version]);
+            $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            if(count($rows)!==1) return false;
+            $row=$rows[0];
+            if(!hash_equals((string)$row['snapshot_sha256'],hash('sha256',(string)$row['snapshot_json']))
+                || !hash_equals((string)$row['cost_sha256'],hash('sha256',(string)$row['cost_json']))) return false;
+            $snapshot=json_decode((string)$row['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
+            if(!is_array($snapshot)) return false;
+            if(isset($snapshot['commercial_breakdown'])) self::assertCommercialSnapshot($db,$row,$snapshot);
+            self::assertCostSnapshot($db,$row);
+            return true;
+        } catch (\Throwable $e) {
+            return false;
+        } finally {
+            if($ownsTransaction && $db->inTransaction()) $db->rollBack();
         }
     }
 

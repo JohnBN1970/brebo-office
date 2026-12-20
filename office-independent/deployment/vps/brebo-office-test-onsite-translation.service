@@ -1,0 +1,56 @@
+[Unit]
+Description=BREBO Office-test OnSite local MADLAD translation engine
+After=local-fs.target
+Wants=local-fs.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=brebo-office-test-translation
+Group=brebo-office-test-language
+Environment=HF_HUB_OFFLINE=1
+Environment=TRANSFORMERS_OFFLINE=1
+Environment=HF_HUB_DISABLE_TELEMETRY=1
+Environment=HF_HOME=/var/lib/brebo/office-test-onsite-translation/cache
+Environment=HF_HUB_CACHE=/var/lib/brebo/office-test-onsite-translation/cache/hub
+Environment=TRANSFORMERS_CACHE=/var/lib/brebo/office-test-onsite-translation/cache/hub
+Environment=OMP_NUM_THREADS=2
+Environment=OPENBLAS_NUM_THREADS=2
+Environment=MKL_NUM_THREADS=2
+ExecStart=/opt/brebo-office-test-onsite-translation/venv/bin/python /opt/brebo-office-test-onsite-translation/onsite_translation_engine.py --model /var/lib/brebo/office-test-onsite-translation/model --socket /run/brebo-office-test-onsite-translation/engine.sock --secret-file /var/lib/brebo/office-test-onsite-translation/secret.key --threads 2
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=600
+TimeoutStopSec=30
+UMask=0007
+RuntimeDirectory=brebo-office-test-onsite-translation
+RuntimeDirectoryMode=0750
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryHigh=5G
+MemoryMax=6G
+MemorySwapMax=0
+CPUQuota=200%
+CPUWeight=20
+Nice=10
+TasksMax=64
+ReadOnlyPaths=/var/lib/brebo/office-test-onsite-translation/model
+ReadWritePaths=/run/brebo-office-test-onsite-translation /var/lib/brebo/office-test-onsite-translation/cache
+InaccessiblePaths=-/etc/brebo -/srv/brebo -/home -/root
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -91,15 +91,49 @@ if(json_decode($progress,true,512,JSON_THROW_ON_ERROR)['progress_percent']!==50)
 if($writer->recordProgress(4,1,3,1,true,100,'Montage gereed')!==4)throw new RuntimeException('Completion revision missing');
 if($db->query('SELECT status FROM office_project_plan_activities WHERE id=1')->fetchColumn()!=='done')throw new RuntimeException('Completion status missing');
 $reject(static fn()=>$writer->recordProgress(4,1,4,1,true,80,'Closed'));
+$reject(static fn()=>$writer->createDraft(4,1,9,true,'A-040',$draft));
 $db->exec('DROP TABLE office_project_plan_events');
 try {
-    $writer->createDraft(4,1,9,true,'A-040',$draft);
+    $writer->createDraft(5,2,9,true,'A-040',$draft);
     throw new RuntimeException('Opslag zonder historie toegestaan');
 } catch (PDOException $expected) {
     if ((int)$db->query("SELECT COUNT(*) FROM office_project_plan_activities WHERE code='A-040'")->fetchColumn()!==0) {
         throw new RuntimeException('Concept bleef staan zonder audit');
     }
 }
+foreach(['OfficeProjectPlanningReadiness','OfficeProjectKickstartPolicy','OfficeProjectPlanningTakeoffGate'] as $class) require_once dirname(__DIR__).'/src/Project/'.$class.'.php';
+$db->exec('CREATE TABLE office_project_plan_events (id INTEGER PRIMARY KEY,project_id INTEGER,activity_id INTEGER,revision_before INTEGER,revision_after INTEGER,actor_user_id INTEGER,event_type TEXT,before_json TEXT,after_json TEXT)');
+$db->exec('CREATE TABLE office_inzet_project_team(project_id INTEGER,person_id INTEGER)');
+$db->exec('CREATE TABLE office_inzet_people(id INTEGER,active INTEGER)');
+$db->exec('CREATE TABLE office_calc_work_budget_baselines(id INTEGER,acceptance_transfer_id INTEGER,locked_at TEXT)');
+$db->exec('CREATE TABLE office_calc_crm_acceptance_transfers(id INTEGER,office_project_id INTEGER)');
+$db->exec('CREATE TABLE office_project_start_dossiers(id INTEGER,project_id INTEGER,scope_type TEXT,scope_id INTEGER,status TEXT,critical_open_points INTEGER,items_json TEXT)');
+$db->exec('CREATE TABLE office_project_start_questions(id INTEGER,dossier_id INTEGER,is_critical INTEGER,answer TEXT,decision_text TEXT)');
+$db->exec('INSERT INTO office_project_wbs_nodes VALUES (7,4)');
+$db->exec("INSERT INTO office_project_plan_activities VALUES (10,7,4,'B-1','Montage','2027-01-04 08:00:00','2027-01-04 12:00:00',240,'draft',1,1,1),(11,7,4,'B-2','Controle','2027-01-04 12:00:00','2027-01-04 16:00:00',240,'draft',1,1,1)");
+$db->exec("INSERT INTO office_project_plan_dependencies VALUES (7,10,11,'FS',0)");
+$revisions=[10=>1,11=>1];
+$reject(static fn()=>$writer->publishBaseline(7,1,false,$revisions));
+$reject(static fn()=>$writer->publishBaseline(7,1,true,[10=>1]));
+$reject(static fn()=>$writer->publishBaseline(7,1,true,$revisions));
+$db->exec('INSERT INTO office_inzet_people VALUES (1,1)');
+$db->exec('INSERT INTO office_inzet_project_team VALUES (7,1)');
+$db->exec('INSERT INTO office_calc_crm_acceptance_transfers VALUES (1,7)');
+$db->exec("INSERT INTO office_calc_work_budget_baselines VALUES (1,1,'2027-01-01')");
+$items=array_fill_keys(\Brebo\Office\Project\OfficeProjectKickstartPolicy::REQUIRED_ITEMS,true);
+$db->prepare("INSERT INTO office_project_start_dossiers VALUES (1,7,'project',0,'released',0,?)")->execute([json_encode($items)]);
+$db->exec("UPDATE office_project_plan_dependencies SET lag_minutes=1 WHERE project_id=7");
+$reject(static fn()=>$writer->publishBaseline(7,1,true,$revisions));
+$db->exec("UPDATE office_project_plan_dependencies SET lag_minutes=0 WHERE project_id=7");
+$db->exec("CREATE TRIGGER reject_second_audit BEFORE INSERT ON office_project_plan_events WHEN NEW.activity_id=11 BEGIN SELECT RAISE(ABORT,'audit failure'); END");
+try { $writer->publishBaseline(7,1,true,$revisions); throw new RuntimeException('Missing audit rollback'); } catch(PDOException $expected) {}
+if((int)$db->query("SELECT COUNT(*) FROM office_project_plan_activities WHERE project_id=7 AND status='draft' AND revision=1")->fetchColumn()!==2) throw new RuntimeException('Partial baseline publication');
+$db->exec('DROP TRIGGER reject_second_audit');
+if($writer->publishBaseline(7,1,true,$revisions)!==2) throw new RuntimeException('Baseline not published');
+if((int)$db->query("SELECT COUNT(*) FROM office_project_plan_events WHERE project_id=7 AND event_type='baseline_published'")->fetchColumn()!==2) throw new RuntimeException('Baseline audit missing');
+$reject(static fn()=>$writer->publishBaseline(7,1,true,[10=>2,11=>2]));
+$reject(static fn()=>$writer->updateDraft(7,10,2,1,true,['title'=>'Changed']));
+$reject(static fn()=>$writer->createDraft(7,4,1,true,'B-3',$draft));
 echo "PROJECT_PLANNING_WRITER_INTEGRATION_OK\n";
 
 require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanReader.php';
@@ -122,10 +156,47 @@ putenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED=disabled');
 $disabledProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
 if($disabledProjection[0]['planning_source']!=='legacy')throw new RuntimeException('WBS planning bypassed feature gate');
 putenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED=enabled');
+$db->exec("INSERT INTO information_schema.TABLES VALUES ('office_fixture','office_project_plan_events')");
+$observed=(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d H:i:s');
+$db->exec("UPDATE office_project_plan_activities SET status='done',revision=4,starts_at='2027-01-04 08:00:00',ends_at='2027-01-04 12:00:00',planned_minutes=240 WHERE id=1");
+$db->exec("UPDATE office_project_plan_activities SET status='in_progress',revision=2,starts_at='2027-01-05 08:00:00',ends_at='2027-01-05 16:00:00',planned_minutes=480 WHERE id=2");
+$db->exec("UPDATE office_project_plan_activities SET status='cancelled' WHERE id=3");
+$completedObserved=(new DateTimeImmutable('yesterday',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d H:i:s');
+$evidence1=json_encode(['progress_percent'=>100,'observed_at'=>$completedObserved,'status'=>'done','revision'=>4],JSON_THROW_ON_ERROR);
+$evidence2=json_encode(['progress_percent'=>25,'observed_at'=>$observed,'status'=>'in_progress','revision'=>2],JSON_THROW_ON_ERROR);
+$eventInsert=$db->prepare("INSERT INTO office_project_plan_events VALUES (NULL,4,?,0,?,1,'progress_recorded','{}',?)");
+$eventInsert->execute([1,4,$evidence1]);
+$eventInsert->execute([2,2,$evidence2]);
 $projection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4],['id'=>5]]);
 if(count($projection)!==2||$projection[0]['planning_source']!=='wbs'||$projection[0]['planned_start']!=='2027-01-04'
   ||$projection[0]['planned_end']!=='2027-01-05'||$projection[0]['wbs_planned_minutes']!==720
-  ||$projection[0]['project_assigned_minutes']!==240||$projection[0]['planning_missing_dates']!==1
+  ||$projection[0]['project_assigned_minutes']!==240||$projection[0]['planning_missing_dates']!==0
   ||$projection[1]['planning_source']!=='legacy'||$projection[1]['project_assigned_minutes']!==0
   ||str_contains(json_encode($projection),'Verouderde planning')||str_contains(json_encode($projection),'Onbevoegd'))throw new RuntimeException('Canonical WBS/legacy/assigned scope incorrect');
-echo "PROJECT_PORTFOLIO_WBS_AND_LABOR_SOURCE_PASS\n";
+$summary=$projection[0]['progress_summary']??[];
+if(($summary['available']??false)!==true||abs((float)$summary['actual_percent']-50.0)>0.01
+  ||($summary['color']??null)!=='darkgreen'||($summary['comparison']??'')!=='lineaire kalenderreferentie; geen resource-loaded baseline')
+  throw new RuntimeException('Weighted, revision-bound actual progress summary incorrect');
+$db->exec('INSERT INTO office_project_wbs_nodes VALUES (6,3)');
+$earlyStart=(new DateTimeImmutable($observed,new DateTimeZone('Europe/Amsterdam')))->modify('-10000 minutes')->format('Y-m-d H:i:s');
+$earlyEnd=(new DateTimeImmutable($observed,new DateTimeZone('Europe/Amsterdam')))->modify('+10 minutes')->format('Y-m-d H:i:s');
+$db->prepare("INSERT INTO office_project_plan_activities VALUES (4,6,3,'A-040','Vroeg afgerond',?,?,10000,'done',2,1,1)")
+  ->execute([$earlyStart,$earlyEnd]);
+$earlyEvidence=json_encode(['progress_percent'=>100,'observed_at'=>$observed,'status'=>'done','revision'=>2],JSON_THROW_ON_ERROR);
+$db->prepare("INSERT INTO office_project_plan_events VALUES (NULL,6,4,1,2,1,'progress_recorded','{}',?)")->execute([$earlyEvidence]);
+$earlyProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>6]]);
+if(($earlyProjection[0]['progress_summary']['color']??null)!=='darkgreen'
+  ||(float)($earlyProjection[0]['progress_summary']['delta_percent_points']??0)<=0)
+  throw new RuntimeException('Early completion must remain dark green even inside the one-point margin');
+$staleEvidence=json_encode(['progress_percent'=>25,'observed_at'=>(new DateTimeImmutable('yesterday',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d H:i:s'),'status'=>'in_progress','revision'=>2],JSON_THROW_ON_ERROR);
+$db->prepare("UPDATE office_project_plan_events SET after_json=? WHERE activity_id=2")->execute([$staleEvidence]);
+$staleProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
+if(($staleProjection[0]['progress_summary']['color']??null)!=='gray')
+  throw new RuntimeException('Stale progress must remain gray, never green');
+$db->exec("UPDATE office_project_plan_activities SET starts_at='2026-12-17 08:00:00',ends_at='2026-12-18 16:00:00' WHERE id=2");
+$currentEvidence=json_encode(['progress_percent'=>25,'observed_at'=>$observed,'status'=>'in_progress','revision'=>2],JSON_THROW_ON_ERROR);
+$db->prepare("UPDATE office_project_plan_events SET after_json=? WHERE activity_id=2")->execute([$currentEvidence]);
+$lateProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
+if(($lateProjection[0]['progress_summary']['color']??null)!=='purple')
+  throw new RuntimeException('Expired activity end date must retain BREBO purple');
+echo "PROJECT_PORTFOLIO_WBS_AND_LABOR_SOURCE_PASS\\n";

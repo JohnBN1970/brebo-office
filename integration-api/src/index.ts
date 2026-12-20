@@ -20,6 +20,8 @@ import { fixedTimeEqual, hmacSha256Hex, sha256Hex } from "./crypto";
 import { checkMoneybirdConnection, createAndSendSalesInvoice, getBusinessHealth, listPurchaseInvoices, listSalesInvoices, MoneybirdResponseError, SalesInvoiceDispatch } from "./moneybird";
 import { analyzeWithOpenAI, ProviderResponseError, ProviderTimeoutError } from "./openai";
 import { getMoneybirdBankData, MoneybirdBankResponseError } from "./moneybird-bank";
+import { MoneybirdDocumentRecognitionProvider } from "./moneybird-document-recognition";
+import { MoneybirdAccountingProvider } from "./moneybird-accounting-provider";
 export { ReplayGuard } from "./replay-guard";
 export { UsageGuard } from "./usage-guard";
 export { SalesInvoiceDispatchGuard } from "./sales-invoice-dispatch-guard";
@@ -41,6 +43,12 @@ export default {
         response = await accountingConnection(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/accounting/bank-data") {
         response = await accountingBankData(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/document-recognition/pending" && request.method === "GET") {
+        response = await documentRecognitionPending(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/document-recognition/documents" && request.method === "POST") {
+        response = await submitRecognitionDocument(request, env, url.pathname, requestId);
+      } else if (url.pathname === "/v1/accounting/provider/snapshot" && request.method === "GET") {
+        response = await accountingProviderSnapshot(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/accounting/purchase-invoices" && request.method === "GET") {
         response = await accountingPurchaseInvoices(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/accounting/sales-invoices" && request.method === "GET") {
@@ -69,6 +77,8 @@ export default {
     }
 
     if (url.pathname === "/v1/accounting/bank-data") response.headers.set("Cache-Control", "no-store, private");
+    if (url.pathname.startsWith("/v1/document-recognition/")) response.headers.set("Cache-Control", "no-store, private");
+    if (url.pathname.startsWith("/v1/accounting/provider/")) response.headers.set("Cache-Control", "no-store, private");
     console.log(JSON.stringify({ event: "request_completed", request_hash: await sha256Hex(requestId), endpoint: url.pathname, status: response.status, duration_ms: Date.now() - startedAt, worker_version: env.WORKER_VERSION }));
     return response;
   },
@@ -140,6 +150,171 @@ async function accountingPurchaseInvoices(request: Request, env: Env, path: stri
       return errorResponse(502, "accounting_read_failed", "Accounting provider purchase invoice read failed.", requestId);
     }
     throw error;
+  }
+}
+
+const MAX_RECOGNITION_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_RECOGNITION_BODY_BYTES = 14 * 1024 * 1024;
+const recognitionUploadSchema = z.object({
+  filename: z.string().trim().min(1).max(180).regex(/^[A-Za-z0-9][A-Za-z0-9._ -]*\.(pdf|jpg|jpeg|png)$/i),
+  content_type: z.enum(["application/pdf", "image/jpeg", "image/png"]),
+  content_base64: z.string().min(12).max(MAX_RECOGNITION_BODY_BYTES),
+}).strict();
+
+async function documentRecognitionPending(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags = env as Env & { MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED?: string };
+  if (!env.BREBO_SHARED_SECRET || env.BREBO_SHARED_SECRET.length < 24) {
+    return errorResponse(503, "document_recognition_not_configured", "Document recognition is not configured.", requestId);
+  }
+  const auth = await authenticate(request, env, path, "", requestId);
+  if (auth) return auth;
+  if (flags.MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED !== "enabled") {
+    return errorResponse(503, "document_recognition_disabled", "Document recognition is not enabled.", requestId);
+  }
+  if (new URL(request.url).search !== "") return errorResponse(400, "invalid_request", "Unexpected query.", requestId);
+  if (!env.MONEYBIRD_ACCESS_TOKEN || !/^\d+$/.test(env.MONEYBIRD_ADMINISTRATION_ID ?? "")) {
+    return errorResponse(503, "document_recognition_not_configured", "Document recognition provider is not configured.", requestId);
+  }
+  try {
+    const documents = await new MoneybirdDocumentRecognitionProvider(env).listPending();
+    return Response.json({ status: "ok", request_id: requestId, provider: "moneybird", documents }, {
+      headers: { "Cache-Control": "no-store, private" },
+    });
+  } catch (error) {
+    const providerStatus = error instanceof MoneybirdResponseError ? error.status : null;
+    console.error(JSON.stringify({ event: "document_recognition_pending_failed", request_hash: await sha256Hex(requestId), provider_status: providerStatus }));
+    return errorResponse(502, "document_recognition_read_failed", "Pending documents could not be read.", requestId, { "Cache-Control": "no-store, private" });
+  }
+}
+
+async function submitRecognitionDocument(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags = env as Env & {
+    MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED?: string;
+    MONEYBIRD_DOCUMENT_INTAKE_ENABLED?: string;
+  };
+  if (!env.BREBO_SHARED_SECRET || env.BREBO_SHARED_SECRET.length < 24) {
+    return errorResponse(503, "document_intake_not_configured", "Document intake is not configured.", requestId);
+  }
+  const body = await authenticatedJsonBody(request, env, path, requestId, MAX_RECOGNITION_BODY_BYTES);
+  if (body instanceof Response) return body;
+  if (new URL(request.url).search !== "") return errorResponse(400, "invalid_request", "Unexpected query.", requestId);
+  if (flags.MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED !== "enabled" || flags.MONEYBIRD_DOCUMENT_INTAKE_ENABLED !== "enabled") {
+    return errorResponse(503, "document_intake_disabled", "Document intake is not enabled.", requestId);
+  }
+  if (!env.MONEYBIRD_ACCESS_TOKEN || !/^\d+$/.test(env.MONEYBIRD_ADMINISTRATION_ID ?? "")) {
+    return errorResponse(503, "document_intake_not_configured", "Document intake provider is not configured.", requestId);
+  }
+
+  let raw: unknown;
+  try { raw = JSON.parse(body); } catch { return errorResponse(400, "invalid_request", "Request body is not valid JSON.", requestId); }
+  const parsed = recognitionUploadSchema.safeParse(raw);
+  if (!parsed.success) return errorResponse(422, "invalid_document", "Document upload does not match the supported contract.", requestId);
+  const encoded = parsed.data.content_base64;
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
+    return errorResponse(422, "invalid_document", "Document data is not valid base64.", requestId);
+  }
+
+  let binary: string;
+  try { binary = atob(encoded); } catch { return errorResponse(422, "invalid_document", "Document data is not valid base64.", requestId); }
+  if (binary.length < 8 || binary.length > MAX_RECOGNITION_UPLOAD_BYTES) {
+    return errorResponse(413, "payload_too_large", "Document exceeds the 10 MB limit.", requestId);
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  const isPdf = parsed.data.content_type === "application/pdf" && new TextDecoder().decode(bytes.slice(0, 5)) === "%PDF-";
+  const isJpeg = parsed.data.content_type === "image/jpeg" && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const isPng = parsed.data.content_type === "image/png" && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+  if (!isPdf && !isJpeg && !isPng) return errorResponse(422, "invalid_document", "Document content does not match its declared type.", requestId);
+  const extension = parsed.data.filename.split(".").pop()?.toLowerCase();
+  const expectedExtensions = parsed.data.content_type === "application/pdf" ? ["pdf"] : parsed.data.content_type === "image/jpeg" ? ["jpg", "jpeg"] : ["png"];
+  if (!extension || !expectedExtensions.includes(extension)) return errorResponse(422, "invalid_document", "Document filename does not match its declared type.", requestId);
+
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const sourceSha256 = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+  const commandHash = await sha256Hex("document-recognition:moneybird:" + sourceSha256);
+  const commandFingerprint = await sha256Hex(sourceSha256 + "\n" + parsed.data.content_type);
+  const now = Math.floor(Date.now() / 1000);
+  const guard = env.SALES_INVOICE_DISPATCH_GUARD.getByName(commandHash.slice(0, 2));
+  let started: {
+    accepted: boolean;
+    record: { state: "provider_pending" | "completed" | "reconciliation_required"; response_json: string | null; updated_at: number };
+  };
+  try {
+    started = await guard.beginRetained(commandHash, now);
+  } catch {
+    return errorResponse(503, "document_intake_guard_unavailable", "Document intake could not be safely authorized.", requestId);
+  }
+  if (!started.accepted) {
+    if (started.record.state === "completed" && started.record.response_json) {
+      try {
+        const recorded = JSON.parse(started.record.response_json) as { command_fingerprint?: string; document?: unknown };
+        if (recorded.command_fingerprint !== commandFingerprint || !recorded.document) {
+          return errorResponse(409, "document_reconciliation_required", "Stored document source differs; reconcile before retry.", requestId);
+        }
+        return Response.json({
+          status: "ok", request_id: requestId, provider: "moneybird", document: recorded.document, idempotent_replay: true,
+        }, { headers: { "Cache-Control": "no-store, private" } });
+      } catch {
+        return errorResponse(500, "document_intake_state_error", "Stored document result could not be read.", requestId);
+      }
+    }
+    return errorResponse(409, "document_reconciliation_required", "Document upload is already in progress or requires reconciliation.", requestId);
+  }
+
+  try {
+    const document = await new MoneybirdDocumentRecognitionProvider(env).submit({
+      source_sha256: sourceSha256,
+      filename: parsed.data.filename,
+      content_type: parsed.data.content_type,
+      bytes: bytes as Uint8Array<ArrayBuffer>,
+    });
+    await guard.complete(commandHash, JSON.stringify({ command_fingerprint: commandFingerprint, document }), Math.floor(Date.now() / 1000));
+    return Response.json({ status: "ok", request_id: requestId, provider: "moneybird", document }, {
+      status: document.duplicate ? 200 : 202,
+      headers: { "Cache-Control": "no-store, private" },
+    });
+  } catch (error) {
+    try { await guard.requireReconciliation(commandHash, Math.floor(Date.now() / 1000)); } catch { /* retain the provider outcome as uncertain */ }
+    const providerStatus = error instanceof MoneybirdResponseError ? error.status : null;
+    console.error(JSON.stringify({ event: "document_intake_failed", request_hash: await sha256Hex(requestId), provider_status: providerStatus, reconciliation_required: true }));
+    return errorResponse(502, "document_reconciliation_required", "Moneybird document upload outcome requires reconciliation before retry.", requestId, { "Cache-Control": "no-store, private" });
+  }
+}
+
+async function accountingProviderSnapshot(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags = env as Env & { MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED?: string };
+  if (!env.BREBO_SHARED_SECRET || env.BREBO_SHARED_SECRET.length < 24) {
+    return errorResponse(503, "accounting_provider_not_configured", "Accounting provider is not configured.", requestId);
+  }
+  const auth = await authenticate(request, env, path, "", requestId);
+  if (auth) return auth;
+  if (flags.MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED !== "enabled") {
+    return errorResponse(503, "accounting_provider_read_disabled", "Accounting provider read access is not enabled.", requestId);
+  }
+  if (new URL(request.url).search !== "") return errorResponse(400, "invalid_request", "Unexpected query.", requestId);
+  if (!env.MONEYBIRD_ACCESS_TOKEN || !/^\d+$/.test(env.MONEYBIRD_ADMINISTRATION_ID ?? "")) {
+    return errorResponse(503, "accounting_provider_not_configured", "Accounting provider is not configured.", requestId);
+  }
+  try {
+    const provider = new MoneybirdAccountingProvider(env);
+    const [purchase_invoices, ledger_accounts, tax_rates] = await Promise.all([
+      provider.listPurchaseInvoices(),
+      provider.listLedgerAccounts(),
+      provider.listTaxRates(),
+    ]);
+    return Response.json({
+      status: "ok",
+      request_id: requestId,
+      provider: provider.provider,
+      purchase_invoices,
+      ledger_accounts,
+      tax_rates,
+    }, { headers: { "Cache-Control": "no-store, private" } });
+  } catch (error) {
+    const providerStatus = error instanceof MoneybirdResponseError ? error.status : null;
+    console.error(JSON.stringify({ event: "accounting_provider_snapshot_failed", request_hash: await sha256Hex(requestId), provider_status: providerStatus }));
+    return errorResponse(502, "accounting_provider_read_failed", "Accounting provider snapshot could not be read.", requestId, { "Cache-Control": "no-store, private" });
   }
 }
 
