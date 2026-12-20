@@ -70,11 +70,19 @@ IFS=: read -r account _ uid _ _ home shell <<< "$PASSWD_ENTRY"
 }
 
 install -d -o root -g root -m 0755 "$APP" "$DATA"
-install -d -o root -g root -m 0755 "$MODEL"
-if [[ -e "$MODEL/model.bin" ]]; then
-  echo "Model destination already exists; refusing overwrite"; exit 2
+if [[ -e "$MODEL" ]]; then
+  [[ -d "$MODEL" && ! -L "$MODEL" ]] || { echo "Existing model destination is not a real directory"; exit 2; }
+  [[ -z "$(find "$MODEL" -xdev -type l -print -quit)" ]] || { echo "Existing model destination contains symlinks"; exit 2; }
+  [[ -z "$(find "$MODEL" -xdev ! -uid 0 -print -quit)" ]] || { echo "Existing model destination contains non-root-owned entries"; exit 2; }
+  [[ -z "$(find "$MODEL" -xdev -perm /022 -print -quit)" ]] || { echo "Existing model destination has unsafe writable entries"; exit 2; }
+  diff -qr --no-dereference "$SOURCE" "$MODEL" >/dev/null || {
+    echo "Existing model destination differs from verified source; refusing reuse"; exit 2;
+  }
+  echo "MODEL_DESTINATION=VERIFIED_REUSE"
+else
+  install -d -o root -g root -m 0755 "$MODEL"
+  cp -a --no-preserve=ownership "$SOURCE/." "$MODEL/"
 fi
-cp -a --no-preserve=ownership "$SOURCE/." "$MODEL/"
 chown -R root:root "$MODEL"
 chgrp -hR "$GROUP" "$MODEL"
 chmod -R g+rX,go-w,o-rwx "$MODEL"
