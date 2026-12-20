@@ -185,6 +185,7 @@ final class OfficeCalcExternalRevisionPromoter
     private static function noteText(array $record,int $ordinal):string
     {
         $description=(string)($record['omschrijving']??'');
+        if($description==='__OFFICE_NULL_REVIEW__')$description='';
         $memo=(string)($record['memotekst']??'');
         if(trim($description)===''&&$memo!==''&&$memo!=='__OFFICE_NULL_REVIEW__')$description=$memo;
         if(trim($description)==='')$description='Bronnotitie '.$ordinal;
@@ -400,11 +401,12 @@ final class OfficeCalcExternalRevisionPromoter
                         $sourceCode=$kind==='group_candidate'?(string)$record['groep']:(string)$record['paragraaf'];
                         $label=$kind==='group_candidate'?'Hoofdstuk ':'Paragraaf ';
                         $description=trim((string)($record['omschrijving']??''));
+                        if($description==='__OFFICE_NULL_REVIEW__')$description='';
                         $title=$label.$sourceCode.($description!==''?' · '.$description:'');
                         $sourceCodeText=(string)($record['stuurcode']??'');
                         $memoText=(string)($record['memotekst']??'');
-                        if($sourceCodeText!=='')$title.=' · Broncode '.$sourceCodeText;
-                        if($memoText!=='')$title.=' · Memo '.$memoText;
+                        if(!in_array($sourceCodeText,['','__OFFICE_NULL_REVIEW__'],true))$title.=' · Broncode '.$sourceCodeText;
+                        if(!in_array($memoText,['','__OFFICE_NULL_REVIEW__'],true))$title.=' · Memo '.$memoText;
                         if(mb_strlen($title)>200)throw new DomainException('Een hoofdstuk- of paragraaftitel inclusief broncode/memo is langer dan de native limiet van 200 tekens.');
                         $parent=null;
                         if($kind==='paragraph_candidate'){
