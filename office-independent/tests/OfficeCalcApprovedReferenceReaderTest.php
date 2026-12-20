@@ -182,6 +182,41 @@ $expect(str_contains($viewHtml,'Goedgekeurde calculatierecepten als kennisbron')
     &&!str_contains($viewHtml,'1264.00000000'),
     'MJOP UI exposes approved Calc norm evidence but never historical quotation totals.');
 
+// Synthetic copies of the exact source on one project and shared title exercise real 25-row pagination.
+// The transaction is rolled back so the following source-revocation and quotation tests remain unchanged.
+$db->beginTransaction();
+try{
+    for($i=1001;$i<=1025;$i++){
+        $db->prepare("INSERT INTO office_quotations SELECT ?,relation_id,opportunity_id,contact_id,calculation_id,calculation_version,quotation_type,title,'approved',currency,version,created_by,amount_ex_vat_cents,updated_at,9,approved_at FROM office_quotations WHERE id=?")->execute([$i,$q4]);
+        $db->prepare("INSERT INTO office_quotation_versions SELECT ?,version,snapshot_json,snapshot_sha256,created_by FROM office_quotation_versions WHERE quotation_id=?")->execute([$i,$q4]);
+        $db->prepare("INSERT INTO office_quotation_budget_bindings SELECT ?,quotation_version,opportunity_id,draft_id,calculation_version,cost_json,cost_sha256 FROM office_quotation_budget_bindings WHERE quotation_id=?")->execute([$i,$q4]);
+    }
+    $browse=['knowledge_project'=>'901','knowledge_domain'=>'construction','calc_browse'=>'1','calc_search'=>'Gegund referentieproject'];
+    $first=$calcKnowledge->workspace(12,1,$browse);
+    $last=$calcKnowledge->workspace(12,1,$browse+['calc_page'=>'2']);
+    $expect($first['calc_sources']['page']===1&&$first['calc_sources']['pages']===2&&$first['calc_sources']['count']===26
+        &&count($first['calc_sources']['options'])===25&&$last['calc_sources']['page']===2
+        &&array_column($last['calc_sources']['options'],'selector')===['approved:'.$q4.':1'],
+        'MJOP exposes every matching project quotation across real source pages.');
+    $ctx=['building'=>['id'=>1],'scenario_id'=>'basis','revision'=>1,'csrf'=>'ci-csrf','tab'=>'inspection',
+        'plan'=>['scope'=>['year_from'=>2026,'year_to'=>2030]],'edit'=>'fixture','part'=>'p1'];
+    $firstHtml=$viewMethod->invoke(null,$ctx+['knowledge_workspace'=>$first]);
+    $lastHtml=$viewMethod->invoke(null,$ctx+['knowledge_workspace'=>$last]);
+    $expect(str_contains($firstHtml,'Pagina 1 van 2')&&str_contains($firstHtml,'Volgende pagina')
+        &&str_contains($firstHtml,'calc_page=2')&&!str_contains($firstHtml,'Vorige pagina')
+        &&str_contains($lastHtml,'Pagina 2 van 2')&&str_contains($lastHtml,'Vorige pagina')
+        &&!str_contains($lastHtml,'Volgende pagina')&&str_contains($lastHtml,'value="approved:'.$q4.':1"'),
+        'Page navigation reaches the older selectable exact quotation.');
+    $expect(str_contains($lastHtml,'name="calc_page" value="2"')&&str_contains($lastHtml,'name="building_id" value="1"')
+        &&str_contains($lastHtml,'calc_search=Gegund+referentieproject')&&str_contains($lastHtml,'edit=fixture'),
+        'Selection retains the page, project, search and building context.');
+    $opened=$calcKnowledge->workspace(12,1,$browse+['calc_page'=>'2','calc_reference'=>'approved:'.$q4.':1','calc_recipe'=>'fixture']);
+    $expect(($opened['calc_selected']['recipe']['instance_id']??null)==='fixture'&&$opened['calc_sources']['page']===2,
+        'An older exact approved reference remains selectable and independently verified.');
+    foreach(['0','-1','1.5','01','100001', ['2']] as $invalidPage)
+        $reject(fn()=>$calcKnowledge->workspace(12,1,$browse+['calc_page'=>$invalidPage]),'Invalid source page rejected');
+}finally{$db->rollBack();}
+
 $reject(fn()=>$calcKnowledge->createCalcRecipeEvidence(7,1,901,'construction','approved:'.$q4.':1','fixture',
     $calcRecipe['recipe_snapshot_hash'],$calcRecipe['reference_source_hash']),
     'Project read access alone cannot create Calc knowledge evidence without project manage and knowledge-create permission.');

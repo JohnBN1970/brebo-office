@@ -307,10 +307,11 @@ final class OfficeMaintenanceKnowledge
         $materialSearch=$query['material_search']??'';$materialBrowse=$query['material_browse']??'';$materialToken=$query['material_source']??'';
         $priceCreated=$query['knowledge_price_created']??'';
         $calcSearch=$query['calc_search']??'';$calcBrowse=$query['calc_browse']??'';$calcSelector=$query['calc_reference']??'';$calcInstance=$query['calc_recipe']??'';
-        $calcCreated=$query['knowledge_calc_created']??'';
+        $calcCreated=$query['knowledge_calc_created']??'';$calcPage=$query['calc_page']??'1';
         if (!is_string($project)||!is_string($domain)||!is_string($token)||!is_string($materialSearch)||!is_string($materialBrowse)
             ||!is_string($materialToken)||!is_string($priceCreated)||!is_string($calcSearch)||!is_string($calcBrowse)
-            ||!is_string($calcSelector)||!is_string($calcInstance)||!is_string($calcCreated)||!in_array($domain,self::DOMAINS,true)) {
+            ||!is_string($calcSelector)||!is_string($calcInstance)||!is_string($calcCreated)||!is_string($calcPage)
+            ||!preg_match('/^[1-9][0-9]{0,5}$/D',$calcPage)||(int)$calcPage>100000||!in_array($domain,self::DOMAINS,true)) {
             throw new DomainException('Ongeldige kennisselectie.');
         }
         $result['domain']=$domain;
@@ -339,7 +340,7 @@ final class OfficeMaintenanceKnowledge
             &&getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled'&&getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
             &&(new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db))->canRead($actor,$projectId);
         if($domain==='construction'&&$result['can_read_calc']&&$calcBrowse==='1'){
-            try{$result['calc_sources']=$this->calcSources($actor,$building,$projectId,$domain,1,$calcSearch);}
+            try{$result['calc_sources']=$this->calcSources($actor,$building,$projectId,$domain,(int)$calcPage,$calcSearch);}
             catch(\Throwable){$result['calc_error']='Goedgekeurde calculatiereferenties zijn momenteel niet beschikbaar voor dit project.';}
         }
         if($calcSelector!==''||$calcInstance!==''){

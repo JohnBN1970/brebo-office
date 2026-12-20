@@ -389,21 +389,35 @@ final class OfficeMaintenanceView
                 $h.='</details>';
             }
             if(($k['domain']??'')==='construction'){
-                $h.='<details class="mjop-editor" id="mjop-calc-recipe-evidence"><summary>Goedgekeurde calculatierecepten als kennisbron</summary>'
+                $h.='<details class="mjop-editor" id="mjop-calc-recipe-evidence"'.(($k['calc_browse']??false)||!empty($k['calc_reference_data'])?' open':'').'><summary>Goedgekeurde calculatierecepten als kennisbron</summary>'
                     .'<p class="mjop-note">Kies een exact goedgekeurde offerteversie uit dit project. De receptstructuur, normen en meetbasis worden als bronbewijs vastgelegd. Historische hoeveelheden en bedragen worden niet overgenomen en vormen nooit automatisch een MJOP-raming of onderhoudscyclus.</p>';
                 if(!($k['can_read_calc']??false)){
                     $h.='<p class="mjop-note">Er is geen toegankelijke, goedgekeurde Calc-bron voor dit project of de bronfunctie is niet vrijgegeven.</p>';
                 }else{
-                    $h.='<form class="mjop-form" method="get" action="/office-test/onderhoud">'.self::hiddenScope($c)
-                        .'<input type="hidden" name="tab" value="inspection"><input type="hidden" name="knowledge_project" value="'.(int)$k['project'].'">'
+                    $calcHidden=$hidden.'<input type="hidden" name="knowledge_project" value="'.(int)$k['project'].'">'
                         .'<input type="hidden" name="knowledge_domain" value="construction"><input type="hidden" name="calc_browse" value="1">';
-                    if(!empty($c['edit']))$h.='<input type="hidden" name="edit" value="'.self::h($c['edit']).'">';
-                    $h.='<label class="mjop-field"><span>Zoek goedgekeurde offerte of calculatie</span><input type="search" name="calc_search" maxlength="120" value="'.self::h($k['calc_search']??'').'" placeholder="Offertenummer of dossier"></label>'
-                        .'<label class="mjop-field"><span>Exacte goedgekeurde offerteversie</span><select name="calc_reference"><option value="">Kies een bronversie</option>';
-                    foreach(($k['calc_sources']['options']??[]) as $option){
-                        $h.='<option value="'.self::h($option['selector']).'"'.(($k['calc_reference_data']['selector']??'')===$option['selector']?' selected':'').(!empty($option['unavailable'])?' disabled':'').'>'.self::h($option['label']).'</option>';
+                    if(!empty($c['part']))$calcHidden.='<input type="hidden" name="part" value="'.self::h($c['part']).'">';
+                    $page=(int)($k['calc_sources']['page']??1);$pages=(int)($k['calc_sources']['pages']??1);
+                    $h.='<form class="mjop-form" method="get" action="/office-test/onderhoud#mjop-calc-recipe-evidence">'.$calcHidden
+                        .'<label class="mjop-field"><span>Zoek goedgekeurde offerte of calculatie</span><input type="search" name="calc_search" maxlength="120" value="'.self::h($k['calc_search']??'').'" placeholder="Offertenummer of dossier"></label>'
+                        .'<div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit">Bronversies zoeken</button></div></form>';
+                    if(!empty($k['calc_sources']['options'])){
+                        $h.='<form class="mjop-form" method="get" action="/office-test/onderhoud#mjop-calc-recipe-evidence">'.$calcHidden
+                            .'<input type="hidden" name="calc_search" value="'.self::h($k['calc_search']??'').'"><input type="hidden" name="calc_page" value="'.$page.'">'
+                            .'<label class="mjop-field"><span>Exacte goedgekeurde offerteversie</span><select name="calc_reference" required><option value="">Kies een bronversie</option>';
+                        foreach($k['calc_sources']['options'] as $option){
+                            $h.='<option value="'.self::h($option['selector']).'"'.(($k['calc_reference_data']['selector']??'')===$option['selector']?' selected':'').(!empty($option['unavailable'])?' disabled':'').'>'.self::h($option['label']).'</option>';
+                        }
+                        $h.='</select></label><div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit">Bronversie openen</button></div></form>';
                     }
-                    $h.='</select></label><div class="mjop-form-actions"><button class="mjop-button mjop-button-secondary" type="submit">Bronversies zoeken</button></div></form>';
+                    if($pages>1){
+                        $params=['tab'=>'inspection','knowledge_project'=>$k['project'],'knowledge_domain'=>'construction','calc_browse'=>'1','calc_search'=>$k['calc_search']??''];
+                        if(!empty($c['edit']))$params['edit']=$c['edit'];
+                        $h.='<nav class="mjop-form-actions" aria-label="Goedgekeurde bronversies per pagina"><span>Pagina '.$page.' van '.$pages.'</span>';
+                        if($page>1)$h.='<a class="mjop-button mjop-button-secondary" href="'.self::h(self::url($c,$params+['calc_page'=>$page-1])).'#mjop-calc-recipe-evidence">Vorige pagina</a>';
+                        if($page<min($pages,100000))$h.='<a class="mjop-button mjop-button-secondary" href="'.self::h(self::url($c,$params+['calc_page'=>$page+1])).'#mjop-calc-recipe-evidence">Volgende pagina</a>';
+                        $h.='</nav>';
+                    }
                     if(!empty($k['calc_error']))$h.='<p class="mjop-note" role="status">'.self::h($k['calc_error']).'</p>';
                     if(($k['calc_browse']??false)===true&&(int)($k['calc_sources']['count']??0)===0)$h.='<p class="mjop-note">Geen goedgekeurde offerteversies met een aantoonbare projectoverdracht gevonden.</p>';
                     if(is_array($reference=$k['calc_reference_data']??null)){
@@ -412,7 +426,7 @@ final class OfficeMaintenanceView
                         if(($reference['recipes']??[])===[])$h.='<p class="mjop-note">Deze exacte offerteversie bevat geen volledig controleerbare bouwdeelrecepten.</p>';
                         foreach(($reference['recipes']??[]) as $recipe){
                             $recipeUrl=self::url($c,['tab'=>'inspection','knowledge_project'=>$k['project'],'knowledge_domain'=>'construction',
-                                'calc_browse'=>'1','calc_search'=>$k['calc_search']??'','calc_reference'=>$reference['selector'],'calc_recipe'=>$recipe['instance_id']]);
+                                'calc_browse'=>'1','calc_search'=>$k['calc_search']??'','calc_page'=>$page,'calc_reference'=>$reference['selector'],'calc_recipe'=>$recipe['instance_id']]+(!empty($c['edit'])?['edit'=>$c['edit']]:[]));
                             $h.='<details class="mjop-section"><summary>'.self::h($recipe['name']).' · '.count($recipe['lines']).' regels · bronmeeteenheid '.self::h($recipe['source_unit']).'</summary>'
                                 .'<p class="mjop-note">Receptrevisie '.self::h(substr($recipe['recipe_snapshot_hash'],0,12)).'. Alleen norm- en regelstructuur; geen historische aantallen, tarieven of bedragen.</p>'
                                 .'<div class="mjop-table-wrap"><table class="mjop-table"><thead><tr><th>Werkzaamheid</th><th>Eenheid</th><th>Meetbasis × norm</th><th>Normbron</th><th>Tariefcode</th><th>Verlies / verpakking</th><th>Prijsbasis</th></tr></thead><tbody>';
