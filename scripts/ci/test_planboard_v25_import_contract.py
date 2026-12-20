@@ -47,4 +47,13 @@ assert "'draft'" in source
 assert "office_project_plan_events" in source
 assert "PB25-ROOT" in source
 assert "pb25-v25" in source
+# CLI must explicitly load the planning policy before the writer; no autoloader.
+policy_load = "require_once $release.'/src/Project/OfficeProjectPlanningPolicy.php';"
+writer_load = "require_once $release.'/src/Project/OfficeProjectPlanningWriter.php';"
+assert source.count(policy_load) == 1
+assert source.index(policy_load) < source.index(writer_load)
+# Replay and verification both take the final event in revision order.
+assert "ORDER BY revision_after DESC" not in source
+assert "ORDER BY revision_after ASC" in source
+assert "$matchingSourceIndex!==count($sourceEvents)-1" in source
 print("OFFICE_TEST_PLANBOARD_V25_IMPORT_CONTRACT=PASS")

@@ -166,6 +166,7 @@ try {
     require_once $release.'/src/Project/OfficeNativeProjectWriter.php';
     require_once $release.'/src/Project/OfficeProjectContractRepository.php';
     require_once $release.'/src/Project/OfficeProjectBreakdownWriter.php';
+    require_once $release.'/src/Project/OfficeProjectPlanningPolicy.php';
     require_once $release.'/src/Project/OfficeProjectPlanningWriter.php';
     require_once $release.'/src/Project/OfficeProjectmanagerRepository.php';
 
@@ -572,7 +573,7 @@ try {
                 $eventQuery=$db->prepare(
                     "SELECT after_json FROM office_project_plan_events
                      WHERE project_id=? AND activity_id=? AND event_type='source_progress_imported'
-                     ORDER BY revision_after DESC"
+                     ORDER BY revision_after ASC"
                 );
                 $eventQuery->execute([$projectId,(int)$activity['id']]);
                 $sourceEvents=$eventQuery->fetchAll(PDO::FETCH_COLUMN);
