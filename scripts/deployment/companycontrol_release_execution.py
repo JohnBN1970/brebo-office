@@ -68,7 +68,7 @@ class ReleaseExecution:
             or not policy.sha(payload["run_commit"])
             or not policy.checksum(payload["approval_receipt_sha256"])):
             return None
-        return payload, hashlib.sha256(serialized).hexdigest()
+        return payload, hashlib.sha256(serialized).hexdigest(), proof
 
     def _update(self, identity, run_id, state, phase):
         with closing(self._admission._connect()) as db:
@@ -86,7 +86,7 @@ class ReleaseExecution:
         auth = self._authorize(signed_execution_proof)
         if auth is None:
             return blocked("execution-proof-invalid")
-        proof, proof_hash = auth
+        proof, proof_hash, signed_proof = auth
         identity, run_id = proof["manifest_sha256"], proof["run_id"]
         try:
             with closing(self._admission._connect()) as db:
@@ -151,7 +151,9 @@ class ReleaseExecution:
                         raise RuntimeError("runtime evidence expired before irreversible operation")
                 # Give each phase a separate snapshot so a mutated dictionary
                 # cannot change what the next stage sees.
-                context = json.loads(canonical({"manifest": manifest, "execution": proof}))
+                context = json.loads(canonical({"manifest": manifest, "execution": proof,
+                                                "authorization": signed_proof,
+                                                "admission": envelope}))
                 if self._adapter.run_phase(phase, context) is not True:
                     raise RuntimeError("phase not verified")
                 completed += 1
@@ -167,4 +169,3 @@ class ReleaseExecution:
         return {"result": "succeeded", "manifest_sha256": identity,
                 "run_id": run_id, "completed_phases": completed,
                 "release_completed": True}
-

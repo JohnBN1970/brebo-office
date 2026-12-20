@@ -66,6 +66,14 @@ export class SalesInvoiceDispatchGuard extends DurableObject<Env> {
     );
   }
 
+  async readRetained(commandHash: string): Promise<SalesInvoiceDispatchRecord | null> {
+    const rows = this.ctx.storage.sql.exec<{ state: SalesInvoiceDispatchState; response_json: string | null; updated_at: number }>(
+      "SELECT state, response_json, updated_at FROM sales_invoice_dispatches WHERE command_hash = ? AND expires_at = 0 LIMIT 1",
+      commandHash,
+    ).toArray();
+    return rows[0] ?? null;
+  }
+
   private get(commandHash: string): SalesInvoiceDispatchRecord | null {
     const rows = this.ctx.storage.sql.exec<{ state: SalesInvoiceDispatchState; response_json: string | null; updated_at: number }>(
       "SELECT state, response_json, updated_at FROM sales_invoice_dispatches WHERE command_hash = ? LIMIT 1",

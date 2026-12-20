@@ -45,6 +45,8 @@ export default {
         response = await accountingBankData(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/document-recognition/pending" && request.method === "GET") {
         response = await documentRecognitionPending(request, env, url.pathname, requestId);
+      } else if (/^\/v1\/document-recognition\/documents\/[a-f0-9]{64}\/result$/.test(url.pathname) && request.method === "GET") {
+        response = await recognitionDocumentResult(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/document-recognition/documents" && request.method === "POST") {
         response = await submitRecognitionDocument(request, env, url.pathname, requestId);
       } else if (url.pathname === "/v1/accounting/provider/snapshot" && request.method === "GET") {
@@ -159,6 +161,7 @@ const recognitionUploadSchema = z.object({
   filename: z.string().trim().min(1).max(180).regex(/^[A-Za-z0-9][A-Za-z0-9._ -]*\.(pdf|jpg|jpeg|png)$/i),
   content_type: z.enum(["application/pdf", "image/jpeg", "image/png"]),
   content_base64: z.string().min(12).max(MAX_RECOGNITION_BODY_BYTES),
+  expected_administration_id: z.string().regex(/^\d{1,32}$/).optional(),
 }).strict();
 
 async function documentRecognitionPending(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
@@ -209,6 +212,10 @@ async function submitRecognitionDocument(request: Request, env: Env, path: strin
   try { raw = JSON.parse(body); } catch { return errorResponse(400, "invalid_request", "Request body is not valid JSON.", requestId); }
   const parsed = recognitionUploadSchema.safeParse(raw);
   if (!parsed.success) return errorResponse(422, "invalid_document", "Document upload does not match the supported contract.", requestId);
+  if (parsed.data.expected_administration_id !== undefined &&
+      parsed.data.expected_administration_id !== env.MONEYBIRD_ADMINISTRATION_ID) {
+    return errorResponse(409, "document_administration_mismatch", "Document administration does not match.", requestId);
+  }
   const encoded = parsed.data.content_base64;
   if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
     return errorResponse(422, "invalid_document", "Document data is not valid base64.", requestId);
@@ -248,8 +255,9 @@ async function submitRecognitionDocument(request: Request, env: Env, path: strin
   if (!started.accepted) {
     if (started.record.state === "completed" && started.record.response_json) {
       try {
-        const recorded = JSON.parse(started.record.response_json) as { command_fingerprint?: string; document?: unknown };
-        if (recorded.command_fingerprint !== commandFingerprint || !recorded.document) {
+        const recorded = JSON.parse(started.record.response_json) as { command_fingerprint?: string; document?: { provider_administration_id?: string } };
+        if (recorded.command_fingerprint !== commandFingerprint || !recorded.document ||
+            recorded.document.provider_administration_id !== env.MONEYBIRD_ADMINISTRATION_ID) {
           return errorResponse(409, "document_reconciliation_required", "Stored document source differs; reconcile before retry.", requestId);
         }
         return Response.json({
@@ -279,6 +287,100 @@ async function submitRecognitionDocument(request: Request, env: Env, path: strin
     const providerStatus = error instanceof MoneybirdResponseError ? error.status : null;
     console.error(JSON.stringify({ event: "document_intake_failed", request_hash: await sha256Hex(requestId), provider_status: providerStatus, reconciliation_required: true }));
     return errorResponse(502, "document_reconciliation_required", "Moneybird document upload outcome requires reconciliation before retry.", requestId, { "Cache-Control": "no-store, private" });
+  }
+}
+
+/** Return only the classified document bound to a retained upload receipt. No list, no posting. */
+async function recognitionDocumentResult(request: Request, env: Env, path: string, requestId: string): Promise<Response> {
+  const flags = env as Env & { MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED?: string; MONEYBIRD_DOCUMENT_RESULT_ENABLED?: string; MONEYBIRD_DOCUMENT_DOWNLOAD_HOST?: string };
+  if (!env.BREBO_SHARED_SECRET || env.BREBO_SHARED_SECRET.length < 24)
+    return errorResponse(503, "document_result_not_configured", "Document result is not configured.", requestId);
+  const auth = await authenticate(request, env, path, "", requestId);
+  if (auth) return auth;
+  if (new URL(request.url).search !== "") return errorResponse(400, "invalid_request", "Unexpected query.", requestId);
+  if (flags.MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED !== "enabled" || flags.MONEYBIRD_DOCUMENT_RESULT_ENABLED !== "enabled")
+    return errorResponse(503, "document_result_disabled", "Document result is not enabled.", requestId);
+  const admin = env.MONEYBIRD_ADMINISTRATION_ID;
+  const host = flags.MONEYBIRD_DOCUMENT_DOWNLOAD_HOST;
+  if (!env.MONEYBIRD_ACCESS_TOKEN || !/^\d{1,32}$/.test(admin ?? "") ||
+      !host || !/^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$/.test(host) ||
+      host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal"))
+    return errorResponse(503, "document_result_not_configured", "Document result is not configured.", requestId);
+  const source = path.split("/")[4]!;
+  const commandHash = await sha256Hex("document-recognition:moneybird:" + source);
+  const noStore = { "Cache-Control": "no-store, private" };
+  try {
+    const guard = env.SALES_INVOICE_DISPATCH_GUARD.getByName(commandHash.slice(0, 2));
+    const retained = await guard.readRetained(commandHash);
+    if (!retained || retained.state !== "completed" || !retained.response_json)
+      return errorResponse(409, "document_reconciliation_required", "A completed source receipt is required.", requestId, noStore);
+    const receipt = JSON.parse(retained.response_json).document;
+    if (receipt?.provider !== "moneybird" || receipt.source_sha256 !== source || receipt.provider_administration_id !== admin ||
+        typeof receipt.provider_document_id !== "string" || !/^\d{1,32}$/.test(receipt.provider_document_id) ||
+        typeof receipt.provider_attachment_id !== "string" || !/^\d{1,32}$/.test(receipt.provider_attachment_id) ||
+        !Array.isArray(receipt.attachments) || receipt.attachments.length !== 1)
+      return errorResponse(409, "document_reconciliation_required", "Source receipt does not match this administration.", requestId, noStore);
+    const provider = new MoneybirdAccountingProvider(env);
+    let invoice;
+    try { invoice = await provider.getPurchaseInvoice(receipt.provider_document_id); }
+    catch (error) {
+      if (error instanceof MoneybirdResponseError && error.status === 404)
+        return Response.json({ status: "waiting_for_purchase_invoice", provider: "moneybird", source_sha256: source,
+          provider_administration_id: admin, provider_document_id: receipt.provider_document_id }, { headers: noStore });
+      throw error;
+    }
+    const original = receipt.attachments[0];
+    const matching = invoice.attachments.filter(a => a.provider_attachment_id === receipt.provider_attachment_id);
+    if (matching.length !== 1 || matching[0]!.filename !== original.filename || matching[0]!.size !== original.size ||
+        matching[0]!.content_type !== original.content_type || !Number.isSafeInteger(original.size) || original.size < 8 ||
+        original.size > MAX_RECOGNITION_UPLOAD_BYTES)
+      return errorResponse(409, "document_reconciliation_required", "Classified attachment does not match the source receipt.", requestId, noStore);
+    // Moneybird documents a temporary redirect URL for downloads. Never forward the bearer token to that URL.
+    const downloadPath = `https://moneybird.com/api/v2/${admin}/documents/purchase_invoices/${receipt.provider_document_id}/attachments/${receipt.provider_attachment_id}/download.json`;
+    const redirect = await fetch(downloadPath, { method: "GET", headers: { Authorization: `Bearer ${env.MONEYBIRD_ACCESS_TOKEN}` },
+      redirect: "manual", signal: AbortSignal.timeout(10000) });
+    const location = redirect.headers.get("Location");
+    if (redirect.status !== 302 || !location) throw new Error("download unavailable");
+    const destination = new URL(location);
+    if (destination.protocol !== "https:" || destination.hostname !== host || destination.port || destination.username || destination.password)
+      return errorResponse(409, "document_download_host_unverified", "Attachment download destination is not approved.", requestId, noStore);
+    const downloaded = await fetch(destination.toString(), { method: "GET", redirect: "manual", signal: AbortSignal.timeout(15000) });
+    if (!downloaded.ok || !downloaded.body) throw new Error("download unavailable");
+    const reader = downloaded.body.getReader();
+    const bytes = new Uint8Array(original.size); let length = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (length + value.byteLength > bytes.length) throw new Error("download size mismatch");
+        bytes.set(value, length); length += value.byteLength;
+      }
+    } finally { await reader.cancel().catch(() => {}); }
+    const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("");
+    if (length !== bytes.length || hash !== source)
+      return errorResponse(409, "document_source_mismatch", "Attachment bytes differ from the original.", requestId, noStore);
+    const [accounts, taxes] = await Promise.all([provider.listLedgerAccounts(), provider.listTaxRates()]);
+    // Return only referenced rubrication, no bank, payment, catalog or other invoice data.
+    const lines = invoice.lines.map(line => ({
+      provider_line_id: line.provider_line_id, description: line.description, quantity: line.quantity,
+      unit_price: line.unit_price, net_amount: line.net_amount, tax_rate_id: line.tax_rate_id,
+      ledger_account_id: line.ledger_account_id, row_order: line.row_order, is_optional: line.is_optional,
+      is_selected: line.is_selected,
+      ledger_name: accounts.filter(a => a.provider_account_id === line.ledger_account_id).length === 1 ?
+        accounts.find(a => a.provider_account_id === line.ledger_account_id)!.name : null,
+      tax_percentage: taxes.filter(t => t.provider_tax_rate_id === line.tax_rate_id && t.tax_rate_type === "purchase_invoice").length === 1 ?
+        taxes.find(t => t.provider_tax_rate_id === line.tax_rate_id && t.tax_rate_type === "purchase_invoice")!.percentage : null,
+    }));
+    if (lines.length > 200) return errorResponse(409, "document_result_too_large", "Too many invoice lines for automatic review.", requestId, noStore);
+    return Response.json({ status: "recognized", provider: "moneybird", source_sha256: source, source_bytes_verified: true,
+      provider_administration_id: admin, provider_document_id: receipt.provider_document_id,
+      provider_attachment_id: receipt.provider_attachment_id,
+      proposal: { supplier_name: invoice.supplier_name, provider_contact_id: invoice.provider_contact_id, reference: invoice.reference,
+        date: invoice.date, due_date: invoice.due_date, currency: invoice.currency,
+        prices_are_incl_tax: invoice.prices_are_incl_tax, net: invoice.totals.net, gross: invoice.totals.gross,
+        provider_updated_at: invoice.updated_at, lines } }, { headers: noStore });
+  } catch {
+    return errorResponse(502, "document_result_unavailable", "Document result could not be verified.", requestId, noStore);
   }
 }
 

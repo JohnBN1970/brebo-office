@@ -50,10 +50,29 @@ try {
     $store=new OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
     $secret=getenv('OFFICE_CL204_CSRF_SECRET');
     $withdrawError='';$retryReason='';$revisionError='';$retryFields=[];$actualsPanel='';
-    $normPanel='';
+    $normPanel='';$glassSupplierPanel='';
     if($project!==''&&$domain==='calculation'){
         require_once $src.'Calculation/OfficeCalcKnowledgeNorm.php';
         $canCreateNorm=$id===''&&is_string($secret)&&strlen($secret)>=32&&$access($actor,'project',$project,'create');
+        require_once $src.'Calculation/OfficeGlassSupplierKnowledge.php';
+        $glassKnowledge=\Brebo\Office\Calculation\OfficeGlassSupplierKnowledge::class;
+        if($method==='POST'&&($_POST['action']??null)==='create_glass_supplier_reference'){
+            if(!$canCreateNorm||!is_string($_POST['csrf']??null)
+                ||!hash_equals($glassKnowledge::token($operator->sessionId,$secret,$project),$_POST['csrf'])
+                ||($_POST['glass_confirm']??null)!=='yes'){
+                http_response_code(403);exit('Leverancierskennisconcept niet toegestaan.');
+            }
+            // Reuse the existing reference rather than creating duplicate drafts on a repeated submission.
+            $newId=$store->createReferenceOnce($actor,'project',$project,'calculation',$glassKnowledge::TITLE,$glassKnowledge::content(),$glassKnowledge::SOURCE);
+            header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'domain'=>'calculation','knowledge_id'=>$newId]),true,303);exit;
+        }
+        if($method==='GET'){
+            $glassSupplierPanel=$glassKnowledge::render();
+            if($canCreateNorm){
+                $glassToken=htmlspecialchars($glassKnowledge::token($operator->sessionId,$secret,$project),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+                $glassSupplierPanel.='<form method="post" class="office-dossier-form"><input type="hidden" name="action" value="create_glass_supplier_reference"><input type="hidden" name="csrf" value="'.$glassToken.'"><label><input type="checkbox" name="glass_confirm" value="yes" required> Vastleggen als historische bron; geen actuele prijs of uitvoerbare norm.</label><button type="submit">Vandaglas-bron aan projectkennis toevoegen</button></form>';
+            }
+        }
         if($method==='POST'&&($_POST['action']??null)==='create_calc_norm_draft'){
             if(!$canCreateNorm||!is_string($_POST['csrf']??null)
                 ||!hash_equals(\Brebo\Office\Calculation\OfficeCalcKnowledgeNorm::createToken($operator->sessionId,$secret,$project),$_POST['csrf'])
@@ -206,6 +225,7 @@ try {
     if($project!==''){
         echo $actualsPanel;
         echo $normPanel;
+        echo $glassSupplierPanel;
         echo OfficeAiKnowledgeView::render($rows,$domain,$project,$status,true);
         if(!$rows)echo '<p>Geen kennisregels op deze pagina.</p>';
         $pageQuery=['project_id'=>$project,'domain'=>$domain,'status'=>$status];
