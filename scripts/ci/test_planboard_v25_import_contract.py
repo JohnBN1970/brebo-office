@@ -61,4 +61,16 @@ assert "$matchingSourceIndex!==count($sourceEvents)-1" in source
 assert "'material_budget'=>'254063953'" in source
 assert "['source_totals']['material_budget']??null)!=='2540639.52'" in source
 assert "PLANBOARD_MATERIAL_ROUNDING_DELTA=0.01" in source
+# Qbuild reuses an existing project, so verification must require exactly one
+# active memo and match it to this workbook snapshot rather than count archived rows.
+qbuild_verify = source.split("if($key==='PB25-0009')", 1)[1].split("$pid=", 1)[0]
+for marker in (
+    "AND archived_at IS NULL",
+    "$memoRows=$q->fetchAll(PDO::FETCH_ASSOC);",
+    "count($memoRows)!==1",
+    "$memoData['source_sha256']",
+    "$memoData['source_key']",
+    "$memoData['source_snapshot_date']",
+):
+    assert marker in qbuild_verify, f"Qbuild verification missing active source-memo guard: {marker}"
 print("OFFICE_TEST_PLANBOARD_V25_IMPORT_CONTRACT=PASS")
