@@ -834,6 +834,9 @@ final class OfficeCalcCrmDraftLineRepository
             $prices = [];
             $priceSnapshots = [];
             $rateSnapshots = [];
+            $normSnapshots = [];
+            $normStore = null;
+            require_once __DIR__.'/OfficeCalcKnowledgeNorm.php';
             $refreshPrices = ($input['refresh_prices'] ?? '') === '1';
             $date = (new \DateTimeImmutable('now', new \DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
             if (!is_array($input['lines'] ?? null)) throw new DomainException('Receptregels ontbreken.');
@@ -841,13 +844,27 @@ final class OfficeCalcCrmDraftLineRepository
                 if (!is_array($line)) throw new DomainException('Ongeldige receptregel.');
                 $key = $line['key'] ?? '';
                 if (!is_string($key) || !preg_match('/^[A-Za-z0-9_-]{1,24}$/D', $key)) throw new DomainException('Ongeldige receptregelcode.');
+                // A knowledge token is resolved under the same write transaction. A free-text
+                // source remains a manual assumption, never a verified knowledge norm.
+                $verifiedNorm = null;
+                if (OfficeCalcKnowledgeNorm::isReference($line['norm_source'] ?? null)) {
+                    if ($normStore === null) {
+                        require_once dirname(__DIR__).'/Project/OfficeNativeProjectAccess.php';
+                        require_once dirname(__DIR__).'/Documents/OfficeAiKnowledgeAccess.php';
+                        require_once dirname(__DIR__).'/Documents/OfficeAiKnowledgeStore.php';
+                        $knowledgeAccess = new \Brebo\Office\Documents\OfficeAiKnowledgeAccess($this->db);
+                        $normStore = new \Brebo\Office\Documents\OfficeAiKnowledgeStore($this->db, \Closure::fromCallable($knowledgeAccess));
+                    }
+                    $verifiedNorm = OfficeCalcKnowledgeNorm::verify($normStore,$actor,$source,$line);
+                    $normSnapshots[$key] = $verifiedNorm;
+                }
                 $article = trim((string)($line['supplier_article_id'] ?? ''));
                 $price = trim((string)($line['price_id'] ?? ''));
                 if ($article !== '' || $price !== '') {
                     if (($line['cost_type'] ?? '') !== 'material' || !ctype_digit($article) || (int)$article < 1 || !ctype_digit($price) || (int)$price < 1)
                         throw new DomainException('Kies artikel en prijsversie samen voor een materiaalregel.');
                     $saved = $previous['price_snapshots'][$key] ?? null;
-                    if (!$refreshPrices && is_array($saved) && (int)($saved['supplier_article_id'] ?? 0) === (int)$article
+                    if ($verifiedNorm === null && !$refreshPrices && is_array($saved) && (int)($saved['supplier_article_id'] ?? 0) === (int)$article
                         && (int)($saved['price_id'] ?? 0) === (int)$price) {
                         $selected = $saved['source'];
                     } else {
@@ -862,7 +879,7 @@ final class OfficeCalcCrmDraftLineRepository
                     if (($line['cost_type'] ?? '') !== 'labor' || getenv('OFFICE_CALC_LABOR_RATES_SCHEMA_VERIFIED') !== 'enabled')
                         throw new DomainException('Arbeidstarieven zijn niet beschikbaar.');
                     $saved = $previous['rate_snapshots'][$key] ?? null;
-                    if (!$refreshPrices && is_array($saved) && ($saved['code'] ?? '') === $rateCode) $rate = $saved;
+                    if ($verifiedNorm === null && !$refreshPrices && is_array($saved) && ($saved['code'] ?? '') === $rateCode) $rate = $saved;
                     else {
                         require_once __DIR__.'/OfficeCalcLaborRateCatalog.php';
                         $rate = (new OfficeCalcLaborRateCatalog($this->db))->resolve($rateCode);
@@ -873,9 +890,15 @@ final class OfficeCalcCrmDraftLineRepository
             }
             unset($line);
             $projection = OfficeCalcBuildingRecipe::calculate($input, $source, $prices, $previous['input'] ?? []);
+            foreach($projection['input']['lines'] as $normalizedLine){
+                if(isset($normSnapshots[$normalizedLine['key']])&&($normalizedLine['cost_components']!==null
+                    ||$normalizedLine['manual_quantity']!==''))
+                    throw new DomainException('Een bevestigde kennisnorm kan niet tegelijk een gemengde kostenafwijking of handmatige regelhoeveelheid hebben.');
+            }
             $metadata = ['instance_id' => $instance, 'name' => $projection['name'], 'source' => $source,
                 'input' => $projection['input'], 'price_snapshots' => $priceSnapshots, 'rate_snapshots' => $rateSnapshots,
                 'reviewed_by' => $actor, 'reviewed_at' => gmdate('c')];
+            if ($normSnapshots !== []) $metadata['norm_snapshots'] = $normSnapshots;
             if ($historicalOrigin !== null) $metadata['historical_origin'] = $historicalOrigin;
             if($libraryOrigin!==null)$metadata['library_origin']=$libraryOrigin;
             if($templateOrigin!==null)$metadata['template_origin']=$templateOrigin;

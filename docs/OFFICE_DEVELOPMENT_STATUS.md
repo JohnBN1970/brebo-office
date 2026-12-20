@@ -4,6 +4,8 @@
 
 # CompanyControl — centrale bouw- en ontwikkelstatus
 
+**20 december 2026 — Calculatie / goedgekeurde kennisnormen en actuele catalogusprijzen, in controle.** De bestaande kennismodelworkflow kan expliciete conceptnormen voor arbeid en materiaal vastleggen; hergebruik vraagt een actuele goedgekeurde bronrevisie, exacte bron- en verbruikseenheden, vierdecimalige factor en een actuele geselecteerde tarief- of materiaalprijs. De bestaande receptopslag valideert rechten, bronhash en revisie in de transactie en bewaart de normreferentie; geen historische waarneming wordt automatisch een norm of actuele prijs. Eerste versie gebruikt handmatig gekopieerde bronreferentie. PHP-lint en lokale SQLite-regressies voor bestaande recepten, rechten, gewijzigde bron, ontbrekende prijs en verkeerde eenheden groen. Centrale CI, review, merge, Office-test-release en ingelogde acceptatie met echte onderbouwde kennisitems volgen; geen nieuwe tabellen of productiewijziging.
+
 **20 december 2026 — Calculatie / historische receptvoorstellen, in controle.** De bestaande receptwerkbank kan een private batch op Office-test aanbieden aan de aangewezen eigenaar van één calculatie. Het bestaande receptformulier vraagt een passend bouwdeel, normbronnen en actuele invoer. Opslag controleert de batchvingerafdruk en bewaart de bronidentiteit op het recept. De 287 concepten uit de VPS-extractie blijven private brondata en moeten voor de ingelogde acceptatie aan de geselecteerde testcalculatie worden gekoppeld. Centrale CI en praktijkacceptatie volgen via de bestaande route.
 
 
