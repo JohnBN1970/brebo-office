@@ -104,6 +104,49 @@ jobs:
           bash scripts/deployment/check_office_test_governance_readiness.sh --self-test
       - name: Verify Office-test migration statement parameter contracts
         run: python3 scripts/ci/test_office_test_migration_contract.py
+      - name: Verify isolated production runtime contract (no live access)
+        run: php office-independent/tests/OfficeProductionRuntimeContractTest.php
+      - name: Verify production password recovery in isolated fixture
+        run: |
+          set -euo pipefail
+          CONTAINER=brebo-recovery-ci
+          docker run -d --name "$CONTAINER" \
+            -p 127.0.0.1:13317:3306 \
+            -e MARIADB_ROOT_PASSWORD=fixture_root_only \
+            -e MARIADB_DATABASE=brebo_office_prod \
+            -e MARIADB_USER=recovery_test \
+            -e MARIADB_PASSWORD=recovery_fixture_only \
+            public.ecr.aws/docker/library/mariadb@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
+          trap 'docker rm -f "$CONTAINER" >/dev/null 2>&1 || true' EXIT
+          READY=0
+          for i in $(seq 1 90); do
+            if docker exec "$CONTAINER" mariadb -h127.0.0.1 -urecovery_test -precovery_fixture_only brebo_office_prod -e "SELECT 1" >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          test "$READY" = 1
+          docker exec -i "$CONTAINER" mariadb -h127.0.0.1 -urecovery_test -precovery_fixture_only brebo_office_prod <<'SQL'
+          CREATE TABLE office_operator_accounts (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            display_name VARCHAR(200) NOT NULL,
+            username VARCHAR(190) UNIQUE,
+            password_hash VARCHAR(255),
+            active TINYINT NOT NULL DEFAULT 1,
+            can_edit_crm TINYINT NOT NULL DEFAULT 0
+          ) ENGINE=InnoDB;
+          CREATE TABLE office_operator_sessions (
+            token_hash CHAR(64) PRIMARY KEY,
+            operator_id BIGINT UNSIGNED NOT NULL,
+            expires_at DATETIME NOT NULL,
+            revoked_at DATETIME DEFAULT NULL
+          ) ENGINE=InnoDB;
+          SQL
+          for FILE in office-independent/database/office_production_password_reset.sql office-independent/database/office_production_recovery_addresses.sql; do
+            docker exec -i "$CONTAINER" mariadb -h127.0.0.1 -urecovery_test -precovery_fixture_only brebo_office_prod < "$FILE"
+          done
+          php office-independent/tests/OfficeProductionPasswordResetTest.php
       - name: Verify approved OnSite hours against disposable MariaDB
         env:
           OFFICE_TEST_DB_DSN: mysql:host=127.0.0.1;port=3306;dbname=brebo_report_studio_ci_actions;charset=utf8mb4
