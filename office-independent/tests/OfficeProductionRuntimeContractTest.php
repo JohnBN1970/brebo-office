@@ -121,6 +121,15 @@ try {
     verify(is_string($router) && strpos($router, 'OfficeProductionRuntime::allowedMethods($path)') !== false
         && strpos($router, '$methods = OfficeProductionRuntime::allowedMethods($path);') < strpos($router, 'require $handler;'),
         'Router checks method policy before dispatch');
+    $recovery = file_get_contents(__DIR__.'/../public/office-password-reset.php');
+    verify(is_string($recovery)
+        && str_contains($recovery,'OFFICE_PRODUCTION_RECOVERY_QUEUE_VERIFIED')
+        && str_contains($recovery,'->enqueue($email)')
+        && !str_contains($recovery,'->findVerified')
+        && !str_contains($recovery,'->issue(')
+        && !str_contains($recovery,'->send(')
+        && !str_contains($recovery,'sendmail'),
+        'Public recovery initiation is queue-only and separately gated');
 } finally {
     if (is_file($marker) || is_link($marker)) unlink($marker);
     if (is_file($wrongMarker)) unlink($wrongMarker);

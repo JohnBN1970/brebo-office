@@ -122,3 +122,7 @@ niet of een project echt of fictief is.
   en distributie volgens #2609.
 
 Dit hulpmiddel is geen runtime, migratie of releaseautoriteit.
+
+### Aanvullende vrijgavevoorwaarde: wachtrij wachtwoordherstel
+
+Deze bronversie laat de publieke aanvraag uitsluitend een begrensd, kortlevend verzoek met genormaliseerde adresdigest plaatsen. Er vindt geen accountlookup, tokenuitgifte of transport plaats in de HTTP-aanvraag. De afzonderlijke workerbron claimt een verzoek eenmalig, controleert actuele geverifieerde ontvanger en gebruikt uitsluitend een apart bevoegde afleveradapter. Afhandeling is at-most-once; na uitval mag een gebruiker na throttling opnieuw aanvragen. Verlopen verzoeken worden weggegooid. Er is geen operationele runner, timer, schema-installatie of geconfigureerde afleveradapter in deze bronbatch. De nieuwe aanvraagroute en aanmeldlink blijven fail-closed tot `OFFICE_PRODUCTION_RECOVERY_QUEUE_VERIFIED` door de afzonderlijke beschermde runtimeacceptatie aantoonbaar is vastgesteld, naast alle bestaande productiegrenzen. Deze bron-/fictieve fixtureproef vervangt geen echte runtime-, queue-, privacy-, backup/restore- of verzendacceptatie.

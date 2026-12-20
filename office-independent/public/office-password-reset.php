@@ -4,13 +4,9 @@ declare(strict_types=1);
 use Brebo\Office\Intake\OfficeMount;
 use Brebo\Office\Intake\OfficeProductionRuntime;
 use Brebo\Office\Intake\OfficeProductionPasswordReset;
-use Brebo\Office\Intake\OfficeProductionRecoveryAddress;
-use Brebo\Office\Intake\OfficeProductionRecoveryMail;
+use Brebo\Office\Intake\OfficeProductionRecoveryQueue;
 use Brebo\Office\Intake\WebsiteOfficeLoginCsrf;
 use Brebo\Office\Intake\WebsiteOfficeLoginThrottle;
-use Brebo\Office\Mail\OfficeMailPostfixTransportAdapter;
-use Brebo\MailGateway\Infrastructure\NativeStdinCommandRunner;
-use Brebo\MailGateway\Infrastructure\PostfixSendmailTransport;
 
 $root = dirname(__DIR__);
 $src = $root . '/src/Intake/';
@@ -19,8 +15,7 @@ foreach ([
     'OfficeMount',
     'OfficeProductionRuntime',
     'OfficeProductionPasswordReset',
-    'OfficeProductionRecoveryAddress',
-    'OfficeProductionRecoveryMail',
+    'OfficeProductionRecoveryQueue',
     'WebsiteOfficeLoginCsrf',
     'WebsiteOfficeLoginThrottle'
 ] as $class) {
@@ -58,6 +53,13 @@ $recover = $path === '/office/wachtwoord-herstellen';
 if (!$recover && $path !== '/office/wachtwoord-vergeten') {
     http_response_code(404);
     exit;
+}
+
+// New requests remain unavailable until the independently verified queue
+// worker and delivery adapter have actually been accepted for production.
+if (!$recover && getenv('OFFICE_PRODUCTION_RECOVERY_QUEUE_VERIFIED') !== 'enabled') {
+    http_response_code(503);
+    exit('Wachtwoordherstel is niet beschikbaar.');
 }
 
 $h = static fn(string $s): string =>
@@ -98,9 +100,8 @@ if ($method === 'POST') {
 
         $throttle->failed($identity, time());
 
-        $reset = new OfficeProductionPasswordReset($db);
-
         if ($recover) {
+            $reset = new OfficeProductionPasswordReset($db);
             $token = $_POST['token'] ?? '';
             $password = $_POST['password'] ?? '';
             $confirm = $_POST['confirm_password'] ?? '';
@@ -127,46 +128,9 @@ if ($method === 'POST') {
                 if ($throttle->allowed($emailIdentity, time())) {
                     $throttle->failed($emailIdentity, time());
 
-                    $account = (
-                        new OfficeProductionRecoveryAddress($db)
-                    )->findVerified($email);
-
-                    if ($account !== null) {
-                        $gateway = $root . '/packages/brebo-mail-gateway/src/';
-
-                        foreach ([
-                            $root . '/src/Mail/OfficeMailOutgoingPolicy.php',
-                            $root . '/src/Mail/OfficeMailPostfixTransportAdapter.php',
-                            $gateway . 'Contract/SmtpTransportInterface.php',
-                            $gateway . 'Contract/StdinCommandRunnerInterface.php',
-                            $gateway . 'Infrastructure/NativeStdinCommandRunner.php',
-                            $gateway . 'Infrastructure/PostfixSendmailTransport.php'
-                        ] as $dependency) {
-                            require_once $dependency;
-                        }
-
-                        $command = '/usr/sbin/sendmail';
-
-                        if (!is_executable($command)) {
-                            throw new RuntimeException('Mail unavailable');
-                        }
-
-                        $transport = new PostfixSendmailTransport(
-                            new NativeStdinCommandRunner([$command]),
-                            true,
-                            $command
-                        );
-
-                        $mail = new OfficeProductionRecoveryMail(
-                            new OfficeMailPostfixTransportAdapter($transport)
-                        );
-
-                        $token = $reset->issue(
-                            (int)$account['operator_id']
-                        );
-
-                        $mail->send($account['email'], $token);
-                    }
+                    // Uniform queue admission. Account resolution, token issue
+                    // and delivery are exclusively worker-side.
+                    (new OfficeProductionRecoveryQueue($db))->enqueue($email);
                 }
             }
 

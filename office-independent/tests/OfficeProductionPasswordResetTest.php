@@ -20,10 +20,14 @@ namespace Brebo\Office\Intake {
 namespace {
 require_once __DIR__.'/../src/Intake/OfficeProductionPasswordReset.php';
 require_once __DIR__.'/../src/Intake/OfficeProductionRecoveryAddress.php';
+require_once __DIR__.'/../src/Intake/OfficeProductionRecoveryQueue.php';
+require_once __DIR__.'/../src/Intake/OfficeProductionRecoveryWorker.php';
 
 use Brebo\Office\Intake\OfficeProductionPasswordReset;
 use Brebo\Office\Intake\OfficeProductionPasswordResetHashProbe;
 use Brebo\Office\Intake\OfficeProductionRecoveryAddress;
+use Brebo\Office\Intake\OfficeProductionRecoveryQueue;
+use Brebo\Office\Intake\OfficeProductionRecoveryWorker;
 
 function check(bool $result, string $label): void {
     if (!$result) {
@@ -205,6 +209,48 @@ check(
     password_verify('NewPassword456!', $db->query('SELECT password_hash FROM office_operator_accounts WHERE id=1')->fetchColumn()),
     'Rejected reset leaves existing password unchanged'
 );
+
+// Uniform admission and worker-only disclosure, using fictitious accounts
+// and an in-memory delivery spy. No real mailer or production host is used.
+$queue = new OfficeProductionRecoveryQueue($db);
+$tokensBefore = $db->query('SELECT token_hash FROM office_production_password_resets')->fetchColumn();
+check($queue->enqueue(' Fixture@example.invalid '), 'Known request queued');
+check($queue->enqueue('unknown@example.invalid'), 'Unknown request queued identically');
+check($queue->enqueue('fixture@example.invalid'), 'Duplicate request accepted without another job');
+check(!$queue->enqueue('invalid'), 'Malformed request not queued');
+$storedHashes = $db->query('SELECT address_hash FROM office_production_recovery_requests ORDER BY address_hash')->fetchAll(PDO::FETCH_COLUMN);
+$expectedHashes = [hash('sha256','fixture@example.invalid'),hash('sha256','unknown@example.invalid')];
+sort($expectedHashes);
+check($storedHashes===$expectedHashes, 'Exactly two normalized digests, no raw email or duplicate job');
+check($db->query('SELECT token_hash FROM office_production_password_resets')->fetchColumn()===$tokensBefore,
+    'HTTP queue admission never creates or replaces a token');
+$sent = [];
+$worker = new OfficeProductionRecoveryWorker($queue,$addresses,$service,
+    static function(string $recipient,string $token) use (&$sent): void {
+        $sent[] = [$recipient,$token];
+    }
+);
+$outcomes = [$worker->processOne(),$worker->processOne()];
+sort($outcomes);
+check($outcomes===['DELIVERED','DISCARDED'], 'Worker alone resolves verified and unknown requests');
+check(count($sent)===1 && $sent[0][0]==='fixture@example.invalid'
+    && preg_match('/^[a-f0-9]{64}$/D',$sent[0][1])===1,
+    'Only verified fixture recipient delivered to fake adapter');
+check($worker->processOne()==='EMPTY', 'No replay after worker claim');
+check($queue->enqueue('fixture@example.invalid'), 'New request after claim');
+$db->exec('UPDATE office_production_recovery_requests SET expires_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 MINUTE)');
+check($worker->processOne()==='EMPTY' && count($sent)===1, 'Expired request never delivers');
+check($queue->enqueue('fixture@example.invalid'), 'New request after expiry cleanup');
+$db->exec('UPDATE office_operator_recovery_addresses SET verified_at=NULL WHERE operator_id=1');
+check($worker->processOne()==='DISCARDED' && count($sent)===1, 'Revoked verification discarded in worker');
+$db->exec('UPDATE office_operator_recovery_addresses SET verified_at=UTC_TIMESTAMP() WHERE operator_id=1');
+
+// Cap the disposable queue without any account lookup; test cleanup is fixture only.
+$insert = $db->prepare('INSERT INTO office_production_recovery_requests VALUES (?,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 10 MINUTE))');
+for ($i=0;$i<512;$i++) $insert->execute([hash('sha256','synthetic-capacity-'.$i)]);
+check(!$queue->enqueue('fixture@example.invalid'), 'Bounded queue rejects excess work');
+$db->exec('DELETE FROM office_production_recovery_requests');
+echo "PRODUCTION_RECOVERY_QUEUE_FIXTURE_PASS\n";
 
 echo "PRODUCTION_PASSWORD_RESET_TEST_PASS\n";
 }
