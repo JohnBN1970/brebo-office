@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Exercise only synthetic release metadata; never connect to any environment."""
 import copy
+import hashlib
 import importlib.util
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -17,6 +19,8 @@ spec.loader.exec_module(policy)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deployment"))
 from companycontrol_release_admission import (ReleaseAdmission, TrustedSigner,
                                               canonical, parse_service_config, strict_json, ROLES)
+from companycontrol_release_execution import ReleaseExecution, PHASES
+from companycontrol_release_adapter import ProductionAdapter
 
 
 class ReleasePolicyTest(unittest.TestCase):
@@ -294,6 +298,238 @@ class ReleaseAdmissionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.open_gate()
         Path(self.state.name).chmod(0o700)
+
+    def execution_proof(self, envelope, **changes):
+        manifest = envelope["manifest"]
+        payload = {
+            "type": "companycontrol.release-execution.v1",
+            "actor": self.signers["runtime_verifier"].actor,
+            "manifest_sha256": policy.digest(manifest),
+            "environment": "production",
+            "run_id": "123456789",
+            "run_commit": manifest["candidate"],
+            "ref": "refs/tags/" + manifest["tag"],
+            "approval_receipt_sha256": "7" * 64,
+            "observations": copy.deepcopy(envelope["runtime_verifier"]["payload"]["observations"]),
+        } | changes
+        return self.signed("runtime_verifier", payload)
+
+    def execution_rows(self):
+        with sqlite3.connect(Path(self.state.name) / "release-admission.sqlite3") as db:
+            return db.execute("SELECT state,phase FROM release_executions").fetchall()
+
+    def adapter(self, *, fail_at=None, crash_at=None, on_phase=None):
+        test = self
+        class FakeAdapter:
+            def __init__(self):
+                self.calls = []
+            def run_phase(self, phase, context):
+                # The only adapter in CI is a synthetic no-effects fixture.
+                self.calls.append(phase)
+                test.assertIn(("running", phase), test.execution_rows())
+                if on_phase:
+                    on_phase(phase, context)
+                if phase == crash_at:
+                    raise KeyboardInterrupt("fixture crash")
+                return phase != fail_at
+        return FakeAdapter()
+
+    def test_execution_requires_queued_request_and_fresh_protected_proof(self):
+        env = self.envelope()
+        adapter = self.adapter()
+        executor = ReleaseExecution(self.admission, adapter)
+        self.assertEqual(executor.execute(self.execution_proof(env))["reason"], "no-admitted-request")
+        self.assertEqual(self.admission.submit(env)["result"], "queued")
+        self.assertEqual(executor.execute(self.execution_proof(env, environment="sandbox"))["reason"],
+                         "execution-proof-invalid")
+        self.assertEqual(executor.execute(self.execution_proof(env, ref="refs/heads/develop"))["reason"],
+                         "release-identity-mismatch")
+        proof = self.execution_proof(env)
+        proof["payload"]["approval_receipt_sha256"] = "8" * 64
+        self.assertEqual(executor.execute(proof)["reason"], "execution-proof-invalid")
+        self.now += 301
+        self.assertEqual(executor.execute(self.execution_proof(env))["reason"], "runtime-evidence-stale")
+        self.assertEqual(adapter.calls, [])
+        self.assertEqual(self.execution_rows(), [])
+
+    def test_execution_records_phases_and_releases_slot_only_after_success(self):
+        env = self.envelope()
+        self.assertEqual(self.admission.submit(env)["result"], "queued")
+        proof = self.execution_proof(env)
+        adapter = self.adapter()
+        executor = ReleaseExecution(self.admission, adapter)
+        result = executor.execute(proof)
+        self.assertEqual(result["result"], "succeeded")
+        self.assertEqual(adapter.calls, list(PHASES))
+        self.assertEqual(self.execution_rows(), [("succeeded", "completed")])
+        self.assertEqual(ReleaseExecution(self.open_gate(), adapter).execute(proof)["reason"],
+                         "execution-already-recorded")
+        self.assertEqual(self.open_gate().submit(self.envelope(alternate=True))["result"], "queued")
+
+    def test_execution_failure_blocks_and_does_not_retry_or_activate(self):
+        env = self.envelope()
+        self.assertEqual(self.admission.submit(env)["result"], "queued")
+        proof = self.execution_proof(env)
+        adapter = self.adapter(fail_at="apply_reviewed_migration_plan")
+        result = ReleaseExecution(self.admission, adapter).execute(proof)
+        self.assertEqual(result["result"], "blocked-recovery-required")
+        self.assertNotIn("activate_exact_artifact", adapter.calls)
+        self.assertEqual(self.execution_rows(), [("blocked-recovery-required", "apply_reviewed_migration_plan")])
+        self.assertEqual(ReleaseExecution(self.open_gate(), adapter).execute(proof)["reason"],
+                         "execution-already-recorded")
+        self.assert_blocked(self.open_gate().submit(self.envelope(alternate=True)), "release-slot-unavailable")
+
+    def test_crash_leaves_durable_in_progress_blocker(self):
+        env = self.envelope()
+        self.assertEqual(self.admission.submit(env)["result"], "queued")
+        proof = self.execution_proof(env)
+        adapter = self.adapter(crash_at="activate_exact_artifact")
+        with self.assertRaises(KeyboardInterrupt):
+            ReleaseExecution(self.admission, adapter).execute(proof)
+        self.assertEqual(self.execution_rows(), [("running", "activate_exact_artifact")])
+        self.assertEqual(ReleaseExecution(self.open_gate(), adapter).execute(proof)["reason"],
+                         "execution-already-recorded")
+        self.assert_blocked(self.open_gate().submit(self.envelope(alternate=True)), "release-slot-unavailable")
+
+    def test_expired_evidence_before_migration_blocks(self):
+        env = self.envelope()
+        self.assertEqual(self.admission.submit(env)["result"], "queued")
+        proof = self.execution_proof(env)
+        def expire(phase, context):
+            if phase == "verify_restore_point":
+                self.now += 301
+        adapter = self.adapter(on_phase=expire)
+        result = ReleaseExecution(self.admission, adapter).execute(proof)
+        self.assertEqual(result["result"], "blocked-recovery-required")
+        self.assertNotIn("apply_reviewed_migration_plan", adapter.calls)
+        self.assertNotIn("activate_exact_artifact", adapter.calls)
+
+    def fixed_adapter_fixture(self, response_valid=True):
+        root = Path(self.state.name)
+        staging = root / "staging"
+        staging.mkdir(mode=0o700)
+        helpers = root / "helpers"
+        helpers.mkdir(mode=0o700)
+        # Fictitious local fixture helper; no deploy commands, network or writes.
+        helper = helpers / "fixture-phase-helper"
+        code = """#!/usr/bin/python3
+import json, sys
+r = json.load(sys.stdin)
+assert sys.argv[1:] == ["--phase", r["phase"]]
+assert r["authorization"]["payload"] == r["execution"]
+assert r["admission"]["manifest"] == r["manifest"]
+assert len(r["authorization"]["signature"]) == 128
+print(json.dumps({"result": %s, "phase":r["phase"], "manifest_sha256":r["execution"]["manifest_sha256"], "run_id":r["execution"]["run_id"]}))
+""" % repr("verified" if response_valid else "unverified")
+        helper.write_text(code, encoding="utf-8")
+        helper.chmod(0o700)
+        stage_files = {"artifact.bin": b"synthetic immutable artifact",
+                       "acceptance.json": b'{"fixture":true}'}
+        stage_files.update({f"components/{name}.bin": name.encode() for name in policy.COMPONENTS})
+        stage_files.update({f"plans/{name}.json": name.encode() for name in
+                            ("migrations", "configuration", "compatibility", "backup", "rollback")})
+        hashes = {p: hashlib.sha256(data).hexdigest() for p, data in stage_files.items()}
+        self.manifest["artifact_sha256"] = hashes["artifact.bin"]
+        self.manifest["acceptance_sha256"] = hashes["acceptance.json"]
+        self.manifest["components"] = {name: hashes[f"components/{name}.bin"] for name in policy.COMPONENTS}
+        self.manifest["plans"] = {name: hashes[f"plans/{name}.json"] for name in
+                                  ("migrations", "configuration", "compatibility", "backup", "rollback")}
+        for key in ("artifact_sha256", "acceptance_sha256", "components"):
+            self.observed[key] = copy.deepcopy(self.manifest[key])
+        env = self.envelope()
+        stage = staging / policy.digest(env["manifest"])
+        stage.mkdir(mode=0o700)
+        (stage / "components").mkdir(mode=0o700)
+        (stage / "plans").mkdir(mode=0o700)
+        for name, data in stage_files.items():
+            path = stage / name
+            path.write_bytes(data)
+            path.chmod(0o600)
+        adapter = ProductionAdapter(staging, helper, hashlib.sha256(helper.read_bytes()).hexdigest(),
+                                    5, owner_uid=os.geteuid())
+        return env, adapter, stage, helper
+
+    def test_fixed_adapter_verifies_artifact_and_invokes_only_pinned_fixture_helper(self):
+        env, adapter, _, _ = self.fixed_adapter_fixture()
+        self.assertEqual(self.admission.submit(env)["result"], "queued")
+        result = ReleaseExecution(self.admission, adapter).execute(self.execution_proof(env))
+        self.assertEqual(result["result"], "succeeded")
+        self.assertEqual(result["completed_phases"], len(PHASES))
+
+    def test_fixed_adapter_rejects_changed_artifact_before_helper(self):
+        env, adapter, stage, _ = self.fixed_adapter_fixture()
+        (stage / "artifact.bin").write_bytes(b"tampered")
+        self.assertEqual(self.admission.submit(env)["result"], "queued")
+        result = ReleaseExecution(self.admission, adapter).execute(self.execution_proof(env))
+        self.assertEqual(result["result"], "blocked-recovery-required")
+        self.assertEqual(result["completed_phases"], 0)
+
+    def test_fixed_adapter_rejects_changed_plan_and_symlink(self):
+        env, adapter, stage, _ = self.fixed_adapter_fixture()
+        proof = self.execution_proof(env)
+        context = {"manifest": env["manifest"], "execution": proof["payload"],
+                   "authorization": proof, "admission": env}
+        plan = stage / "plans" / "rollback.json"
+        original = plan.read_bytes()
+        plan.write_bytes(b"changed")
+        self.assertIs(adapter.run_phase(PHASES[0], context), False)
+        plan.write_bytes(original)
+        other = stage / "duplicate-plan.json"
+        other.write_bytes(original)
+        other.chmod(0o600)
+        plan.unlink()
+        plan.symlink_to(other)
+        self.assertIs(adapter.run_phase(PHASES[0], context), False)
+
+    def test_fixed_adapter_rejects_changed_helper_or_unverified_receipt(self):
+        env, adapter, _, helper = self.fixed_adapter_fixture(response_valid=False)
+        self.assertEqual(self.admission.submit(env)["result"], "queued")
+        result = ReleaseExecution(self.admission, adapter).execute(self.execution_proof(env))
+        self.assertEqual(result["result"], "blocked-recovery-required")
+        self.assertEqual(result["completed_phases"], 0)
+        helper.write_text("#!/usr/bin/python3\nprint('changed')\n", encoding="utf-8")
+        proof = self.execution_proof(env)
+        self.assertIs(adapter.run_phase(PHASES[0], {"manifest":env["manifest"],
+            "execution":proof["payload"], "authorization":proof, "admission":env}), False)
+
+
+    def test_expired_evidence_before_activation_blocks(self):
+        env = self.envelope()
+        self.assertEqual(self.admission.submit(env)["result"], "queued")
+        proof = self.execution_proof(env)
+        def expire(phase, context):
+            if phase == "apply_reviewed_migration_plan":
+                self.now += 3601
+        adapter = self.adapter(on_phase=expire)
+        result = ReleaseExecution(self.admission, adapter).execute(proof)
+        self.assertEqual(result["result"], "blocked-recovery-required")
+        self.assertEqual(result["completed_phases"], 4)
+        self.assertFalse(result["release_completed"])
+        self.assertIn("apply_reviewed_migration_plan", adapter.calls)
+        self.assertNotIn("activate_exact_artifact", adapter.calls)
+        self.assertNotIn("verify_health_and_acceptance", adapter.calls)
+        self.assertEqual(self.execution_rows(), [("blocked-recovery-required", "activate_exact_artifact")])
+        self.assertEqual(ReleaseExecution(self.open_gate(), adapter).execute(proof)["reason"],
+                         "execution-already-recorded")
+        # A newly signed, fresh request must still be blocked by the durable recovery state.
+        self.observed["observed_at"] = self.now - 1
+        self.assert_blocked(self.open_gate().submit(self.envelope(alternate=True)), "release-slot-unavailable")
+
+    def test_expired_approval_before_activation_blocks_with_fresh_observations(self):
+        env = self.envelope()
+        role = "independent_approver"
+        payload = env[role]["payload"] | {"approved_at": self.now - 3599}
+        env[role] = self.signed(role, payload)
+        self.assertEqual(self.admission.submit(env)["result"], "queued")
+        proof = self.execution_proof(env)
+        def expire(phase, context):
+            if phase == "apply_reviewed_migration_plan":
+                self.now += 2
+        adapter = self.adapter(on_phase=expire)
+        result = ReleaseExecution(self.admission, adapter).execute(proof)
+        self.assertEqual(result["result"], "blocked-recovery-required")
+        self.assertNotIn("activate_exact_artifact", adapter.calls)
+        self.assertEqual(self.execution_rows(), [("blocked-recovery-required", "activate_exact_artifact")])
 
 
 if __name__ == "__main__":

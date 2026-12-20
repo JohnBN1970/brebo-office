@@ -78,6 +78,7 @@ final class GlassPriceResolver {
     return [
       'priced' => TRUE,
       'unit_cost' => (float) $row['net_price'],
+      'unit_cost_decimal' => (string) $row['net_price'],
       'source_ref' => sprintf('article:%d:supplier_article:%d:price:%d:catalog:%d', (int) $row['id'], (int) $row['supplier_article_id'], (int) $row['price_id'], (int) $row['catalog_import_id']),
       'source_date' => (string) $row['valid_from'],
       'confidence' => 'A',

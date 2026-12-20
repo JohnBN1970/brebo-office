@@ -19,6 +19,7 @@ if (getenv('OFFICE_BASE_PATH')!=='/office-test'
     || getenv('OFFICE_TEST_CRM_ENABLED')!=='enabled'
     || getenv('OFFICE_CRM_AUTH_MODE')!=='session_only'
     || (!$collaborationEnabled&&(getenv('OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED')!=='enabled'||getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')!=='enabled'))) $deny(404);
+$sheetCuttingSubmission=null;$profileCuttingSubmission=null;
 $orderedTailRows=[];$orderedTailPreview=null;$orderedTailError='';$orderedTailSaved=false;
 $conflict='';$actionError='';$writeAuthorized=false;$recipeGroups=[];$commercial=null;$materialSource=null;$catalog=null;$materialRows=[];$materialQuery='';$materialWarning='';
 $method=$_SERVER['REQUEST_METHOD']??'';
@@ -277,6 +278,14 @@ try {
                 $_POST['geometry_proposal_hash'],$_POST['expected_revision'],$rights,$documentTakeoff);
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&edit_line_id='.rawurlencode($_POST['line_id']),true,303);exit;
         }
+        if($action==='preview_sheet_cutting'){
+            if(!$collaborationEnabled||!is_array($_POST['sheet_cutting']??null))$deny(400,'SHEET_CUTTING_INPUT');
+            $sheetCuttingSubmission=$_POST['sheet_cutting'];
+        }
+        if($action==='preview_profile_cutting'){
+            if(!$collaborationEnabled||!is_array($_POST['profile_cutting']??null))$deny(400,'PROFILE_CUTTING_INPUT');
+            $profileCuttingSubmission=$_POST['profile_cutting'];
+        }
         if($action==='preview_ordered_tail'){
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcCommercialRepository.php';
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcOrderedTailInput.php';
@@ -314,7 +323,7 @@ try {
                 }
             }catch(DomainException $e){$orderedTailError=$e->getMessage();http_response_code(422);}
         }
-        if(!in_array($action,['quantity_control','review_recipe_dwellings','review_recipe_geometry','preview_ordered_tail'],true)){
+        if(!in_array($action,['quantity_control','review_recipe_dwellings','review_recipe_geometry','preview_ordered_tail','preview_sheet_cutting','preview_profile_cutting'],true)){
         if($action==='move_calc_block'){
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcBlockOrderService.php';
             $headingId=$_POST['heading_id']??'';$blockKey=$_POST['block_key']??'';$beforeKey=$_POST['before_block_key']??'';
@@ -360,6 +369,10 @@ try {
             if(!is_array($_POST['package']??null))throw new DomainException('Het woningtypepakket ontbreekt.');
             $result=$repo->applyApprovedHousingPackage($draft,$actor,$_POST['package'],$rights,(string)($_POST['expected_revision']??''),$materialSource);
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&recipe_id='.rawurlencode($result['instances'][0]).'#calc-recipes',true,303);exit;
+        }
+        if ($action==='apply_glass_position') {
+            $repo->applyGlassPosition($draft,$actor,$_POST,$rights,(string)($_POST['expected_revision']??''),$materialSource);
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'#calc-recipes',true,303);exit;
         }
         if ($action==='save_building_recipe') {
             $recipeId=$repo->saveBuildingRecipe($draft,$actor,(int)($_POST['element_id']??0),(int)($_POST['element_revision']??0),$_POST,$rights,(string)($_POST['expected_revision']??''),$materialSource);
@@ -1088,9 +1101,12 @@ require __DIR__.'/office-calc-crm-heading-panel.php';
 require __DIR__.'/office-calc-block-order-panel.php';
 echo '</div><div id="panel-sources" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-sources" hidden>';
 require __DIR__.'/office-calc-document-panel.php';
+require __DIR__.'/office-calc-glass-panel.php';
 require __DIR__.'/office-calc-ai-panel.php';
 echo '</div><div id="panel-recipes" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-recipes" hidden>';
 require __DIR__.'/office-calc-crm-recipe-panel.php';
+if($collaborationEnabled)require __DIR__.'/office-calc-sheet-cutting-panel.php';
+if($collaborationEnabled)require __DIR__.'/office-calc-profile-cutting-panel.php';
 require __DIR__.'/office-calc-cutting-preview-panel.php';
 echo '</div><div id="panel-data" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-data"><div id="calc-data" class="sheet-label">Data · Calculatieregels</div>';
 // Keep the quantity control computation in its original sequence, but render its output in the source panel.
