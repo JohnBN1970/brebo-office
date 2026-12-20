@@ -97,7 +97,7 @@ final class OfficeMailFreshSchema
         $columns=[];
         foreach($read("SELECT TABLE_NAME AS table_name,COLUMN_NAME AS column_name,DATA_TYPE AS data_type,
             COLUMN_TYPE AS column_type,IS_NULLABLE AS nullable,CHARACTER_MAXIMUM_LENGTH AS char_length,
-            COLUMN_DEFAULT AS default_value,CHARACTER_SET_NAME AS charset,COLLATION_NAME AS collation
+            COLUMN_DEFAULT AS default_value,CHARACTER_SET_NAME AS charset,COLLATION_NAME AS collation,EXTRA AS extra
             FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($names)") as $row)
             $columns[$row['table_name']][$row['column_name']]=$row;
         $indexes=[];
@@ -125,6 +125,8 @@ final class OfficeMailFreshSchema
                     $actual=$columns[$table][$m[1]]??null;
                     if(!is_array($actual)||$actual['data_type']!==strtolower($m[2])
                         ||$actual['nullable']!==(str_contains($m[3],'NOT NULL')?'NO':'YES'))
+                        return 'CORE_COLUMN_MISMATCH';
+                    if(str_contains($m[3],'AUTO_INCREMENT')!==in_array('auto_increment',preg_split('/\s+/',strtolower((string)$actual['extra'])),true))
                         return 'CORE_COLUMN_MISMATCH';
                     if(in_array($m[2],['VARCHAR','CHAR'],true)) {
                         if(!preg_match('/^\((\d+)\)/',$m[3],$length)

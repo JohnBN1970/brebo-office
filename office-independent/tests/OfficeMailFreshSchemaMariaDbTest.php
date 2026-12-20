@@ -26,6 +26,10 @@ $assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_SCHEMA_NOT_COMPLE
 foreach(array_slice($parts,1) as $sql)$db->exec($sql);
 $assert(OfficeMailFreshSchema::preflight($db)==='EXISTING_REQUIRES_VERIFY','Existing schema accepted as fresh');
 $assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_SCHEMA_VERIFIED','Fresh core rejected');
+$db->exec("ALTER TABLE office_mail_board_moves MODIFY id BIGINT UNSIGNED NOT NULL");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_COLUMN_MISMATCH','Missing auto-increment accepted');
+$db->exec("ALTER TABLE office_mail_board_moves MODIFY id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_SCHEMA_VERIFIED','Restored auto-increment rejected');
 $db->exec("ALTER TABLE office_mail_mailboxes ALTER COLUMN active SET DEFAULT 1");
 $assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_ACTIVATION_DEFAULT_MISMATCH','Unsafe activation accepted');
 $db->exec("ALTER TABLE office_mail_mailboxes ALTER COLUMN active SET DEFAULT 0");
