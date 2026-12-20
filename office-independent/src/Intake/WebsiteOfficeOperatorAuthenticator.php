@@ -12,10 +12,12 @@ final class WebsiteOfficeOperatorAuthenticator {
     if($username===''||$password==='')return null;
     $q=$this->db->prepare('SELECT id,password_hash FROM office_operator_accounts WHERE username=? AND active=1 LIMIT 1');
     $q->execute([$username]);$account=$q->fetch(PDO::FETCH_ASSOC);
-    $stored=is_array($account)&&is_string($account['password_hash']??null)
-      ? $account['password_hash'] : self::DUMMY_PASSWORD_HASH;
+    $hasStoredPasswordHash=is_array($account)
+      && is_string($account['password_hash']??null)
+      && $account['password_hash']!=='';
+    $stored=$hasStoredPasswordHash ? $account['password_hash'] : self::DUMMY_PASSWORD_HASH;
     $verified=password_verify($password,$stored);
-    if(!is_array($account)||!$verified)return null;
+    if(!is_array($account)||!$hasStoredPasswordHash||!$verified)return null;
     return (string)$account['id'];
   }
 }

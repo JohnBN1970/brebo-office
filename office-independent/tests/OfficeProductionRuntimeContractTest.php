@@ -124,9 +124,10 @@ try {
     $authenticator = file_get_contents(__DIR__.'/../src/Intake/WebsiteOfficeOperatorAuthenticator.php');
     verify(is_string($authenticator)
         && str_contains($authenticator, 'DUMMY_PASSWORD_HASH')
+        && str_contains($authenticator, '$hasStoredPasswordHash')
         && str_contains($authenticator, '$verified=password_verify($password,$stored);')
-        && strpos($authenticator, '$verified=password_verify') < strpos($authenticator, 'if(!is_array($account)||!$verified)'),
-        'Unknown and known login attempts perform the same password verification');
+        && strpos($authenticator, '$verified=password_verify') < strpos($authenticator, 'if(!is_array($account)||!$hasStoredPasswordHash||!$verified)'),
+        'Unknown, missing-hash and known login attempts verify once; missing hashes are never accepted');
 
     $recovery = file_get_contents(__DIR__.'/../public/office-password-reset.php');
     verify(is_string($recovery)
