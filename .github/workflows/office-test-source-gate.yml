@@ -26,6 +26,7 @@ jobs:
           php -l office-independent/public/office-buildings.php
           php -l scripts/deployment/office_test_building_model_migration.php
           php office-independent/tests/OfficeBuildingModelTest.php
+          php -l office-independent/tests/OfficeBuildingModelMariaDbTest.php
           node --check office-independent/resources/office-building-model.js
           node office-independent/tests/OfficeBuildingModelTest.cjs
 
