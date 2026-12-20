@@ -38,6 +38,10 @@ final class OfficeProductionRecoveryQueue
             return false;
         }
         try {
+            // Remove expired jobs under the same admission lock, before
+            // capacity and deduplication. A fresh request must not be silently
+            // absorbed into an expired duplicate while the worker is delayed.
+            $this->db->exec('DELETE FROM office_production_recovery_requests WHERE expires_at<=UTC_TIMESTAMP()');
             if ((int)$this->db->query('SELECT COUNT(*) FROM office_production_recovery_requests')->fetchColumn() >= self::MAX_PENDING) {
                 return false;
             }

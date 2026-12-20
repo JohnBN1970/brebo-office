@@ -245,6 +245,22 @@ $db->exec('UPDATE office_operator_recovery_addresses SET verified_at=NULL WHERE 
 check($worker->processOne()==='DISCARDED' && count($sent)===1, 'Revoked verification discarded in worker');
 $db->exec('UPDATE office_operator_recovery_addresses SET verified_at=UTC_TIMESTAMP() WHERE operator_id=1');
 
+// An expired duplicate must be replaced even when no worker has run cleanup.
+check($queue->enqueue('fixture@example.invalid'), 'Queue request before worker delay');
+$db->exec('UPDATE office_production_recovery_requests SET expires_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 MINUTE)');
+check($queue->enqueue('fixture@example.invalid'), 'Fresh retry replaces expired duplicate before worker cleanup');
+check((int)$db->query('SELECT COUNT(*) FROM office_production_recovery_requests WHERE expires_at>UTC_TIMESTAMP()')->fetchColumn()===1,
+    'Refreshed request has fresh expiry');
+check($worker->processOne()==='DELIVERED' && count($sent)===2,
+    'Fresh retry really reaches fixture delivery');
+check($queue->enqueue('fixture@example.invalid'), 'Live request queued');
+$db->exec('UPDATE office_production_recovery_requests SET expires_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 MINUTE)');
+$liveExpiry=$db->query('SELECT expires_at FROM office_production_recovery_requests')->fetchColumn();
+check($queue->enqueue('fixture@example.invalid') &&
+    $db->query('SELECT expires_at FROM office_production_recovery_requests')->fetchColumn()===$liveExpiry,
+    'Live duplicate does not extend expiry');
+check($worker->processOne()==='DELIVERED' && count($sent)===3, 'Live duplicate still delivered exactly once');
+
 // Cap the disposable queue without any account lookup; test cleanup is fixture only.
 $insert = $db->prepare('INSERT INTO office_production_recovery_requests VALUES (?,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 10 MINUTE))');
 for ($i=0;$i<512;$i++) $insert->execute([hash('sha256','synthetic-capacity-'.$i)]);
