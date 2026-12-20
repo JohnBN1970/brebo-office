@@ -340,6 +340,41 @@ check($firstThrottle->lockAndCheck($fixtureAccount,$fixtureIp,$now),
 $db->rollBack();
 echo "LOGIN_ADMISSION_LOCK_FIXTURE_PASS\n";
 
+// Recovery consumes its budget in a short committed transaction before queue
+// admission or token redemption. Only disposable database rows are used.
+$recoveryIdentity = 'password-reset-ip:fixture-reservation';
+$recoveryHash = hash('sha256',$recoveryIdentity);
+$seed = $db->prepare('INSERT INTO office_login_attempts (identity_hash,failures,window_started_at) VALUES (?,4,?)');
+$seed->execute([$recoveryHash,gmdate('Y-m-d H:i:s',$now)]);
+$db->beginTransaction();
+$held = $db->prepare('SELECT failures FROM office_login_attempts WHERE identity_hash=? FOR UPDATE');
+$held->execute([$recoveryHash]);
+check((int)$held->fetchColumn()===4,'Recovery fixture initially has one remaining reservation');
+$held->closeCursor();
+$blocked = false;
+try {
+    $secondThrottle->reserveAttempt($recoveryIdentity,$now);
+} catch (PDOException $error) {
+    $blocked = (int)($error->errorInfo[1] ?? 0) === 1205;
+}
+check($blocked && !$other->inTransaction(),'Recovery reservation respects independent database lock and rolls back');
+$db->commit();
+check($firstThrottle->reserveAttempt($recoveryIdentity,$now),'Last available recovery reservation committed');
+check(!$secondThrottle->reserveAttempt($recoveryIdentity,$now),'Independent session denied after committed recovery limit');
+$count = $db->prepare('SELECT failures FROM office_login_attempts WHERE identity_hash=?');
+$count->execute([$recoveryHash]);
+check((int)$count->fetchColumn()===5,'Denied recovery does not alter exhausted count');
+$count->closeCursor();
+$resetWindow = $db->prepare('UPDATE office_login_attempts SET window_started_at=? WHERE identity_hash=?');
+$resetWindow->execute([gmdate('Y-m-d H:i:s',$now-901),$recoveryHash]);
+check($secondThrottle->reserveAttempt($recoveryIdentity,$now),'Expired recovery window permits new reservation');
+$count->execute([$recoveryHash]);
+check((int)$count->fetchColumn()===1,'Expired recovery reservation starts a fresh count');
+$count->closeCursor();
+$emailBudget = 'password-reset-email:fixture@example.invalid';
+check($firstThrottle->reserveAttempt($emailBudget,$now),'Separate fixture recovery address budget committed');
+echo "RECOVERY_ADMISSION_RESERVATION_FIXTURE_PASS\n";
+
 echo "PRODUCTION_PASSWORD_RESET_TEST_PASS\n";
 }
 

@@ -10,10 +10,35 @@ final class WebsiteOfficeLoginThrottle {
    * Stable ordering avoids account/IP lock inversions across concurrent requests.
    */
   public function lockAndCheck(string $identity,string $ipIdentity,int $now): bool {
+    return $this->lockIdentitiesAndCheck([$identity,$ipIdentity],$now);
+  }
+  /**
+   * Reserve and commit one attempt before recovery admission or redemption.
+   * Own the short transaction so nested queue/reset transactions remain separate.
+   */
+  public function reserveAttempt(string $identity,int $now): bool {
+    if ($this->db->inTransaction()) {
+      throw new \LogicException('Attempt reservation must own its transaction');
+    }
+    $this->db->beginTransaction();
+    try {
+      if (!$this->lockIdentitiesAndCheck([$identity],$now)) {
+        $this->db->rollBack();
+        return false;
+      }
+      $this->failed($identity,$now);
+      $this->db->commit();
+      return true;
+    } catch (\Throwable $error) {
+      if ($this->db->inTransaction()) $this->db->rollBack();
+      throw $error;
+    }
+  }
+  private function lockIdentitiesAndCheck(array $identities,int $now): bool {
     if (!$this->db->inTransaction()) {
       throw new \LogicException('Login admission requires a transaction');
     }
-    $hashes=[hash('sha256',$identity),hash('sha256',$ipIdentity)];
+    $hashes=array_unique(array_map(static fn(string $identity): string => hash('sha256',$identity),$identities));
     sort($hashes,SORT_STRING);
     $insert=$this->db->prepare('INSERT INTO office_login_attempts (identity_hash,failures,window_started_at) VALUES (?,0,?) ON DUPLICATE KEY UPDATE identity_hash=identity_hash');
     $lock=$this->db->prepare('SELECT failures,window_started_at FROM office_login_attempts WHERE identity_hash=? FOR UPDATE');

@@ -93,12 +93,10 @@ if ($method === 'POST') {
         $identity = 'password-reset-ip:'
             . ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
 
-        if (!$throttle->allowed($identity, time())) {
+        if (!$throttle->reserveAttempt($identity, time())) {
             http_response_code(429);
             exit('Probeer het later opnieuw.');
         }
-
-        $throttle->failed($identity, time());
 
         if ($recover) {
             $reset = new OfficeProductionPasswordReset($db);
@@ -125,9 +123,7 @@ if ($method === 'POST') {
                 $emailIdentity = 'password-reset-email:'
                     . strtolower(trim($email));
 
-                if ($throttle->allowed($emailIdentity, time())) {
-                    $throttle->failed($emailIdentity, time());
-
+                if ($throttle->reserveAttempt($emailIdentity, time())) {
                     // Uniform queue admission. Account resolution, token issue
                     // and delivery are exclusively worker-side.
                     (new OfficeProductionRecoveryQueue($db))->enqueue($email);
