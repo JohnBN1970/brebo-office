@@ -159,9 +159,10 @@ echo '<!doctype html><html lang="nl"><head>';
 echo '<meta charset="utf-8">';
 echo '<meta name="viewport" content="width=device-width, initial-scale=1">';
 echo '<title>CompanyControl - Wachtwoordherstel</title>';
+echo '<link rel="stylesheet" href="/office/assets/office-theme.css">';
 echo '<link rel="stylesheet" href="/office/assets/office-navigation.css">';
 echo '<link rel="stylesheet" href="/office/assets/office-forms.css">';
-echo '</head><body><main class="office-login-card">';
+echo '</head><body class="office-login-page"><main class="office-login-card">';
 echo '<h1>CompanyControl</h1>';
 
 if ($message !== '') {

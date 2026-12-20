@@ -164,6 +164,11 @@ try {
         && !str_contains($recovery,'->send(')
         && !str_contains($recovery,'sendmail'),
         'Public recovery initiation is queue-only and separately gated');
+    verify(str_contains($recovery, 'href="/office/assets/office-theme.css"')
+        && str_contains($recovery, 'href="/office/assets/office-navigation.css"')
+        && str_contains($recovery, 'href="/office/assets/office-forms.css"')
+        && str_contains($recovery, '<body class="office-login-page"><main class="office-login-card">'),
+        'Both recovery views use the shared responsive login layout and central stylesheets');
 } finally {
     if (is_file($marker) || is_link($marker)) unlink($marker);
     if (is_file($wrongMarker)) unlink($wrongMarker);
