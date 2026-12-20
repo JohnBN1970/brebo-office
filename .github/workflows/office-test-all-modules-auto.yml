@@ -932,12 +932,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          deploy_output="$(npx wrangler deploy --config wrangler.accounting-acceptance.jsonc \
+          echo "CLOUDFLARE_AUTH_CHECK_START"
+          if ! npx wrangler whoami >/tmp/accounting-wrangler-whoami.log 2>&1; then
+            cat /tmp/accounting-wrangler-whoami.log
+            echo "::error::Cloudflare authentication failed. Check CLOUDFLARE_ACCOUNTING_ACCEPTANCE_API_TOKEN and its Workers Scripts:Edit permission."
+            exit 4
+          fi
+          echo "CLOUDFLARE_AUTH_CHECK_PASS"
+          echo "CLOUDFLARE_WORKER_DEPLOY_START"
+          if npx wrangler deploy --config wrangler.accounting-acceptance.jsonc \
             --var "MONEYBIRD_ADMINISTRATION_ID:$MONEYBIRD_ADMINISTRATION_ID" \
-            --var "MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED:enabled" 2>&1)"
-          printf '%s\n' "$deploy_output"
+            --var "MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED:enabled" >/tmp/accounting-wrangler-deploy.log 2>&1; then
+            cat /tmp/accounting-wrangler-deploy.log
+          else
+            cat /tmp/accounting-wrangler-deploy.log
+            echo "::error::Cloudflare rejected the isolated acceptance Worker deployment. See the Wrangler diagnostic immediately above."
+            exit 5
+          fi
+          deploy_output="$(cat /tmp/accounting-wrangler-deploy.log)"
           worker_url="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' <<< "$deploy_output" | head -n 1)"
-          [[ -n "$worker_url" ]] || { echo "::error::Wrangler did not return a workers.dev URL."; exit 3; }
+          [[ -n "$worker_url" ]] || { echo "::error::Wrangler completed without returning a workers.dev URL."; exit 3; }
           printf '%s' "$MONEYBIRD_ACCESS_TOKEN" | npx wrangler secret put MONEYBIRD_ACCESS_TOKEN --config wrangler.accounting-acceptance.jsonc
           printf '%s' "$BREBO_SHARED_SECRET" | npx wrangler secret put BREBO_SHARED_SECRET --config wrangler.accounting-acceptance.jsonc
           echo "worker_url=$worker_url" >> "$GITHUB_OUTPUT"
