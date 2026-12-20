@@ -91,6 +91,11 @@ final class OfficeCalcGlassHandoff
         return bcadd($v,'0',4);
     }
 
+    public static function materialQuantity(array $position):string
+    {
+        return bcmul($position['area_total_m2'],$position['norms']['material_waste_factor']['value'],4);
+    }
+
     /** Verify native price identity, not merely a coincidentally equal numeric ID. */
     public static function matchesPrice(array $p,array $selected): bool
     {

@@ -3,8 +3,10 @@ declare(strict_types=1);
 // Included only inside the authenticated workbench, never as a public route.
 if (!isset($repo,$draft,$actor,$rights,$h,$csrf,$expectedRevision,$workbenchUrl)) return;
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcGlassHandoff.php';
+require_once dirname(__DIR__).'/src/Calculation/OfficeGlassSupplierKnowledge.php';
 echo '<section id="calc-glass-source" class="panel"><h3>Glasmodule</h3>';
 echo '<p>Neem technisch vrijgegeven glasposities over in de werkbegroting. Maten, glastype, materiaalbron en normtijden blijven aan de glasstaat gekoppeld.</p>';
+echo \Brebo\Office\Calculation\OfficeGlassSupplierKnowledge::render();
 try {
     $glassBatch=\Brebo\Office\Calculation\OfficeCalcGlassHandoff::forDraft($actor,$draft,$collaboration??null);
     if($glassBatch===null||!$repo::linkedRecipesAvailable()){
@@ -19,9 +21,10 @@ try {
         $needsMaterial=$position['scope']!=='install';$needsLabor=$position['scope']!=='supply';
         $options=[];
         if($needsMaterial&&$catalog!==null&&$materialSource!==null){
-            foreach($catalog->search($position['price']['supplier_article_no'],null,$glassBatch['price_date'],0,true) as $candidate){
+            $priceQuantity=\Brebo\Office\Calculation\OfficeCalcGlassHandoff::materialQuantity($position);
+            foreach($catalog->search($position['price']['supplier_article_no'],null,$glassBatch['price_date'],0,true,$priceQuantity) as $candidate){
                 try{
-                    $choice=$materialSource->choose((string)$actor,(int)$candidate['supplier_article_id'],(int)$candidate['price_id'],$glassBatch['price_date']);
+                    $choice=$materialSource->choose((string)$actor,(int)$candidate['supplier_article_id'],(int)$candidate['price_id'],$glassBatch['price_date'],$priceQuantity);
                     if(\Brebo\Office\Calculation\OfficeCalcGlassHandoff::matchesPrice($position,$choice))$options[]=$candidate;
                 }catch(DomainException){continue;}
             }
@@ -29,6 +32,9 @@ try {
         echo '<article class="calc-recipe-template"><h4>'.$h($position['position_code'].' · '.$position['composition']).'</h4><p>'.$h((string)$position['quantity'].' st × '.$position['width_mm'].' × '.$position['height_mm'].' mm · '.$position['area_total_m2'].' m² · '.$scopeLabels[$position['scope']]).'</p>';
         echo '<p class="muted">Glasproduct '.$h($position['product_code']).' · bouwdeel #'.(int)$position['target_element_id'].' · bronrevisie '.$h(substr($position['approval_checksum'],0,12)).'</p>';
         if($needsMaterial)echo '<p>Materiaalbron: '.$h($position['price']['supplier'].' · '.$position['price']['supplier_article_no'].' · € '.$position['price']['net_price'].'/m²').'</p>';
+        if($needsMaterial&&\Brebo\Office\Calculation\OfficeGlassSupplierKnowledge::appliesTo($position['price']['supplier'])){
+            echo '<p class="calc-alert">Vandaglas: de geselecteerde bronprijs betreft alleen materiaal. Controleer actuele modeltoeslag, minimum berekeningsoppervlak, transport en verpakking afzonderlijk op orderniveau. De historische toeslagen worden niet automatisch bijgeteld.</p>';
+        }
         if($prior!==null&&$prior['position']===$position&&$prior['price_date']===$glassBatch['price_date']){
             echo '<p role="status">Deze bronversie is al overgenomen. Bestaande regels blijven behouden.</p></article>';continue;
         }

@@ -681,7 +681,7 @@ final class OfficeCalcCrmDraftLineRepository
             $choice=$request['material_choice']??null;
             if($materials===null||!is_string($choice)||!preg_match('/^([1-9][0-9]*):([1-9][0-9]*)$/D',$choice,$m))
                 throw new DomainException('Kies een overeenkomende actuele glasprijs.');
-            $selected=$materials->choose((string)$actor,(int)$m[1],(int)$m[2],$batch['price_date']);
+            $selected=$materials->choose((string)$actor,(int)$m[1],(int)$m[2],$batch['price_date'],OfficeCalcGlassHandoff::materialQuantity($position));
         }
         $rate=is_string($request['rate_code']??null)?$request['rate_code']:'';
         $input=OfficeCalcGlassHandoff::recipe($position,$selected,$rate);
@@ -929,7 +929,8 @@ final class OfficeCalcCrmDraftLineRepository
                         $selected = $saved['source'];
                     } else {
                         if ($materials === null) throw new DomainException('Geen leesrecht op de materialenprijslijst.');
-                        $selected = $materials->choose((string)$actor, (int)$article, (int)$price, $date);
+                        $selected = $materials->choose((string)$actor, (int)$article, (int)$price, $date,
+                            $glassOrigin!==null&&$key==='glass'?OfficeCalcGlassHandoff::materialQuantity($glassOrigin['position']):null);
                     }
                     if($glassOrigin!==null&&$key==='glass'&&!OfficeCalcGlassHandoff::matchesPrice($glassOrigin['position'],$selected))
                         throw new DomainException('De glasprijs is gewijzigd ten opzichte van de bron.');
