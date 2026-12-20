@@ -264,6 +264,30 @@ if (($_SERVER['REQUEST_METHOD'] ?? '')==='POST'&&($_POST['action']??'')==='creat
   }catch(InvalidArgumentException $e){http_response_code(422);exit('Ongeldige bouwdeelgegevens.');}
   catch(Throwable $e){http_response_code(503);exit('Bouwdeel niet opgeslagen.');}
 }
+// Spatial concepts use the existing building dossier and project grants only.
+$modelService=null;$modelCanRead=false;$modelCanManage=false;$modelReady=false;$modelToken='';
+if ($detail && $selectedBuilding!==null && $elementsEnabled) {
+  require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingModel.php';
+  try {
+    $modelService=new \Brebo\Office\Buildings\OfficeBuildingModel($db);
+    $modelCanRead=$modelService->canAccess((int)$operator->operatorId,(int)$buildingId);
+    $modelCanManage=$modelCanRead&&$cl204CanManage&&$elementCsrf!=='';
+    if ($modelCanRead && (($_GET['tab']??null)==='gebouwmodel'||($_POST['action']??null)==='save_building_model')) {
+      $modelReady=\Brebo\Office\Buildings\OfficeBuildingModel::schemaReady($db);
+      if ($modelCanManage&&$modelReady) $modelToken=hash_hmac('sha256','building-model:'.$buildingId,$cl204SessionHash.$cl204Secret);
+    }
+  } catch (Throwable $e) {$modelCanRead=false;$modelCanManage=false;$modelReady=false;$modelToken='';}
+}
+if (($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['action']??null)==='save_building_model') {
+  if (!$modelCanManage||!$modelReady||$modelToken===''||!is_string($_POST['csrf_token']??null)||!hash_equals($modelToken,$_POST['csrf_token'])) {http_response_code(403);exit('Gebouwmodel opslaan niet toegestaan.');}
+  $revision=filter_var($_POST['revision']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+  if (!is_int($revision)||!is_string($_POST['model_json']??null)) {http_response_code(422);exit('Ongeldig conceptmodel.');}
+  try {
+    $modelService->save((int)$operator->operatorId,(int)$buildingId,$revision,$_POST['model_json']);
+    header('Location: /office-test/gebouwen?id='.(int)$buildingId.'&tab=gebouwmodel',true,303);exit;
+  } catch (DomainException|JsonException $e) {http_response_code(409);exit('Concept niet opgeslagen. Controleer de invoer, bronrevisies en of het model elders gewijzigd is.');}
+  catch (Throwable $e) {http_response_code(503);exit('Gebouwmodel tijdelijk niet beschikbaar.');}
+}
  $editToken='';
  if ($detail && $selectedBuilding!==null && $registerReady && $canCreate) {
    $q=$db->prepare('SELECT 1 FROM office_building_register_grants WHERE building_id=? AND operator_id=?');
@@ -539,7 +563,7 @@ if ($detail && isset($_GET['pdok_q']) && is_string($_GET['pdok_q'])) {
 }
 $h = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 header('Content-Type: text/html; charset=utf-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gebouwen · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-buildings.css"><script src="/office-test/assets/office-building-header-map.js" defer></script></head><body class="office-buildings"><main' . ($detail ? ' class="office-building-dossier"' : '') . '><h1>' . ($detail ? $h($selectedBuilding['building_name']) : 'Gebouwen') . '</h1><p>' . ($detail ? '<a href="/office-test/gebouwen">← Terug naar gebouwen</a>' : 'Gebouwen waarvoor je toegangsrechten hebt.') . '</p>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gebouwen · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-buildings.css"><script src="/office-test/assets/office-building-header-map.js" defer></script><script src="/office-test/assets/office-building-model.js" defer></script></head><body class="office-buildings"><main' . ($detail ? ' class="office-building-dossier"' : '') . '><h1>' . ($detail ? $h($selectedBuilding['building_name']) : 'Gebouwen') . '</h1><p>' . ($detail ? '<a href="/office-test/gebouwen">← Terug naar gebouwen</a>' : 'Gebouwen waarvoor je toegangsrechten hebt.') . '</p>';
 if ($detail) {
   // The building is already authorized above. Every linked project still needs its own ACL.
   $linkedProjects = null;
@@ -572,6 +596,7 @@ if ($detail) {
   $dossierSections = ['overzicht'=>'Overzicht','gebouwkaart'=>'Kaart en zones','gebouwgegevens'=>'Gebouwgegevens','projecten'=>'Projecten'];
   if ($dwellingEnabled) $dossierSections['woningen']='Woningen en ruimten';
   if ($elementsEnabled) $dossierSections['building-elements']='Bouwdelen';
+  if ($modelCanRead) $dossierSections['gebouwmodel']='3D-gebouwmodel';
   if (getenv('OFFICE_TEST_CL204_OPNAMES_READ_ENABLED') === 'enabled') $dossierSections['opnames']='Opnames';
   $dossierSections['locatie']='Locatie / adres';
   if ($editToken!=='' && getenv('OFFICE_BUILDING_AUDIT_SCHEMA_VERIFIED')==='enabled') $dossierSections['historie']='Historie';
@@ -681,6 +706,13 @@ if ($detail) {
       if($elementCsrf!=='')echo '<details><summary>Bouwdeel toevoegen</summary><form method="post" action="/office-test/gebouwen?id='.(int)$buildingId.'"><input type="hidden" name="action" value="create_building_element"><input type="hidden" name="csrf_token" value="'.$h($elementCsrf).'"><p><label>Groep <input name="classification" pattern="[0-9]{2}" maxlength="2" required></label> <label>Code <input name="code" maxlength="100" required></label></p><p><label>Omschrijving <input name="description" maxlength="255" required></label></p><p><label>Scope <select name="housing_type_id">'.$housingOptions.'</select></label></p><p><label>Eenheid <input name="unit" maxlength="30" required></label> <label>Hoeveelheid voor gekozen scope <input name="quantity" type="number" min="0" step="0.0001" required></label></p><button>Opslaan</button></form></details>';
     }catch(Throwable $e){echo '<p>Bouwdelen tijdelijk niet beschikbaar.</p>';}
     echo '</section>';
+  }
+  if ($activeTab==='gebouwmodel' && $modelCanRead) {
+    try {
+      require_once dirname(__DIR__).'/src/Buildings/OfficeBuildingModelView.php';
+      $snapshot=$modelReady?$modelService->latest((int)$buildingId):['revision'=>0,'model'=>\Brebo\Office\Buildings\OfficeBuildingModel::blank()];
+      echo \Brebo\Office\Buildings\OfficeBuildingModelView::render((int)$buildingId,$snapshot,$modelService->elements((int)$buildingId),$modelCanManage,$modelReady,$modelToken);
+    } catch(Throwable $e) {echo '<section><p role="status">Gebouwmodel tijdelijk niet beschikbaar.</p></section>';}
   }
   if ($activeTab==='historie' && $editToken!=='' && getenv('OFFICE_BUILDING_AUDIT_SCHEMA_VERIFIED')==='enabled') {
     echo '<section id="historie"><details open><summary>Gebouwhistorie</summary>';

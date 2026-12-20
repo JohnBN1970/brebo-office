@@ -17,6 +17,18 @@ jobs:
       - name: Verify project production source inventory (synthetic only)
         run: python3 office-independent/deployment/vps/companycontrol-project-production-inventory.py --self-test
 
+      - name: Validate building model draft geometry and manual Measure contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -l office-independent/src/Buildings/OfficeBuildingModel.php
+          php -l office-independent/src/Buildings/OfficeBuildingModelView.php
+          php -l office-independent/public/office-buildings.php
+          php -l scripts/deployment/office_test_building_model_migration.php
+          php office-independent/tests/OfficeBuildingModelTest.php
+          node --check office-independent/resources/office-building-model.js
+          node office-independent/tests/OfficeBuildingModelTest.cjs
+
       - name: Validate issued quotation migration runner contract
         shell: bash
         run: |
