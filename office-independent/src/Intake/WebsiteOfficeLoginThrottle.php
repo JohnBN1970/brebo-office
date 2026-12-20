@@ -4,6 +4,36 @@ namespace Brebo\Office\Intake;
 use PDO;
 final class WebsiteOfficeLoginThrottle {
   public function __construct(private readonly PDO $db){}
+  /**
+   * Reserve both rate-limit identities with row locks before authentication.
+   * The caller must keep this transaction until the login outcome is recorded.
+   * Stable ordering avoids account/IP lock inversions across concurrent requests.
+   */
+  public function lockAndCheck(string $identity,string $ipIdentity,int $now): bool {
+    if (!$this->db->inTransaction()) {
+      throw new \LogicException('Login admission requires a transaction');
+    }
+    $hashes=[hash('sha256',$identity),hash('sha256',$ipIdentity)];
+    sort($hashes,SORT_STRING);
+    $insert=$this->db->prepare('INSERT INTO office_login_attempts (identity_hash,failures,window_started_at) VALUES (?,0,?) ON DUPLICATE KEY UPDATE identity_hash=identity_hash');
+    $lock=$this->db->prepare('SELECT failures,window_started_at FROM office_login_attempts WHERE identity_hash=? FOR UPDATE');
+    foreach ($hashes as $hash) {
+      // An absent row must also be reserved. A zero-count expired window
+      // preserves the original first-failure timing.
+      $insert->execute([$hash,gmdate('Y-m-d H:i:s',$now-900)]);
+      $lock->execute([$hash]);
+      $row=$lock->fetch(PDO::FETCH_ASSOC);
+      $lock->closeCursor();
+      if (!$row) {
+        throw new \RuntimeException('Login admission row unavailable');
+      }
+      $started=strtotime($row['window_started_at'].' UTC');
+      if ($started===false || ($started>$now-900 && (int)$row['failures']>=5)) {
+        return false;
+      }
+    }
+    return true;
+  }
   public function allowed(string $identity,int $now): bool {
     $q=$this->db->prepare('SELECT failures,window_started_at FROM office_login_attempts WHERE identity_hash=?');
     $q->execute([hash('sha256',$identity)]);$row=$q->fetch(PDO::FETCH_ASSOC);

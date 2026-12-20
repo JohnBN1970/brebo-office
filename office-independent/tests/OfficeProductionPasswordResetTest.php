@@ -275,6 +275,71 @@ check((int)$db->query('SELECT COUNT(*) FROM office_production_recovery_requests 
 $db->exec('DELETE FROM office_production_recovery_requests');
 echo "PRODUCTION_RECOVERY_QUEUE_FIXTURE_PASS\n";
 
+// Login admission is verified against the same disposable database, using
+// two independent PDO sessions; no real user, HTTP endpoint or mailer.
+require_once __DIR__.'/../src/Intake/WebsiteOfficeLoginThrottle.php';
+$db->exec('CREATE TABLE office_login_attempts (
+    identity_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+    failures INT UNSIGNED NOT NULL DEFAULT 0,
+    window_started_at DATETIME NOT NULL
+) ENGINE=InnoDB');
+$other = new PDO(
+    'mysql:host=127.0.0.1;port=13317;dbname=brebo_office_prod;charset=utf8mb4',
+    'recovery_test', 'recovery_fixture_only',
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+);
+$other->exec('SET SESSION innodb_lock_wait_timeout=1');
+$firstThrottle = new \Brebo\Office\Intake\WebsiteOfficeLoginThrottle($db);
+$secondThrottle = new \Brebo\Office\Intake\WebsiteOfficeLoginThrottle($other);
+$fixtureAccount = 'account:fixture-login-lock';
+$fixtureIp = 'ip:fixture-login-lock';
+$now = time();
+$withoutTransaction = false;
+try {
+    $firstThrottle->lockAndCheck($fixtureAccount,$fixtureIp,$now);
+} catch (\LogicException) {
+    $withoutTransaction = true;
+}
+check($withoutTransaction,'Login admission requires transaction ownership');
+$db->beginTransaction();
+check($firstThrottle->lockAndCheck($fixtureAccount,$fixtureIp,$now),
+    'Fixture account and client admission reserved');
+$other->beginTransaction();
+$locked = false;
+try {
+    $secondThrottle->lockAndCheck($fixtureAccount,$fixtureIp,$now);
+} catch (PDOException $error) {
+    $locked = (int)($error->errorInfo[1] ?? 0) === 1205;
+} finally {
+    if ($other->inTransaction()) $other->rollBack();
+}
+check($locked,'Independent database session cannot acquire reserved login admission');
+$firstThrottle->failed($fixtureAccount,$now);
+$firstThrottle->failed($fixtureIp,$now);
+$db->commit();
+
+$other->beginTransaction();
+check($secondThrottle->lockAndCheck($fixtureAccount,$fixtureIp,$now),
+    'Admission becomes available after completed outcome');
+$secondThrottle->reset($fixtureAccount);
+$other->commit();
+check($db->query('SELECT SUM(failures) FROM office_login_attempts')->fetchColumn() == 1,
+    'Successful login resets only account budget, preserving client failures');
+
+$expired = gmdate('Y-m-d H:i:s',$now-901);
+$set = $db->prepare('UPDATE office_login_attempts SET failures=5,window_started_at=?');
+$set->execute([gmdate('Y-m-d H:i:s',$now)]);
+$db->beginTransaction();
+check(!$firstThrottle->lockAndCheck($fixtureAccount,$fixtureIp,$now),
+    'Exhausted login budget denied under lock');
+$db->rollBack();
+$set->execute([$expired]);
+$db->beginTransaction();
+check($firstThrottle->lockAndCheck($fixtureAccount,$fixtureIp,$now),
+    'Expired budget permits next legitimate attempt');
+$db->rollBack();
+echo "LOGIN_ADMISSION_LOCK_FIXTURE_PASS\n";
+
 echo "PRODUCTION_PASSWORD_RESET_TEST_PASS\n";
 }
 
