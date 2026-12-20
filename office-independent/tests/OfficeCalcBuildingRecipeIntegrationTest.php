@@ -254,6 +254,131 @@ $expect($standaloneGroup['source']['id']===19&&$standaloneGroup['quantity']==='1
     &&$standaloneGroup['labor_hours']==='32.0000'&&$linksAfter===$linksBefore+7,
     'Existing standalone recipe binds to a matching building element and follows its quantity');
 
+// Glass handoff exercises the existing source-module exporter and the native canonical writer.
+foreach (['Contract/GlassPositionPersistenceInterface','Contract/GlassPriceRepositoryInterface','Service/GlassApprovalPolicy','Service/GlassPositionRepository','Service/GlassPriceResolver','Service/GlassNativeCalculationHandoff'] as $class)
+    require_once __DIR__.'/../../web/modules/custom/brebo_glass/src/'.$class.'.php';
+foreach (['Contract/CalculationNormRepositoryInterface','Service/CalculationNormLibrary'] as $class)
+    require_once __DIR__.'/../../web/modules/custom/brebo_calculation/src/'.$class.'.php';
+require_once __DIR__.'/../src/Calculation/OfficeCalcGlassHandoff.php';
+$glassRecord=['position_code'=>'G-01','application_type'=>'kozijn','composition'=>'TEST','width_mm'=>1200,'height_mm'=>1500,'quantity'=>3,
+    'design_wind_pressure_kpa'=>'0.5','glass_wind_resistance_kpa'=>'1.0','wind_utilization'=>'0.5','wind_standard_ref'=>'TEST','wind_calculation_ref'=>'TEST','recommended_glass_ref'=>'GLASS — test'];
+$glassRecord['approval_checksum']=hash('sha256',json_encode($glassRecord,JSON_THROW_ON_ERROR));
+$glassRecord+=['technical_status'=>'approved','technical_check_state'=>'passed','measurement_verified'=>1,'wind_verified'=>1,
+    'approved_at'=>1,'approved_by'=>9,'approval_reference'=>'TEST','project_nid'=>10,'building_nid'=>11,'area_m2'=>'5.400'];
+$glassPersistence=new class($glassRecord) implements \Drupal\brebo_glass\Contract\GlassPositionPersistenceInterface {
+    public function __construct(public array $position){}
+    public function currentTime():int{return 1;}
+    public function isNodeBundle(int $nid,string $bundle):bool{return true;}
+    public function insert(array $values):int{throw new LogicException('read only');}
+    public function findAll(string $search,string $status,string $column,string $order,int $limit):array{return [];}
+    public function countByStatus():array{return [];}
+    public function find(int $id):?array{return $id===17?$this->position:null;}
+    public function approveMeasured(int $id,array $values):int{throw new LogicException('read only');}
+};
+$glassNorms=new class implements \Drupal\brebo_calculation\Contract\CalculationNormRepositoryInterface {
+    public bool $missing=false;
+    public function activeNorms(string $domain,string $normKey):array {
+        if($this->missing)return [];
+        $value=['material_waste_factor'=>'1.0500','installation_hours_per_m2'=>'0.7500','handling_hours_per_piece'=>'0.1000','labour_cost_per_hour'=>'60.0000'][$normKey]??null;
+        return $value===null?[]:[['id'=>1,'value'=>$value,'conditions_json'=>'{}']];
+    }
+};
+$glassPrices=new class implements \Drupal\brebo_glass\Contract\GlassPriceRepositoryInterface {
+    public float $quantity=0;
+    public function catalogAvailable():bool{return true;}
+    public function findMaterialPrice(string $productCode,float $quantity,string $date):?array{
+        $this->quantity=$quantity;
+        return ['id'=>6,'code'=>'GLASS','supplier_article_id'=>6,'price_id'=>7,'catalog_import_id'=>1,'net_price'=>'45.0000',
+            'supplier_name'=>'Fictieve leverancier','supplier_article_no'=>'GLASS-STOCK','description'=>'Testglas','use_unit'=>'m2','base_unit'=>'m2','currency'=>'EUR','valid_from'=>'2020-01-01'];
+    }
+    public function snapshotAvailable():bool{return false;}
+    public function snapshotExists(int $calculationLineId):bool{return false;}
+    public function insertSnapshot(array $values):void{throw new LogicException('read only');}
+};
+$legacyGlassNorms=new \Drupal\brebo_calculation\Service\CalculationNormLibrary($glassNorms);
+$exporter=new \Drupal\brebo_glass\Service\GlassNativeCalculationHandoff(
+    new \Drupal\brebo_glass\Service\GlassPositionRepository($glassPersistence,new \Drupal\brebo_glass\Service\GlassApprovalPolicy()),
+    $legacyGlassNorms,new \Drupal\brebo_glass\Service\GlassPriceResolver($glassPrices,$legacyGlassNorms));
+$glassLink=['position_id'=>17,'legacy_project_id'=>10,'legacy_building_id'=>11,'target_building_id'=>4,'target_element_id'=>29,'target_element_revision'=>2,'scope'=>'supply_install'];
+$glassDate=(new DateTimeImmutable('now',new DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
+$oldTz=date_default_timezone_get();date_default_timezone_set('Europe/Amsterdam');
+$raw=$exporter->export(7,1,[$glassLink]);
+$expect(abs($glassPrices->quantity-5.67)<0.00001,'Source glass total must not multiply count twice');
+$glassNorms->missing=true;$reject(fn()=>$exporter->export(7,1,[$glassLink]),'Missing source norms accepted');$glassNorms->missing=false;
+$glassPersistence->position['width_mm']=1400;$reject(fn()=>$exporter->export(7,1,[$glassLink]),'Changed technical approval accepted');$glassPersistence->position=$glassRecord;
+$reject(fn()=>$exporter->export(7,1,[$glassLink,$glassLink]),'Duplicate approved position in export');
+date_default_timezone_set($oldTz);
+$batch=\Brebo\Office\Calculation\OfficeCalcGlassHandoff::parse($raw,7,1,$glassDate);
+$reject(fn()=>\Brebo\Office\Calculation\OfficeCalcGlassHandoff::parse($raw,8,1,$glassDate),'Wrong owner accepted');
+$reject(fn()=>\Brebo\Office\Calculation\OfficeCalcGlassHandoff::parse($raw,7,2,$glassDate),'Wrong draft accepted');
+$expect($batch['positions'][17]['area_total_m2']==='5.4000','Source total area preserved');
+$db->exec("INSERT INTO office_building_elements VALUES(29,4,2,'3.0000','st','Testglas','31',NULL);
+    INSERT INTO brebo_article VALUES(6,'Testglas','m2',1);
+    INSERT INTO brebo_supplier_article VALUES(6,1,6,'GLASS-STOCK','m2',1);
+    INSERT INTO brebo_article_price VALUES(6,6,1,'EUR',1,'2020-01-01',NULL,'50.0000');
+    INSERT INTO brebo_article_price VALUES(7,6,1,'EUR',5,'2020-01-01',NULL,'45.0000')");
+$tierCatalog=new MaterialCatalogReadModel($db);
+$expect((int)$tierCatalog->currentArticle(6,$glassDate)['price_id']===6,'Generic base price changed');
+$expect((int)$tierCatalog->currentArticle(6,$glassDate,'4.9999')['price_id']===6,'Wrong below-tier price');
+$expect((int)$tierCatalog->currentArticle(6,$glassDate,'5.0000')['price_id']===7,'Wrong exact tier price');
+$expect((int)$tierCatalog->search('GLASS-STOCK',null,$glassDate,0,true,'5.6700')[0]['price_id']===7,'Wrong search tier');
+$glassRequest=['material_choice'=>'6:7','rate_code'=>'MONTEUR'];
+$writeGlass=new ReflectionMethod($repo,'writeGlassPosition');
+$applyGlass=static function(array $batch,array $request)use($db,$writeGlass,$repo,$rights,$token,$materials):string {
+    $db->beginTransaction();
+    try{
+        $result=$writeGlass->invoke($repo,1,7,$batch,17,$request,$rights,$token(),$materials);
+        $db->commit();return $result;
+    }catch(Throwable $e){$db->rollBack();throw $e;}
+};
+$glassToken=$token();
+$reject(fn()=>$repo->applyGlassPosition(1,7,['confirmed'=>'1','position_id'=>'17','batch_sha256'=>$batch['sha256']],$rights,$glassToken,$materials),'Unstaged handoff accepted');
+$reject(fn()=>$applyGlass($batch,['material_choice'=>'1:1','rate_code'=>'MONTEUR']),'Unrelated catalogue price accepted');
+$reject(fn()=>$applyGlass($batch,['material_choice'=>'6:6','rate_code'=>'MONTEUR']),'Base price accepted instead of eligible tier');
+$wrongBuilding=$batch;$wrongBuilding['positions'][17]['target_building_id']=5;
+$reject(fn()=>$applyGlass($wrongBuilding,$glassRequest),'Wrong target building accepted');
+$expect($token()===$glassToken,'Rejected handoff changed draft');
+$glassInstance=$applyGlass($batch,$glassRequest);
+$glassGroup=array_values(array_filter($repo->recipeGroups(1,7,$rights),static fn(array $g):bool=>$g['instance_id']===$glassInstance))[0];
+$expect(count($glassGroup['canonical_lines'])===3&&$glassGroup['geometry']['area_total_m2']==='5.4000'
+    &&$glassGroup['labor_hours']==='4.3500'&&$glassGroup['direct_cost']==='516.15000000'
+    &&$glassGroup['glass_origin']['position']['approval_checksum']===$glassRecord['approval_checksum'],'Glass canonical quantity, prices, hours and source snapshot');
+$glassToken=$token();
+$reject(fn()=>$applyGlass($batch,$glassRequest),'Repeat handoff duplicated rows');
+$reject(fn()=>$repo->saveBuildingRecipe(1,7,29,2,$glassGroup['input'],$rights,$glassToken,$materials),'Untrusted glass edit accepted');
+$reject(fn()=>$repo->remove(1,7,'rcp-'.$glassInstance.'-glass',$glassToken,'delete',$rights),'Partial source deletion accepted');
+$expect($token()===$glassToken,'Rejected glass modification changed draft');
+echo "OFFICE_CALC_GLASS_HANDOFF=PASS\n";
+require_once __DIR__.'/../src/Calculation/OfficeGlassSupplierKnowledge.php';
+require_once __DIR__.'/../src/Documents/OfficeAiKnowledgeStore.php';
+$reference=\Brebo\Office\Calculation\OfficeGlassSupplierKnowledge::class;
+$sourceContent=json_decode($reference::content(),true,32,JSON_THROW_ON_ERROR);
+$models=$reference::models();
+$expect(count($models)===48&&$models[1]['historical_surcharge_percent']===40&&$models[25]['historical_surcharge_percent']===160
+    &&$models[53]['historical_surcharge_percent']===200&&$models[53]['conflicting_source']&&$models[54]['conflicting_source']
+    &&$models[20]['source_angle_degrees']===60&&!isset($models[24]),'Supplier models, source conflict and sparse numbering');
+$expect($sourceContent['status']==='historical_review_only'&&$sourceContent['auto_price']===false
+    &&array_reduce($models,static fn(bool $ok,array $m):bool=>$ok&&$m['auto_price']===false&&$m['technical_approval_required'],true),'Historical prices must never activate');
+$terms=array_column($reference::terms(),null,0);
+$expect($terms['minimum_insulated'][2]==='0.65'&&$terms['minimum_single'][2]==='0.50'
+    &&$terms['route_delivery'][3]==='EUR/adres'&&$terms['rack_rental'][3]==='EUR/bok/kalenderdag'
+    &&$terms['delivery_boundary'][2]===null,'Supplier charge scope, minimum and ambiguous boundary');
+$expect($reference::appliesTo('Vandaglas B.V.')&&!$reference::appliesTo('Other Vandaglas supplier'),'Supplier exact identification');
+$expect($reference::token('session',str_repeat('s',32),'4')!==$reference::token('session',str_repeat('s',32),'5'),'Project-bound supplier CSRF');
+$knowledgeDb=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$knowledgeDb->exec("CREATE TABLE office_ai_knowledge_revisions(knowledge_id TEXT,revision INTEGER,scope_type TEXT,scope_id TEXT,domain_code TEXT,title TEXT,content TEXT,source_reference TEXT,content_sha256 TEXT,authored_by TEXT,status TEXT DEFAULT 'draft',PRIMARY KEY(knowledge_id,revision))");
+$knowledgeStore=new \Brebo\Office\Documents\OfficeAiKnowledgeStore($knowledgeDb,static fn(string $actor,string $type,string $scope,string $action):bool=>$actor==='7'&&$type==='project'&&$scope==='4'&&in_array($action,['read','create'],true));
+$storeReference=static fn(string $actor,string $scope)=>$knowledgeStore->createReferenceOnce($actor,'project',$scope,'calculation',$reference::TITLE,$reference::content(),$reference::SOURCE);
+$refId=$storeReference('7','4');
+$expect($storeReference('7','4')===$refId&&(int)$knowledgeDb->query('SELECT COUNT(*) FROM office_ai_knowledge_revisions')->fetchColumn()===1
+    &&$knowledgeDb->query('SELECT status FROM office_ai_knowledge_revisions')->fetchColumn()==='draft','Reference idempotent and draft only');
+foreach([['8','4'],['7','5']] as [$badActor,$badScope]){
+    $denied=false;try{$storeReference($badActor,$badScope);}catch(RuntimeException $e){$denied=$e->getMessage()==='knowledge_access_denied';}
+    $expect($denied,'Reference accepted unauthorized actor or scope');
+}
+echo "OFFICE_CALC_GLASS_SUPPLIER_REFERENCE=PASS\n";
+
+
 // Locked accepted versions cannot be regenerated, and incomplete labor edits cannot erase norms.
 $reject(fn() => $repo->save(1,7,'rcp-windows-labor','labor','Montage',1,4500,null,$rights,$token(),'Ontbrekende uren','99','45','uur'), 'Labor metadata silently discarded');
 $db->exec("UPDATE calculation_versions SET status='accepted'");
