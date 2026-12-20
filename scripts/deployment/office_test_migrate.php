@@ -537,3 +537,9 @@ if (getenv('OFFICE_TEST_CALC_EXTERNAL_HISTORY_SCHEMA_INSTALL') === 'enabled') {
     require_once __DIR__.'/office_test_calc_external_history_migration.php';
     officeTestMigrateCalcExternalHistory($db,$candidate);
 }
+
+// Additive spatial concept revisions; no runtime feature activation and no VPS DDL.
+if (getenv('OFFICE_TEST_BUILDING_MODEL_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_building_model_migration.php';
+    officeTestMigrateBuildingModel($db,$candidate);
+}
