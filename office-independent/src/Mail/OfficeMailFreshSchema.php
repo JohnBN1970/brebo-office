@@ -105,8 +105,16 @@ final class OfficeMailFreshSchema
             NON_UNIQUE AS non_unique,SUB_PART AS sub_part
             FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($names)
             ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX") as $row) {
-            if((int)$row['non_unique']===0)
-                $indexes[$row['table_name']][$row['index_name']][]=$row['sub_part']===null?$row['column_name']:null;
+            $tableName=(string)$row['table_name'];
+            $indexName=(string)$row['index_name'];
+            $isUnique=(int)$row['non_unique']===0;
+            if(!isset($indexes[$tableName][$indexName]))
+                $indexes[$tableName][$indexName]=['unique'=>$isUnique,'columns'=>[]];
+            elseif($indexes[$tableName][$indexName]['unique']!==$isUnique)
+                return 'CORE_INDEX_MISMATCH';
+            $column=(string)$row['column_name'];
+            if($row['sub_part']!==null) $column.='('.(int)$row['sub_part'].')';
+            $indexes[$tableName][$indexName]['columns'][]=$column;
         }
         $foreign=[];
         foreach($read("SELECT TABLE_NAME AS table_name,COLUMN_NAME AS column_name,
@@ -153,10 +161,17 @@ final class OfficeMailFreshSchema
                         }
                     }
                 }
-                if(preg_match('/^  (PRIMARY KEY|UNIQUE KEY [a-z0-9_]+) \(([^)]+)\)/D',$line,$m)) {
-                    $expected=array_map('trim',explode(',',$m[2]));
-                    $key=$m[1]==='PRIMARY KEY'?'PRIMARY':substr($m[1],strlen('UNIQUE KEY '));
-                    if(($indexes[$table][$key]??null)!==$expected) return 'CORE_UNIQUE_KEY_MISMATCH';
+                if(preg_match('/^  (?:(PRIMARY KEY)|(UNIQUE KEY|KEY) ([a-z0-9_]+)) \\((.+)\\),?$/D',$line,$m)) {
+                    $expected=array_map(
+                        static fn(string $column):string => preg_replace('/\\s+/','',trim($column)),
+                        explode(',',$m[4])
+                    );
+                    $key=$m[1]!==''?'PRIMARY':$m[3];
+                    $expectedUnique=$m[1]!==''||$m[2]==='UNIQUE KEY';
+                    $actual=$indexes[$table][$key]??null;
+                    $mismatch=$expectedUnique?'CORE_UNIQUE_KEY_MISMATCH':'CORE_INDEX_MISMATCH';
+                    if(!is_array($actual)||$actual['unique']!==$expectedUnique
+                        ||$actual['columns']!==$expected) return $mismatch;
                 }
             }
             if(preg_match_all('/FOREIGN KEY \(([a-z0-9_]+)\)\s+REFERENCES ([a-z0-9_]+) \(([a-z0-9_]+)\)/',$sql,$matches,PREG_SET_ORDER)) {
