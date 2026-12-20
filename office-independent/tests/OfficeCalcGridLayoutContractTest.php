@@ -52,8 +52,21 @@ $externalStart=strpos($source,'$external=\\Brebo\\Office\\Calculation\\OfficeCal
 $externalEnd=strpos($source,'$lines=$repo->list',$externalStart===false?0:$externalStart);
 if($externalStart===false||$externalEnd===false||$externalEnd<=$externalStart)throw new RuntimeException('External view must be dispatched before editable draft');
 $externalView=substr($source,$externalStart,$externalEnd-$externalStart);
-if(!str_contains($externalView,"if(\$method!=='GET')\$deny(409,'EXTERNAL_READ_ONLY')")||str_contains($externalView,'<form'))
-    throw new RuntimeException('Confirmed external view must not expose write controls');
+// Confirmed financial source stays immutable. Only the dedicated, guarded
+// revision promotion command may create a new native revision.
+$promotionGuard="if((\$_POST['action']??null)!=='promote_external_revision')\$deny(409,'EXTERNAL_READ_ONLY')";
+foreach([$promotionGuard,"if(\$collaboration===null)\$deny(403,'COLLABORATION_REQUIRED')",
+    "hash_equals(\$externalCsrf,\$_POST['csrf'])","if(!is_int(\$selectedVersion)||!is_string(\$expected))",
+    "if(!empty(\$source['can_promote'])&&\$collaboration!==null)",
+    'OfficeCalcExternalRevisionPromoter','->promote($draft,$actor,$selectedVersion,$expected,$rights,$uploads)',
+    'name="source_version_id"','name="expected_revision"','name="csrf"',
+    'name="action" value="promote_external_revision"','Omzetten naar bewerkbare revisie'] as $required){
+    if(!str_contains($externalView,$required))throw new RuntimeException('External promotion guard missing: '.$required);
+}
+if(substr_count($externalView,'<form')!==1||substr_count($externalView,'name="action"')!==1
+    ||str_contains($externalView,'name="quantity"')||str_contains($externalView,'name="unit_cost"')
+    ||strpos($externalView,$promotionGuard)>strpos($externalView,'->promote('))
+    throw new RuntimeException('Confirmed financial source must not expose edit controls; only guarded promotion is allowed');
 require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalDisplayNumber.php';
 foreach([
     ['quantity','1.0000','1'],['quantity','44.0000','44'],['quantity','1.2345','1,2345'],
