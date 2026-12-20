@@ -26,13 +26,28 @@
     const positions = m.positions.map(p => {
       if (!p || typeof p.position !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(p.position) || seen.has(p.position.toLowerCase())) throw Error('Positiecode ontbreekt of is dubbel.');
       seen.add(p.position.toLowerCase());
-      if (!Number.isInteger(p.element_id) || elements.get(p.element_id)?.revision !== p.element_revision) throw Error('Bouwdeel of bronrevisie gewijzigd; selecteer het actuele bouwdeel.');
+      const element=elements.get(p.element_id);
+      if (!Number.isInteger(p.element_id) || p.element_id<1 || !element || !Number.isInteger(element.revision) || element.revision<1 || !Number.isInteger(p.element_revision) || element.revision !== p.element_revision) throw Error('Bouwdeel of bronrevisie gewijzigd; selecteer het actuele bouwdeel.');
       if (!geometry.every(k=>mm(p[k],sizes.includes(k))) || !axes.every((a,i)=>p[a]+p[sizes[i]]<=envelope[sizes[i]])) throw Error('Positie valt buiten de gebouwomhulling of heeft ongeldige maten.');
       const source=p.placement_source??'manual', label=p.source_label??'';
       if(!['manual','drawing_trace'].includes(source)||typeof label!=='string'||new TextEncoder().encode(label).length>160||(source==='drawing_trace'&&!label.trim()))throw Error('Bronverwijzing ontbreekt of is ongeldig.');
       return {position:p.position,element_id:p.element_id,element_revision:p.element_revision,...Object.fromEntries(geometry.map(k=>[k,p[k]])),measure:p.measure==null?null:measurement(p.measure),placement_source:source,source_label:label};
     });
     return {unit:'mm',envelope,positions};
+  };
+  // Validate the changed position independently. Other stale positions stay visible
+  // and repairable, but full-model normalization is still required for export/save.
+  const applyPosition = (model,next,selected,elements) => {
+    const checked=normalize({...model,positions:[next]},elements).positions[0];
+    const index=model.positions.findIndex(p=>p.position===selected);
+    const positions=model.positions.slice();
+    if (positions.some((p,i)=>i!==index&&p.position.toLowerCase()===checked.position.toLowerCase())) throw Error('Positiecode ontbreekt of is dubbel.');
+    if (index>=0) positions[index]=checked;
+    else {
+      if (positions.length>=500) throw Error('Maximaal 500 posities per concept.');
+      positions.push(checked);
+    }
+    return {...model,positions};
   };
   // Orthographic camera: uniform scale keeps all model dimensions proportional.
   const projection = (xyz,center,yaw,pitch,scale,w,h) => {
@@ -52,7 +67,7 @@
   };
   const corners = (p) => Array.from({length:8},(_,i)=>[p.x+((i&1)?p.width:0),p.y+((i&2)?p.depth:0),p.z+((i&4)?p.height:0)]);
   const edges = Array.from({length:8},(_,i)=>[1,2,4].filter(b=>!(i&b)).map(b=>[i,i|b])).flat();
-  if (typeof module !== 'undefined') module.exports={normalize,measurement,projection,corners,edges,traceOpening};
+  if (typeof module !== 'undefined') module.exports={normalize,applyPosition,measurement,projection,corners,edges,traceOpening};
   if (typeof document === 'undefined') return;
   const root = document.querySelector('[data-building-model]');
   if (!root) return;
@@ -126,9 +141,14 @@
     el('envelope-apply').addEventListener('click',attempt(()=>{model=normalize({...model,envelope:readInputs('data-envelope',sizes)},modelElements);calibration=null;traceMode=null;refresh();notice('Omhulling aangepast.');}));
     el('position-apply').addEventListener('click',attempt(()=>{
       const id=Number(el('element').value), next={position:el('position').value.trim(),element_id:id,element_revision:modelElements.get(id)?.revision,...readInputs('data-geometry',geometry),measure,placement_source:placementSource,source_label:el('source-label').value.trim()};
-      const index=model.positions.findIndex(p=>p.position===selected);
-      const positions=model.positions.slice(); if(index>=0)positions[index]=next;else positions.push(next);
-      model=normalize({...model,positions},modelElements);choose(next);notice('Positie aangepast in concept.');
+      model=applyPosition(model,next,selected,modelElements);
+      choose(model.positions.find(p=>p.position===next.position));
+      try {
+        normalize(model,modelElements);
+        notice('Positie aangepast in concept.');
+      } catch {
+        notice('Positie aangepast. Controleer ook de overige verouderde posities vóór opslag.');
+      }
     }));
     el('position-new').addEventListener('click',()=>choose(null));
     el('element').addEventListener('change',()=>{measure=null;el('measure').value='';el('measure-status').textContent='';});
