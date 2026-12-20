@@ -86,14 +86,6 @@ final class OfficeProjectmanagerRepository
         int $expectedRevision,
         ?int $documentId = null
     ): int {
-        // The historical snapshot is reserved to the existing root-private CLI importer.
-        if ($type === 'memo' && strcasecmp($key, 'pb25-v25') === 0) {
-            require_once __DIR__.'/OfficeProjectPortfolioSourceSnapshot.php';
-            if ($key !== 'pb25-v25' || PHP_SAPI !== 'cli' || !function_exists('posix_geteuid') || posix_geteuid() !== 0
-                || !OfficeProjectPortfolioSourceSnapshot::verified($payload)) {
-                throw new DomainException('Historische bronregistratie is alleen-lezen.');
-            }
-        }
         $this->authorize($projectId, $operatorId, true);
         $this->validateType($type);
 
