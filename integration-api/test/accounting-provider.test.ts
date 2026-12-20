@@ -172,3 +172,59 @@ describe.each([
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
+
+describe("source-bound purchase invoice result", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("uses only the retained document, verifies original bytes and returns only referenced rubrication", async () => {
+    const bytes = new TextEncoder().encode("%PDF-1.4 fixture " + crypto.randomUUID());
+    const source = await sha256Hex(new TextDecoder().decode(bytes));
+    const hash = await sha256Hex("document-recognition:moneybird:" + source);
+    const guard = env.SALES_INVOICE_DISPATCH_GUARD.getByName(hash.slice(0, 2));
+    await guard.beginRetained(hash, Math.floor(Date.now()/1000));
+    await guard.complete(hash, JSON.stringify({document:{
+      provider:"moneybird", source_sha256:source, provider_administration_id:"999", provider_document_id:"100",
+      provider_attachment_id:"900", attachments:[{filename:"invoice.pdf", content_type:"application/pdf", size:bytes.length}],
+    }}), Math.floor(Date.now()/1000));
+    const config = {...env, AI:{toMarkdown:vi.fn()}, BREBO_SHARED_SECRET:secret, MONEYBIRD_ADMINISTRATION_ID:"999",
+      MONEYBIRD_ACCESS_TOKEN:"private-token", MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED:"enabled",
+      MONEYBIRD_DOCUMENT_RESULT_ENABLED:"enabled", MONEYBIRD_DOCUMENT_DOWNLOAD_HOST:"files.example.test"} as Parameters<typeof router.fetch>[1];
+    const fallback = providerFetchMock();
+    let mismatch = false, foreign = false, pending = false;
+    const mock = vi.fn(async (input:RequestInfo|URL, init?:RequestInit) => {
+      const url = String(input);
+      if(url.endsWith("/purchase_invoices/100.json")){
+        if(pending)return new Response(null,{status:404});
+        const list = await fallback("https://moneybird.com/api/v2/999/documents/purchase_invoices.json",init);
+        const row = (await list.json() as Array<Record<string,unknown>>)[0]!;
+        return Response.json({...row, attachments:[{id:"900",filename:"invoice.pdf",content_type:"application/pdf",size:bytes.length}]});
+      }
+      if(url.endsWith("/attachments/900/download.json"))return new Response(null,{status:302,headers:{Location:foreign?"https://wrong.example.test/file":"https://files.example.test/file"}});
+      if(url==="https://files.example.test/file"){
+        expect(new Headers(init?.headers).get("Authorization")).toBeNull();
+        return new Response(mismatch?new Uint8Array(bytes.length):bytes);
+      }
+      return fallback(input,init);
+    });
+    vi.stubGlobal("fetch",mock);
+    const path = "/v1/document-recognition/documents/"+source+"/result";
+    const result = await router.fetch(await signedRequest(path),config);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({status:"recognized",source_bytes_verified:true,source_sha256:source,
+      provider_document_id:"100",proposal:{lines:[{ledger_name:"Inkoopkosten",tax_percentage:"21.0",net_amount:"100.00"}]}});
+    expect(mock.mock.calls.some(([url])=>String(url).includes("purchase_invoices.json"))).toBe(false);
+    mismatch=true;
+    const bad=await router.fetch(await signedRequest(path),config);
+    expect(bad.status).toBe(409);expect(await bad.json()).toMatchObject({error:{code:"document_source_mismatch"}});
+    foreign=true;
+    const blocked=await router.fetch(await signedRequest(path),config);
+    expect(blocked.status).toBe(409);expect(mock.mock.calls.some(([url])=>String(url).includes("wrong.example.test"))).toBe(false);
+    pending=true;
+    const waiting=await router.fetch(await signedRequest(path),config);
+    expect(await waiting.json()).toMatchObject({status:"waiting_for_purchase_invoice"});
+    mock.mockClear();
+    const wrongAdmin=await router.fetch(await signedRequest(path),{...config,MONEYBIRD_ADMINISTRATION_ID:"998"});
+    expect(wrongAdmin.status).toBe(409);expect(mock).not.toHaveBeenCalled();
+    const disabled=await router.fetch(await signedRequest(path),{...config,MONEYBIRD_DOCUMENT_RESULT_ENABLED:"disabled"} as typeof config);
+    expect(disabled.status).toBe(503);expect(mock).not.toHaveBeenCalled();
+  });
+});

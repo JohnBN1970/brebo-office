@@ -51,7 +51,7 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
       const matchingAttachment = document.attachments.find(attachment =>
         attachment.size === input.bytes.byteLength && attachment.content_type === input.content_type
       );
-      if (matchingAttachment) {
+      if (matchingAttachment && document.attachments.length === 1) {
         return this.result(document, input.source_sha256, true);
       }
       if (document.attachments.length > 0) {
@@ -88,7 +88,7 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
     });
 
     const confirmed = await this.getDocument(document.id);
-    const attached = confirmed.attachments.some(attachment =>
+    const attached = confirmed.id === document.id && confirmed.attachments.length === 1 && confirmed.attachments.some(attachment =>
       attachment.filename === filename &&
       attachment.content_type === input.content_type &&
       attachment.size === input.bytes.byteLength
@@ -229,6 +229,8 @@ export class MoneybirdDocumentRecognitionProvider implements DocumentRecognition
     return {
       provider: this.provider,
       provider_document_id: document.id,
+      provider_administration_id: this.env.MONEYBIRD_ADMINISTRATION_ID,
+      provider_attachment_id: document.attachments[0]!.id,
       source_sha256: sourceSha256,
       status: "uploaded_untyped",
       recognition_status: "manual_classification_required",

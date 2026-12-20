@@ -602,6 +602,28 @@ JS;
       if (isset($draft['registered_invoice_id'])) $html .= '<p><a href="'.self::e(OfficeMount::route('finance/dossier',['id'=>(int)$draft['registered_invoice_id']])).'">Naar geregistreerd inkoopconcept</a></p>';
       return $html.'</section>';
     }
+    $provider=$draft['moneybird_recognition']??null;
+    if(is_array($provider)){
+      $state=$provider['state']??'';
+      $html.='<h3>Moneybird-herkenning</h3><p role="status">'.self::e(match($state){
+        'waiting'=>'Verzonden; wachten op herkenning en classificatie in Moneybird.',
+        'recognized'=>'Bronbestand gecontroleerd; herkenningsvoorstel ontvangen. Handmatige controle vereist.',
+        'submitting','reconciliation'=>'Aanlevering onzeker; eerst controleren, niet opnieuw versturen.',
+        default=>'Providerstatus onbekend.',
+      }).'</p>';
+      if($state==='recognized'&&($provider['source_bytes_verified']??false)===true&&is_array($provider['proposal']??null)){
+        $p=$provider['proposal'];
+        $html.='<p>Leverancier: '.self::e($p['supplier_name']??'Onbekend').' · Referentie: '.self::e($p['reference']??'Onbekend').' · Datum: '.self::e($p['date']??'Onbekend').' · Vervaldatum: '.self::e($p['due_date']??'Onbekend').'</p>';
+        $html.='<p>Netto: '.self::e($p['net']??'Onbekend').' · Bruto: '.self::e($p['gross']??'Onbekend').' '.self::e($p['currency']??'').'</p>';
+        $html.='<div class="table"><table><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Prijs</th><th>Netto</th><th>Btw %</th><th>Grootboek</th></tr></thead><tbody>';
+        foreach($p['lines']??[] as $line){
+          $html.='<tr>';
+          foreach(['description','quantity','unit_price','net_amount','tax_percentage','ledger_name'] as $key)$html.='<td>'.self::e($line[$key]??'Onbekend').'</td>';
+          $html.='</tr>';
+        }
+        $html.='</tbody></table></div><p>Dit is het providerresultaat, niet een boeking of goedkeuring. Ontbrekende waarden blijven onbekend.</p>';
+      }
+    }
     $extraction = $draft['extraction'] ?? null;
     $action = self::e(OfficeMount::route('finance/concept', ['id'=>$draft['id']]));
     $csrf = self::e($data['upload_csrf'] ?? '');
