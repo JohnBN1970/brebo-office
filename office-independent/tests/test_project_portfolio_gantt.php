@@ -214,6 +214,8 @@ checkGantt(str_contains($currentBoard,'01-12-2026 / 05-01-2027')&&str_contains($
 checkGantt(substr_count($currentBoard,'class="overall-bar overall-gray"')===2 && substr_count($currentBoard,'class="overall-bar overall-red"')===1,'historic and concept dates neutral; registered critical risk red');
 checkGantt(substr_count($currentBoard,'class="overall-standline"')===5 && substr_count($currentBoard,'class="overall-actual-progress"')===1,'today line for every row and only current verified progress fill');
 checkGantt(stripos($currentBoard,'Bronplanning')===false && str_contains($currentBoard,'Overallplanning'),'current board terminology');
+checkGantt(!str_contains($currentBoard,'>Historische stand</a>') && !str_contains($currentBoard,'mode=source'), 'current planning offers no separate historical tab');
+checkGantt(!str_contains($sourceBoard,'>Historische stand</a>') && str_contains($sourceBoard,'>Overallplanning</a>'), 'historical audit deep link remains read-only and offers return to overallplanning');
 
 checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['source_sha256'=>str_repeat('a',64)]))===null,'unverified workbook hash rejected');
 checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['source_key'=>'PB25-0002']))===null,'another project identity rejected');

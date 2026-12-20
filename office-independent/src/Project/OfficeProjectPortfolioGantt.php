@@ -190,7 +190,6 @@ final class OfficeProjectPortfolioGantt {
     if ($sourceMode) $html .= '<p role="status" class="office-portfolio-test-notice"><strong>Historische stand · 24-11-2026.</strong> Historische brongegevens, geen vastgestelde basisplanning of actuele voortgang. </p>';
     $html .= '<div class="overall-toolbar"><nav class="office-view-switch" aria-label="Informatie">'
       .$link('Overallplanning', ['mode'=>'planning','from'=>$sourceMode?'':$from->format('Y-m-d')], $window['mode']==='planning')
-      .($base === '/office-test' && !$demo ? $link('Historische stand', ['mode'=>'source','scope'=>'all','filter'=>'all','range'=>'4y','from'=>''], $sourceMode) : '')
       .$link('Geplande uren', ['mode'=>'capacity','range'=>'13','from'=>$sourceMode?'':$currentWeekFrom->format('Y-m-d')], $window['mode']==='capacity').'</nav>'
       .'<nav class="office-view-switch" aria-label="Periode">'
       .$link('← Vorige', ['from'=>$previousFrom->format('Y-m-d')])
