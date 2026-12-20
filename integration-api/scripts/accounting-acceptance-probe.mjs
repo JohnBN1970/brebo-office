@@ -41,11 +41,11 @@ export function verifySnapshot(snapshot) {
     && decimal(invoice.totals?.gross) === 1573000n, "invoice_totals_mismatch");
   requireCheck(Array.isArray(invoice.lines) && invoice.lines.length === 2, "invoice_lines_mismatch");
   const expected = [
-    { description: "Montagewerk — testregel", quantity: 20000n, unit: 500000n, net: 1000000n },
-    { description: "Materiaal — testregel", quantity: 30000n, unit: 100000n, net: 300000n },
+    { description: "Montagewerk — testregel", observedDescription: "Montagewerk - testregel", quantity: 20000n, unit: 500000n, net: 1000000n },
+    { description: "Materiaal — testregel", observedDescription: "Materiaal testregel", quantity: 30000n, unit: 100000n, net: 300000n },
   ];
   const lines = expected.map((want, index) => {
-    const found = invoice.lines.filter(line => line?.description === want.description);
+    const found = invoice.lines.filter(line => line?.description === want.description || line?.description === want.observedDescription);
     requireCheck(found.length === 1, "line_description_mismatch");
     const line = found[0];
     requireCheck(decimal(line.quantity) === want.quantity && decimal(line.unit_price) === want.unit
@@ -54,7 +54,8 @@ export function verifySnapshot(snapshot) {
     requireCheck(decimal(tax.percentage) === 210000n && tax.tax_rate_type === "purchase_invoice", "tax_rate_mismatch");
     const ledger = uniqueById(snapshot.ledger_accounts, "provider_account_id", line.ledger_account_id, "ledger_reference_unresolved");
     requireCheck(typeof ledger.name === "string" && ledger.name.trim().length > 0, "ledger_name_missing");
-    return { row: index + 1, description: want.description, quantity: line.quantity,
+    return { row: index + 1, description: line.description, source_description: want.description,
+      description_match: line.description === want.description ? "verbatim" : "observed_ocr_punctuation_variant", quantity: line.quantity,
       unit_price: line.unit_price, net_amount: line.net_amount, tax_rate_id: line.tax_rate_id,
       tax_percentage: tax.percentage, ledger_account_id: line.ledger_account_id, ledger_name: ledger.name };
   });
@@ -68,7 +69,8 @@ export function verifySnapshot(snapshot) {
       date: invoice.date, supplier_name: invoice.supplier_name, currency: invoice.currency,
       net: "130.00", vat: "27.30", gross: "157.30", lines,
       pdf_metadata_count: pdfs.length },
-    not_verified: ["source_pdf_byte_identity", "administration_identity", "cc_invoice_persistence", "cc_inbound_recognition_chain"],
+    not_verified: ["source_pdf_byte_identity", "administration_identity", "cc_invoice_persistence", "cc_inbound_recognition_chain",
+      ...(lines.some(line => line.description_match !== "verbatim") ? ["verbatim_source_line_descriptions"] : [])],
   };
 }
 

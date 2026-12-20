@@ -39,6 +39,21 @@ test("returns only the fixed invoice and explicitly limits its proof", () => {
   assert.equal(JSON.stringify(evidence).includes("Must never"), false);
 });
 
+test("accepts only the two observed Moneybird OCR punctuation variants and retains the actual text", () => {
+  const data = fixture();
+  data.purchase_invoices[0].lines[0].description = "Montagewerk - testregel";
+  data.purchase_invoices[0].lines[1].description = "Materiaal testregel";
+  const evidence = verifySnapshot(data);
+  assert.equal(evidence.invoice.lines[0].description, "Montagewerk - testregel");
+  assert.equal(evidence.invoice.lines[0].source_description, "Montagewerk — testregel");
+  assert.equal(evidence.invoice.lines[1].description, "Materiaal testregel");
+  assert.equal(evidence.invoice.lines[1].source_description, "Materiaal — testregel");
+  assert.equal(evidence.invoice.lines[0].description_match, "observed_ocr_punctuation_variant");
+  assert.ok(evidence.not_verified.includes("verbatim_source_line_descriptions"));
+  data.purchase_invoices[0].lines[0].unit_price = "51";
+  assert.throws(() => verifySnapshot(data), error => error.code === "line_amount_mismatch");
+});
+
 for (const [name, mutate, code] of [
   ["missing", x => { x.purchase_invoices = []; }, "test_invoice_not_unique"],
   ["duplicate", x => x.purchase_invoices.push(x.purchase_invoices[0]), "test_invoice_not_unique"],
@@ -46,6 +61,8 @@ for (const [name, mutate, code] of [
   ["inclusive prices", x => { x.purchase_invoices[0].prices_are_incl_tax = true; }, "invoice_price_mode_mismatch"],
   ["total", x => { x.purchase_invoices[0].totals.net = "131.00"; }, "invoice_totals_mismatch"],
   ["decimal", x => { x.purchase_invoices[0].totals.net = "130.00001"; }, "invalid_decimal"],
+  ["unobserved description", x => { x.purchase_invoices[0].lines[0].description = "Montagewerk extra testregel"; }, "line_description_mismatch"],
+  ["duplicate OCR variant", x => { x.purchase_invoices[0].lines[0].description = "Montagewerk - testregel"; x.purchase_invoices[0].lines[1].description = "Montagewerk — testregel"; }, "line_description_mismatch"],
   ["quantity", x => { x.purchase_invoices[0].lines[0].quantity = "3"; }, "line_amount_mismatch"],
   ["tax", x => { x.tax_rates[0].percentage = "9"; }, "tax_rate_mismatch"],
   ["ledger", x => { x.ledger_accounts = []; }, "ledger_reference_unresolved"],
