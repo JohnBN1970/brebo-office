@@ -141,13 +141,14 @@ class ReleaseExecution:
                 # Persist the phase before entrusting any side effect to the
                 # adapter. A process crash leaves a durable running record.
                 self._update(identity, run_id, "running", phase)
-                if phase == "apply_reviewed_migration_plan":
-                    # Long preflight may invalidate the signed observations.
+                if phase in ("apply_reviewed_migration_plan", "activate_exact_artifact"):
+                    # Long preflight or migration may invalidate signed observations
+                    # or approvals before the next irreversible operation.
                     # The adapter must independently re-read actual state too.
                     current = policy.evaluate(manifest, proof["observations"], approvals,
                                               int(self._admission._clock()))
                     if current.get("result") != "plan-valid":
-                        raise RuntimeError("runtime evidence expired before migration")
+                        raise RuntimeError("runtime evidence expired before irreversible operation")
                 # Give each phase a separate snapshot so a mutated dictionary
                 # cannot change what the next stage sees.
                 context = json.loads(canonical({"manifest": manifest, "execution": proof}))
@@ -166,3 +167,4 @@ class ReleaseExecution:
         return {"result": "succeeded", "manifest_sha256": identity,
                 "run_id": run_id, "completed_phases": completed,
                 "release_completed": True}
+

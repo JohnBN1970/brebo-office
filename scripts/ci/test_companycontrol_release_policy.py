@@ -402,5 +402,45 @@ class ReleaseAdmissionTest(unittest.TestCase):
         self.assertNotIn("activate_exact_artifact", adapter.calls)
 
 
+    def test_expired_evidence_before_activation_blocks(self):
+        env = self.envelope()
+        self.assertEqual(self.admission.submit(env)["result"], "queued")
+        proof = self.execution_proof(env)
+        def expire(phase, context):
+            if phase == "apply_reviewed_migration_plan":
+                self.now += 3601
+        adapter = self.adapter(on_phase=expire)
+        result = ReleaseExecution(self.admission, adapter).execute(proof)
+        self.assertEqual(result["result"], "blocked-recovery-required")
+        self.assertEqual(result["completed_phases"], 4)
+        self.assertFalse(result["release_completed"])
+        self.assertIn("apply_reviewed_migration_plan", adapter.calls)
+        self.assertNotIn("activate_exact_artifact", adapter.calls)
+        self.assertNotIn("verify_health_and_acceptance", adapter.calls)
+        self.assertEqual(self.execution_rows(), [("blocked-recovery-required", "activate_exact_artifact")])
+        self.assertEqual(ReleaseExecution(self.open_gate(), adapter).execute(proof)["reason"],
+                         "execution-already-recorded")
+        # A newly signed, fresh request must still be blocked by the durable recovery state.
+        self.observed["observed_at"] = self.now - 1
+        self.assert_blocked(self.open_gate().submit(self.envelope(alternate=True)), "release-slot-unavailable")
+
+    def test_expired_approval_before_activation_blocks_with_fresh_observations(self):
+        env = self.envelope()
+        role = "independent_approver"
+        payload = env[role]["payload"] | {"approved_at": self.now - 3599}
+        env[role] = self.signed(role, payload)
+        self.assertEqual(self.admission.submit(env)["result"], "queued")
+        proof = self.execution_proof(env)
+        def expire(phase, context):
+            if phase == "apply_reviewed_migration_plan":
+                self.now += 2
+        adapter = self.adapter(on_phase=expire)
+        result = ReleaseExecution(self.admission, adapter).execute(proof)
+        self.assertEqual(result["result"], "blocked-recovery-required")
+        self.assertNotIn("activate_exact_artifact", adapter.calls)
+        self.assertEqual(self.execution_rows(), [("blocked-recovery-required", "activate_exact_artifact")])
+
+
 if __name__ == "__main__":
     unittest.main()
+
