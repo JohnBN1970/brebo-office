@@ -1716,9 +1716,12 @@ $projectWeekHtml .= '</section>';
 // One project-level entry point; existing Inzet and OnSite services remain the source of truth.
 $projectLabourWeekHtml='';
 $projectLabourFinanceHtml='';
-if ($simpleWorkspace && $activeTab==='arbeid-inzet') {
+if ($simpleWorkspace && in_array($activeTab,['overzicht','arbeid-inzet'],true)) {
+  // The shared KPI include also loads the finance distribution reader used by the overview.
   require_once dirname(__DIR__).'/src/Dashboard/OfficeMainKpiView.php';
-  $selectedLabourWeek=$activeTab==='arbeid-inzet'?$labourMonday:$labourNow;
+}
+if ($simpleWorkspace && $activeTab==='arbeid-inzet') {
+  $selectedLabourWeek=$labourMonday;
   try {
     $projectLabourWeekHtml=\Brebo\Office\Dashboard\OfficeMainKpiView::labour(
       \Brebo\Office\Dashboard\OfficeLabourWeeks::read($db,(string)$operator->operatorId,(int)$projectId,$selectedLabourWeek,1),
