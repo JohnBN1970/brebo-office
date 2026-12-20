@@ -5,6 +5,12 @@ on:
   push:
     branches: [develop, 'feature/**', 'fix/**']
   workflow_dispatch:
+    inputs:
+      deploy_accounting_acceptance:
+        description: "Deploy the isolated read-only Moneybird acceptance worker"
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -156,6 +162,7 @@ jobs:
           php office-independent/tests/OfficeMarketingWorkspaceViewTest.php
           php office-independent/tests/OfficeMarketingAuthenticatedHttpTest.php
           php office-independent/tests/OfficeMarketingCrmHttpTest.php
+          php office-independent/tests/OfficeLeadQualificationReviewTest.php
           php office-independent/tests/OfficeMarketingContentDraftTest.php
           php office-independent/tests/OfficeMarketingContentPromptTest.php
           php office-independent/tests/OfficeMarketingContentPreviewTest.php
@@ -436,8 +443,12 @@ jobs:
           php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeProjectPagesV3Test.php
           php office-independent/tests/test_project_portfolio_gantt.php
           php office-independent/tests/test_project_planning_writer.php
+          php office-independent/tests/test_project_planning_source_progress.php
+          python3 scripts/ci/test_project_planning_events_migration_contract.py
       - name: Validate project WBS and RBS projections
         run: php office-independent/tests/OfficeProjectBreakdownTest.php
+      - name: Guard v25 planboard import boundaries
+        run: python3 scripts/ci/test_planboard_v25_import_contract.py
       - name: Verify native project mail context and direct message authorization
         run: |
           php office-independent/tests/office_mail_context_access_smoke.php
@@ -558,6 +569,8 @@ jobs:
           find packages/brebo-finance-core -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l
           php office-independent/tests/OfficeFinanceIntegrationRegressionTest.php
           php office-independent/tests/OfficeFinanceSessionIntegrationTest.php
+          php office-independent/tests/OfficeFinancePrivateStorageRootTest.php
+          php office-independent/tests/OfficeInvoiceLabelledExtractionTest.php
           php office-independent/tests/OfficeFinanceProjectAccessTest.php
           for test in OfficeFinanceBankViewTest OfficeFinanceCenterTest OfficeFinanceCostReadinessTest OfficeFinanceDashboardTest OfficeFinanceOverviewTest OfficeFinanceSalesOverviewTest OfficeSalesBillingTest OfficeSalesPdfTest OfficeSalesServiceTest OfficeNavigationV2Test OfficeFinanceNavigationAccessTest OfficeProjectContractServiceTest OfficeProjectFinanceControlsTest; do
             php "office-independent/tests/$test.php"
@@ -651,8 +664,10 @@ jobs:
           npm ci
           npm run typecheck
           npm run test
+          npm run test:accounting-acceptance-probe
           npx vitest run --config vitest.marketing.config.ts
           npm run deploy:dry-run
+          npm run deploy:acceptance:dry-run
 
   workspace_browser:
     name: Office-test workspace browser regression
@@ -698,7 +713,7 @@ jobs:
     name: Office-test deployment and acceptance
     environment: office-test
     needs: validate
-    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
+    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -812,7 +827,7 @@ jobs:
   vps_deploy:
     name: Office-test VPS release
     needs: validate
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
     environment: office-test-vps
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -871,3 +886,94 @@ jobs:
           echo GOVERNANCE_READONLY_DIAGNOSTICS_START
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/office_test_vps -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" \
             'bash -se' < scripts/deployment/check_office_test_governance_readiness.sh
+  accounting_acceptance:
+    name: Deploy isolated Moneybird accounting acceptance and prove TEST-2026-001
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.deploy_accounting_acceptance == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: integration-api
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCOUNTING_ACCEPTANCE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      MONEYBIRD_ACCESS_TOKEN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ACCESS_TOKEN }}
+      MONEYBIRD_ADMINISTRATION_ID: ${{ secrets.MONEYBIRD_ACCEPTANCE_ADMINISTRATION_ID }}
+      BREBO_SHARED_SECRET: ${{ secrets.BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: integration-api/package-lock.json
+      - name: Validate isolated acceptance credentials and URL
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID MONEYBIRD_ACCESS_TOKEN MONEYBIRD_ADMINISTRATION_ID BREBO_SHARED_SECRET; do
+            [[ -n "${!name:-}" ]] || { echo "::error::Missing required acceptance configuration: $name"; exit 2; }
+          done
+          if [[ ! "$MONEYBIRD_ADMINISTRATION_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::MONEYBIRD_ACCEPTANCE_ADMINISTRATION_ID must contain only the numeric Moneybird administration ID (no URL, label or whitespace)."
+            exit 2
+          fi
+          echo "MONEYBIRD_ADMINISTRATION_ID_FORMAT=PASS"
+          if (( ${#BREBO_SHARED_SECRET} < 24 )); then
+            echo "::error::BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET must be at least 24 characters."
+            exit 2
+          fi
+          echo "BREBO_SHARED_SECRET_LENGTH=PASS"
+          echo "ACCOUNTING_ACCEPTANCE_CONFIGURATION=PASS"
+      - name: Install locked dependencies and validate the Worker
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Deploy the dedicated read-only acceptance Worker
+        id: deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "CLOUDFLARE_AUTH_CHECK_START"
+          if ! npx wrangler whoami >/tmp/accounting-wrangler-whoami.log 2>&1; then
+            cat /tmp/accounting-wrangler-whoami.log
+            echo "::error::Cloudflare authentication failed. Check CLOUDFLARE_ACCOUNTING_ACCEPTANCE_API_TOKEN and its Workers Scripts:Edit permission."
+            exit 4
+          fi
+          echo "CLOUDFLARE_AUTH_CHECK_PASS"
+          echo "CLOUDFLARE_WORKER_DEPLOY_START"
+          if npx wrangler deploy --config wrangler.accounting-acceptance.jsonc \
+            --var "MONEYBIRD_ADMINISTRATION_ID:$MONEYBIRD_ADMINISTRATION_ID" \
+            --var "MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED:enabled" >/tmp/accounting-wrangler-deploy.log 2>&1; then
+            cat /tmp/accounting-wrangler-deploy.log
+          else
+            cat /tmp/accounting-wrangler-deploy.log
+            echo "::error::Cloudflare rejected the isolated acceptance Worker deployment. See the Wrangler diagnostic immediately above."
+            exit 5
+          fi
+          deploy_output="$(cat /tmp/accounting-wrangler-deploy.log)"
+          worker_url="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' <<< "$deploy_output" | head -n 1)"
+          [[ -n "$worker_url" ]] || { echo "::error::Wrangler completed without returning a workers.dev URL."; exit 3; }
+          printf '%s' "$MONEYBIRD_ACCESS_TOKEN" | npx wrangler secret put MONEYBIRD_ACCESS_TOKEN --config wrangler.accounting-acceptance.jsonc
+          printf '%s' "$BREBO_SHARED_SECRET" | npx wrangler secret put BREBO_SHARED_SECRET --config wrangler.accounting-acceptance.jsonc
+          echo "worker_url=$worker_url" >> "$GITHUB_OUTPUT"
+          echo "ACCOUNTING_ACCEPTANCE_WORKER_DEPLOYED=1"
+      - name: Read back and verify the saved test invoice
+        env:
+          BREBO_ACCOUNTING_ACCEPTANCE_URL: ${{ steps.deploy.outputs.worker_url }}
+          BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET: ${{ env.BREBO_SHARED_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/accounting-acceptance-probe.mjs
+      - name: Close temporary accounting provider read access
+        if: ${{ always() && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --config wrangler.accounting-acceptance.jsonc \
+            --var "MONEYBIRD_ADMINISTRATION_ID:$MONEYBIRD_ADMINISTRATION_ID" \
+            --var "MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED:disabled"
+          echo "ACCOUNTING_ACCEPTANCE_READ_ACCESS_CLOSED=1"

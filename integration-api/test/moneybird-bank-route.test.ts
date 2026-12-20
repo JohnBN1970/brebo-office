@@ -28,6 +28,20 @@ describe("authenticated bank route through the deployed router", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("returns only explicit accounting balances under the existing bank authorization", async () => {
+    const account = { id: "1", type: "BankAccount", active: true, name: "Fixture", identifier: "NLTEST", currency: "EUR" };
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json([account]))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json({ financial_accounts: [{ financial_account_id: "1", type: "BankAccount", balance: "14.50" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await router.fetch(await signedRequest(), bankEnv);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store, private");
+    expect(await response.json()).toMatchObject({ bank: { balances_available: false, booked_balances: {
+      source: "moneybird_bank_balance_report", period: "this_month", accounts: [{ financial_account_id: "1", amount: "14.50" }] } } });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it.each(["missing", "incorrect", "expired"])("rejects %s authentication before provider access", async kind => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

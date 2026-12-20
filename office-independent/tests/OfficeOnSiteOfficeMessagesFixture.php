@@ -241,7 +241,10 @@ function verifyOnSiteAutomaticLanguage(PDO $db,string $root,OfficePrivateFileSto
             return $audio;
         };
         $calls=[];
-        $provider=static function(string $kind,string $value,string $target)use(&$calls):array{
+        $provider=static function(string $kind,string $value,string $target,?string $hint=null)use(&$calls,$check):array{
+            if($kind==='speech'){
+                $check($hint==='pl','speech carries the configured Polish hint while allowing English detection');
+            }
             $calls[]=[$kind,$target];
             $original=$kind==='speech'?'I need 10 tubes':$value;
             $translation=match($target){'pl'=>'Wymiar 1200 mm','en'=>'Size 1200 mm',default=>'Ik heb 10 kokers nodig'};

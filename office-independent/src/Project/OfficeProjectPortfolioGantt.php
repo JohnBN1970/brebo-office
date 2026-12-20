@@ -89,6 +89,256 @@ final class OfficeProjectPortfolioGantt {
     return $html.'</div></div>';
   }
 
+
+  /** A four-year monthly overview with bounded weekly zoom levels. */
+  public static function window(array $query, ?\DateTimeImmutable $today = null): array {
+    $tz = new \DateTimeZone('Europe/Amsterdam');
+    $today = ($today ?? new \DateTimeImmutable('today', $tz))->setTimezone($tz)->setTime(0, 0);
+    $legacyWeeks = filter_var($query['weeks'] ?? null, FILTER_VALIDATE_INT);
+    $range = is_string($query['range'] ?? null) ? $query['range']
+      : (in_array($legacyWeeks, [4, 13, 26, 52], true) ? (string)$legacyWeeks : '4y');
+    if (!in_array($range, ['4', '13', '26', '52', '4y'], true)) $range = '4y';
+    $mode = is_string($query['mode'] ?? null) && in_array($query['mode'], ['planning', 'capacity'], true)
+      ? $query['mode'] : 'planning';
+    // The existing source provides weekly gross shift hours, not a four-year capacity series.
+    $capacityReset = $mode === 'capacity' && $range === '4y';
+    if ($capacityReset) $range = '13';
+    $fromInput = self::date($query['from'] ?? null);
+    if ($range === '4y') {
+      $year = $fromInput !== null && (int)$fromInput->format('Y') >= 2020 && (int)$fromInput->format('Y') <= 2098
+        ? (int)$fromInput->format('Y') : (int)$today->format('Y');
+      $from = new \DateTimeImmutable(sprintf('%04d-01-01', $year), $tz);
+      $weeks = 0;
+      $months = 48;
+    } else {
+      $weeks = (int)$range;
+      $months = 0;
+      if ($capacityReset || $fromInput === null || (int)$fromInput->format('Y') < 2020 || (int)$fromInput->format('Y') > 2098) {
+        $from = $today->modify('monday this week')->modify('-14 days');
+      } else {
+        $from = (new \DateTimeImmutable($fromInput->format('Y-m-d'), $tz))->modify('monday this week');
+      }
+    }
+    $choice = static fn(string $key, array $allowed, string $fallback): string =>
+      is_string($query[$key] ?? null) && in_array($query[$key], $allowed, true) ? $query[$key] : $fallback;
+    return [
+      'today' => $today, 'from' => $from, 'range' => $range, 'weeks' => $weeks, 'months' => $months,
+      'mode' => $mode,
+      'scope' => $choice('scope', ['open', 'all', 'closed'], 'open'),
+      'filter' => $choice('filter', ['kritiek', 'all'], 'all'),
+      'q' => is_string($query['q'] ?? null) ? mb_substr(trim($query['q']), 0, 120) : '',
+    ];
+  }
+
+  /** Portfolio-specific compact view; existing dashboard and legacy view unchanged. */
+  public static function renderCompact(array $projects, string $base, array $window, ?array $capacity = null, bool $demo = false, ?string $nonce = null): string {
+    require_once __DIR__.'/OfficeProjectTrafficLight.php';
+    require_once __DIR__.'/OfficeProjectPlanReader.php';
+    $e = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $from = $window['from'];
+    $today = $window['today'];
+    $weekly = $window['range'] !== '4y';
+    $periodCount = $weekly ? (int)$window['weeks'] : (int)$window['months'];
+    $end = $weekly ? $from->modify('+'.($periodCount * 7).' days')->modify('-1 day')
+      : $from->modify('+'.$periodCount.' months')->modify('-1 day');
+    $positionForDate = static function(\DateTimeImmutable $date) use ($weekly, $from): float {
+      $date = new \DateTimeImmutable($date->format('Y-m-d'), $from->getTimezone());
+      if ($weekly) return (int)$from->diff($date)->format('%r%a') / 7;
+      $monthIndex = (((int)$date->format('Y') - (int)$from->format('Y')) * 12)
+        + ((int)$date->format('n') - (int)$from->format('n'));
+      return $monthIndex + (((int)$date->format('j') - 1) / (int)$date->format('t'));
+    };
+    $todayPosition = $positionForDate($today);
+    $currentWeekFrom = $today->modify('monday this week')->modify('-14 days');
+    $currentYearFrom = new \DateTimeImmutable($today->format('Y').'-01-01', $today->getTimezone());
+    $previousFrom = $weekly ? $from->modify('-'.$periodCount.' weeks') : $from->modify('-4 years');
+    $nextFrom = $weekly ? $from->modify('+'.$periodCount.' weeks') : $from->modify('+4 years');
+    $todayFrom = $weekly ? $currentWeekFrom : $currentYearFrom;
+    $params = [
+      'view'=>'gantt', 'from'=>$from->format('Y-m-d'), 'range'=>$window['range'],
+      'mode'=>$window['mode'], 'scope'=>$window['scope'], 'filter'=>$window['filter'], 'q'=>$window['q']
+    ];
+    if ($demo) $params['demo'] = '1';
+    $url = static fn(array $change = []): string => $base.'/projecten?'.http_build_query(array_replace($params, $change));
+    $link = static fn(string $label, array $change = [], bool $active = false): string =>
+      '<a href="'.$e($url($change)).'"'.($active ? ' aria-current="page"' : '').'>'.$e($label).'</a>';
+    $closed = static fn(array $p): bool => in_array(strtolower(trim((string)($p['status'] ?? ''))),
+      ['completed','finished','afgerond','gereed','cancelled','canceled','geannuleerd','afgevoerd','vervallen'], true);
+    $assess = static function(array $p) use ($closed): array {
+      if ($closed($p)) return ['color'=>'gray','label'=>'Afgesloten','reason'=>'Project is afgesloten'];
+      $note = trim((string)($p['critical_note'] ?? ''));
+      if ($note !== '') return ['color'=>'red','label'=>'Kritiek','reason'=>$note];
+      return OfficeProjectTrafficLight::assess($p);
+    };
+    $visible = array_values(array_filter($projects, static function(array $p) use ($window, $closed, $assess): bool {
+      if ((int)($p['id'] ?? 0) < 1) return false;
+      if ($window['scope'] === 'open' && $closed($p)) return false;
+      if ($window['scope'] === 'closed' && !$closed($p)) return false;
+      if ($window['filter'] === 'kritiek' && $assess($p)['color'] !== 'red') return false;
+      return $window['q'] === '' || mb_stripos((string)($p['title'] ?? '').' '.(string)($p['code'] ?? ''), $window['q']) !== false;
+    }));
+    usort($visible, static fn(array $a, array $b): int => strnatcasecmp((string)$a['title'], (string)$b['title']));
+    $html = '<div class="overall-planning"><div class="overall-toolbar"><nav class="office-view-switch" aria-label="Informatie">'
+      .$link('Planning', ['mode'=>'planning'], $window['mode']==='planning')
+      .$link('Geplande uren', ['mode'=>'capacity','range'=>'13','from'=>$currentWeekFrom->format('Y-m-d')], $window['mode']==='capacity').'</nav>'
+      .'<nav class="office-view-switch" aria-label="Periode">'
+      .$link('← Vorige', ['from'=>$previousFrom->format('Y-m-d')])
+      .$link('Vandaag', ['from'=>$todayFrom->format('Y-m-d')])
+      .$link('Volgende →', ['from'=>$nextFrom->format('Y-m-d')]).'</nav>'
+      .'<nav class="office-view-switch" aria-label="Tijdschaal">';
+    $rangeOptions = ['4'=>'4 weken','13'=>'Kwartaal','26'=>'Halfjaar','52'=>'Jaar','4y'=>'4 jaar'];
+    foreach ($rangeOptions as $range => $label) {
+      $rangeFrom = $range === '4y' ? $currentYearFrom : $currentWeekFrom;
+      $change = ['range'=>$range,'from'=>$rangeFrom->format('Y-m-d')];
+      if ($range === '4y') $change['mode'] = 'planning';
+      $html .= $link($label, $change, $window['range'] === $range);
+    }
+    $html .= '</nav></div><div class="overall-toolbar"><nav class="office-view-switch" aria-label="Projectselectie">'
+      .$link('Lopend / voorbereiding', ['scope'=>'open'], $window['scope']==='open')
+      .$link('Alle projecten', ['scope'=>'all'], $window['scope']==='all')
+      .$link('Afgesloten', ['scope'=>'closed'], $window['scope']==='closed')
+      .$link($window['filter']==='kritiek' ? 'Alle statussen' : 'Alleen kritiek',
+        ['filter'=>$window['filter']==='kritiek' ? 'all' : 'kritiek'], $window['filter']==='kritiek')
+      .'</nav><form class="office-portfolio-filter-form" method="get" action="'.$e($base.'/projecten').'">';
+    foreach ($params as $key => $value) if ($key !== 'q') $html .= '<input type="hidden" name="'.$e($key).'" value="'.$e($value).'">';
+    $html .= '<label>Zoek project <input type="search" name="q" maxlength="120" value="'.$e($window['q']).'"></label>'
+      .'<button type="submit">Zoeken</button></form></div><div class="overall-meta">'
+      .'<span>Klik op projectnaam of balk om te openen · klik op de regel om te selecteren · dubbelklik op de regel om te openen</span>'
+      .'<strong>'.$e($from->format('d-m-Y').' – '.$end->format('d-m-Y')).'</strong>'
+      .'<span>'.count($visible).' van '.count($projects).' toegankelijke projecten</span>'
+      .'<span class="overall-key overall-green">Op lineaire planning</span><span class="overall-key overall-darkgreen">Voor op planning</span>'
+      .'<span class="overall-key overall-purple">Achter / einddatum verstreken</span><span class="overall-key overall-gray">Voortgang onbekend</span>'
+      .'<span class="overall-key overall-today-key">Vandaag</span></div>';
+
+    $gridClass = $weekly ? 'overall-weeks-'.$periodCount : 'overall-months-48';
+    $html .= '<div class="overall-scroll" role="region" aria-label="Overallplanning projecten" tabindex="0"><table class="overall-grid '.$gridClass.'"><colgroup><col class="overall-project-col"><col class="overall-date-col">';
+    for ($i=0; $i<$periodCount; $i++) $html .= '<col>';
+    $html .= '</colgroup><thead>';
+    if ($weekly) {
+      $html .= '<tr><th scope="col" class="overall-project">Project</th><th scope="col">Start / einde</th>';
+      for ($i=0; $i<$periodCount; $i++) {
+        $period = $from->modify('+'.$i.' weeks');
+        $current = $today >= $period && $today < $period->modify('+7 days');
+        $html .= '<th scope="col"'.($current ? ' class="overall-current-week" aria-current="date"' : '')
+          .' title="'.$e($period->format('d-m-Y')).'">W'.$e($period->format('W')).'<small>'.$e($period->format('o')).'</small></th>';
+      }
+      $html .= '</tr>';
+    } else {
+      $html .= '<tr class="overall-year-row"><th scope="col" rowspan="2" class="overall-project">Project</th><th scope="col" rowspan="2">Start / einde</th>';
+      for ($year=0; $year<4; $year++) {
+        $yearLabel = (int)$from->format('Y') + $year;
+        $html .= '<th scope="colgroup" colspan="12">'.$yearLabel.'</th>';
+      }
+      $html .= '</tr><tr class="overall-month-row">';
+      $months = ['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec'];
+      for ($i=0; $i<$periodCount; $i++) {
+        $period = $from->modify('+'.$i.' months');
+        $current = $today->format('Y-m') === $period->format('Y-m');
+        $html .= '<th scope="col"'.($current ? ' class="overall-current-month" aria-current="date"' : '')
+          .' title="'.$e($period->format('m-Y')).'">'.$months[(int)$period->format('n')-1].'</th>';
+      }
+      $html .= '</tr>';
+    }
+    $html .= '</thead><tbody>';
+    foreach ($visible as $project) {
+      $light = $assess($project);
+      $detail = $base.'/projecten/detail?id='.(int)$project['id'];
+      $startDate = self::date($project['planned_start'] ?? null);
+      $finishDate = self::date($project['planned_end'] ?? null);
+      $valid = $startDate && $finishDate && $finishDate >= $startDate;
+      $dateLabel = $valid ? $startDate->format('d-m-Y').' / '.$finishDate->format('d-m-Y') : 'Niet vastgesteld';
+      $progress = is_array($project['progress_summary'] ?? null) ? $project['progress_summary'] : null;
+      $verifiedCompletedOnTime = ($progress['available'] ?? false) === true
+        && ($progress['all_done'] ?? false) === true && ($progress['overdue'] ?? true) === false;
+      $endExpired = $valid && !$closed($project) && $finishDate < $today && !$verifiedCompletedOnTime;
+      $progressColor = $endExpired ? 'purple'
+        : (in_array($progress['color'] ?? null,['purple','gray','green','darkgreen','red'],true) ? $progress['color'] : 'gray');
+      $progressLabel = match($progressColor) {
+        'purple'=>'Achter / einddatum verstreken','green'=>'Op lineaire planning','darkgreen'=>'Voor op planning',
+        'red'=>'Kritieke afhankelijkheid','gray'=>'Voortgang onbekend',default=>'Voortgang onbekend'
+      };
+      $progressText = 'Werkelijke voortgang niet beschikbaar';
+      if (($progress['available'] ?? false) === true) {
+        $delta = (float)$progress['delta_percent_points'];
+        $progressText = 'Werkelijk '.number_format((float)$progress['actual_percent'],1,',','.').'% · kalenderreferentie '
+          .number_format((float)$progress['planned_percent'],1,',','.').'% · afwijking '.($delta>0?'+':'')
+          .number_format($delta,1,',','.').' procentpunt · peildatum '.(string)$progress['observed_at'];
+      } elseif (is_string($progress['reason'] ?? null)) {
+        $progressText = (string)$progress['reason'];
+      }
+      $html .= '<tr class="overall-project-row" data-project-url="'.$e($detail).'" title="Dubbelklik om de projectregel te openen">'
+        .'<th scope="row" class="overall-project"><a class="overall-project-name" href="'.$e($detail).'">'.$e($project['title']).'</a>'
+        .'<details class="overall-detail"><summary class="overall-key overall-'.$e($progressColor).'">'.$e($progressLabel).'</summary><div>'
+        .$e($progressText).'<br>Projectbewaking: '.$e($light['label'].' · '.$light['reason']).'<br>'.$e(OfficeProjectPlanReader::laborLabel($project)).'<br><a href="'.$e($detail).'">Project openen →</a></div></details></th>'
+        .'<td class="overall-dates">'.$e($dateLabel).'</td><td colspan="'.$periodCount.'" class="overall-track">';
+      $html .= '<svg class="overall-geometry" viewBox="0 0 '.($periodCount*100).' 32" preserveAspectRatio="none" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$progressText.'; '.$light['label'].' '.$light['reason']).'">';
+      for ($i=1; $i<$periodCount; $i++) {
+        $lineClass = !$weekly && $i % 12 === 0 ? 'overall-year-line' : ($weekly ? 'overall-week-line' : 'overall-month-line');
+        $html .= '<line class="'.$lineClass.'" x1="'.($i*100).'" x2="'.($i*100).'" y1="0" y2="32"/>';
+      }
+      $outsidePeriod = false;
+      if ($valid) {
+        $startDateForPosition = new \DateTimeImmutable($startDate->format('Y-m-d'), $from->getTimezone());
+        $finishExclusive = (new \DateTimeImmutable($finishDate->format('Y-m-d'), $from->getTimezone()))->modify('+1 day');
+        $left = max(0.0, min((float)$periodCount, $positionForDate($startDateForPosition)));
+        $right = max(0.0, min((float)$periodCount, $positionForDate($finishExclusive)));
+        $outsidePeriod = $right <= $left;
+        if (!$outsidePeriod) {
+          $barWidth = $right - $left;
+          $actualLeft = $left;
+          $actualWidth = 0.0;
+          if (($progress['available'] ?? false) === true) {
+            $fullLeft = $positionForDate($startDateForPosition);
+            $fullRight = $positionForDate($finishExclusive);
+            $fullWidth = max(0.0,$fullRight-$fullLeft);
+            $actualEnd = $fullLeft + $fullWidth * max(0.0,min(100.0,(float)$progress['actual_percent'])) / 100.0;
+            $actualLeft = max(0.0,min((float)$periodCount,$fullLeft));
+            $actualRight = max(0.0,min((float)$periodCount,$actualEnd));
+            $actualWidth = max(0.0,$actualRight-$actualLeft);
+          }
+          $barLabel = $progressText.'; '.$progressLabel;
+          $html .= '<a class="overall-bar overall-'.$e($progressColor).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$barLabel).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round($barWidth*100,3).'" height="14"/>';
+          if ($actualWidth > 0) $html .= '<rect class="overall-actual-progress" x="'.round($actualLeft*100,3).'" y="12" width="'.round($actualWidth*100,3).'" height="8"/>';
+          $html .= '</a>';
+        }
+      }
+      if ($todayPosition >= 0 && $todayPosition < $periodCount) {
+        $html .= '<line class="overall-standline" x1="'.round($todayPosition*100,3).'" x2="'.round($todayPosition*100,3).'" y1="0" y2="32"/>';
+      }
+      $html .= '</svg>';
+      if (!$valid) $html .= '<span class="overall-empty">Planning nog niet beschikbaar</span>';
+      elseif ($outsidePeriod) $html .= '<span class="overall-empty">Buiten periode</span>';
+      if (($progress['available'] ?? false) === true) {
+        $html .= '<span class="overall-progress-value">'.$e(number_format((float)$progress['actual_percent'],1,',','.').'% werkelijk · '.number_format((float)$progress['planned_percent'],1,',','.').'% lineaire kalenderreferentie').'</span>';
+      } else {
+        $html .= '<span class="overall-progress-value">Voortgang niet beschikbaar</span>';
+      }
+      $html .= '</td></tr>';
+    }
+    if ($visible === []) $html .= '<tr><td colspan="'.($periodCount+2).'">Geen projecten voor deze selectie.</td></tr>';
+    $html .= '</tbody>';
+    if ($window['mode'] === 'capacity') {
+      $html .= '<tfoot><tr><th scope="row" class="overall-project">Geplande diensturen</th><td>Alle toegankelijke projecten</td>';
+      for ($i=0; $i<$periodCount; $i++) $html .= '<td>'.(isset($capacity[$i]) && is_int($capacity[$i]) ? $e(number_format($capacity[$i]/3600,1,',','.')) : '—').'</td>';
+      $html .= '</tr></tfoot>';
+    }
+    $html .= '</table></div>';
+    if (is_string($nonce) && $nonce !== '') {
+      $html .= '<script nonce="'.$e($nonce).'">(function(){'
+        .'const pointer={type:""};'
+        .'function projectRow(event){if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.shiftKey||event.altKey||event.metaKey||event.target.closest(\'a,details,button,input,select,textarea\'))return null;return event.target.closest(\'.overall-project-row[data-project-url]\');}'
+        .'document.querySelectorAll(\'.overall-project-row[data-project-url]\').forEach(row=>{'
+        .'row.addEventListener(\'pointerdown\',event=>{pointer.type=event.pointerType||\'\';});'
+        .'row.addEventListener(\'click\',event=>{const target=projectRow(event);if(!target||event.detail===0)return;event.preventDefault();document.querySelectorAll(\'.overall-project-row.is-selected\').forEach(other=>{if(other!==target)other.classList.remove(\'is-selected\');});target.classList.add(\'is-selected\');if(pointer.type===\'touch\')window.location.assign(target.dataset.projectUrl);});'
+        .'row.addEventListener(\'dblclick\',event=>{const target=projectRow(event);if(!target)return;event.preventDefault();window.location.assign(target.dataset.projectUrl);});'
+        .'});})();</script>';
+    }
+    if (!$weekly) $html .= '<p class="portfolio-gantt-note">Vierjaars-overzicht per maand. Kies Kwartaal of 4 weken voor weekdetail.</p>';
+    $html .= '<p class="portfolio-gantt-note">Paars markeert een aantoonbaar verstreken einddatum of achterstand; grijs betekent dat voortgang niet betrouwbaar is vastgesteld. Groen en donkergroen volgen uitsluitend actuele voortgangsbewijzen ten opzichte van de lineaire kalenderreferentie. Deze referentie is geen resource-loaded basisplanning. Rood wordt pas gebruikt wanneer een kritieke afhankelijkheid aantoonbaar is.</p>';
+    if ($window['mode'] === 'capacity') $html .= '<p class="portfolio-gantt-note">Geplande uren zijn de som van bruto geplande diensten uit Inzet voor alle toegankelijke projecten, onafhankelijk van de projectfilter. Dit is geen capaciteits- of bezettingsgraad: benodigde en beschikbare medewerkers zijn nog niet gekoppeld. — = bron niet beschikbaar.</p>';
+    return $html.'</div>';
+  }
+
   private static function date(mixed $value): ?\DateTimeImmutable {
     if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) return null;
     $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);

@@ -29,6 +29,16 @@ foreach(['calculation_versions','calculation_lines','office_operator_accounts'] 
     $baseSchema['columns'][$table]['id']=['type'=>'bigint unsigned','nullable'=>'NO'];
     $baseSchema['indexes'][$table.'.PRIMARY']=['unique'=>true,'columns'=>['id']];
 }
+$orderedSource=OfficeCalcWorkbenchSchemaPlan::source($root,'ordered_tail');
+$expect($orderedSource['id']==='calc-ordered-tail-20261218-v1'&&count($orderedSource['statements'])===1
+    &&$orderedSource['checksum']===hash_file('sha256',$root.'/deployment/vps/sql/office-calc-ordered-tail-20261218.sql'),'Ordered tail migration is explicitly registered and checksum-pinned');
+$orderedPending=OfficeCalcWorkbenchSchemaPlan::feature($baseSchema,'ordered_tail');
+$expect($orderedPending['status']==='PENDING'&&$orderedPending['actions']===['ADD_COLUMN_calculation_versions_ordered_tail_draft_json'],'Only additive version column required');
+$orderedSchema=$baseSchema;$orderedSchema['columns']['calculation_versions']['ordered_tail_draft_json']=['type'=>'longtext','nullable'=>'YES'];
+$expect(OfficeCalcWorkbenchSchemaPlan::feature($orderedSchema,'ordered_tail')['status']==='READY','Exact nullable column accepted');
+$orderedSchema['defaults']['calculation_versions']['ordered_tail_draft_json']='{}';
+$expect(OfficeCalcWorkbenchSchemaPlan::feature($orderedSchema,'ordered_tail')['status']==='BLOCKED','Unexpected default cannot enable storage');
+$expect(in_array('OFFICE_CALC_ORDERED_TAIL_SCHEMA_VERIFIED',OfficeCalcWorkbenchSchemaPlan::FLAGS,true),'Dedicated schema flag');
 $pending=OfficeCalcWorkbenchSchemaPlan::feature($baseSchema,'price_sources');
 $expect($pending['status']==='PENDING'&&count($pending['actions'])===8,
     'Missing canonical price-source columns are explicitly pending and additive');

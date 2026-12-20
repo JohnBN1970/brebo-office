@@ -96,6 +96,7 @@ function dealHttp(string $office, PDO $db, int $deal, string $dsn): Closure
         };
         [$page, $headers] = $send(null, '');
         check(str_contains($headers[0], ' 200 '), 'Authenticated Deal form');
+        check(preg_match('/^Referrer-Policy: same-origin\s*$/mi', implode("\n", $headers))===1, 'Quotation form preserves same-origin browser context');
         if ($form===null) return $page;
         check(preg_match('/name="csrf" value="([a-f0-9]{64})"/', $page, $csrf)===1,
             'Deal CSRF field: '.mb_substr(trim(strip_tags($page)),0,1600));
@@ -122,7 +123,7 @@ foreach ([
     'office_calc_crm_draft_collaborators(draft_id BIGINT UNSIGNED,operator_id BIGINT UNSIGNED)',
     'office_calc_deal_revision_reviews(draft_id BIGINT UNSIGNED,deal_revision BIGINT,reviewed_by BIGINT,UNIQUE(draft_id,deal_revision))',
     'calculations(id BIGINT UNSIGNED PRIMARY KEY,office_calculation_id BIGINT UNSIGNED,office_project_id BIGINT UNSIGNED NULL)',
-    'calculation_versions(id BIGINT UNSIGNED PRIMARY KEY,calculation_id BIGINT UNSIGNED,version_no INT,direct_cost DECIMAL(22,8) DEFAULT 0)',
+    "calculation_versions(id BIGINT UNSIGNED PRIMARY KEY,calculation_id BIGINT UNSIGNED,version_no INT,direct_cost DECIMAL(22,8) DEFAULT 0,status VARCHAR(24) NOT NULL DEFAULT 'draft')",
     "calculation_lines(id BIGINT UNSIGNED PRIMARY KEY,version_id BIGINT UNSIGNED,line_type VARCHAR(24) NOT NULL DEFAULT 'item',quantity DECIMAL(18,4),labour_unit_cost DECIMAL(18,4),description VARCHAR(255),sort_order INT DEFAULT 0,material_unit_cost DECIMAL(18,4) DEFAULT 0,equipment_unit_cost DECIMAL(18,4) DEFAULT 0,subcontracting_unit_cost DECIMAL(18,4) DEFAULT 0,other_unit_cost DECIMAL(18,4) DEFAULT 0,
         code VARCHAR(191),unit VARCHAR(32),calc_net_quantity DECIMAL(18,4),calc_labor_norm DECIMAL(18,4),calc_labor_hours DECIMAL(18,4),calc_labor_hourly_rate DECIMAL(18,4),calc_labor_driver VARCHAR(16),calc_labor_rate_code VARCHAR(32),
         price_source_type VARCHAR(32),source_details TEXT,source_reference VARCHAR(255),source_supplier VARCHAR(255),source_unit_price DECIMAL(18,4),source_price_date DATE)",
@@ -184,7 +185,7 @@ $db->exec("INSERT INTO office_module_permissions VALUES(7,'projects','create')")
 $db->prepare('INSERT INTO office_calc_crm_drafts VALUES(12,?,456,1,7,NULL)')->execute([$deal]);
 $db->exec('INSERT INTO office_calc_crm_draft_collaborators VALUES(12,8)');
 $db->exec('INSERT INTO calculations(id,office_calculation_id) VALUES(55,456)');
-$db->exec('INSERT INTO calculation_versions(id,calculation_id,version_no) VALUES(21,55,1),(22,55,2)');
+$db->exec("INSERT INTO calculation_versions(id,calculation_id,version_no,status) VALUES(21,55,1,'draft'),(22,55,2,'draft'),(23,55,3,'external_history')");
 $db->exec("INSERT INTO calculation_lines (id,version_id,description,quantity,labour_unit_cost,material_unit_cost)
     VALUES(61,21,'Eerdere regel',1.2500,42.7500,0),(62,22,'Gemengde regel',1.2345,4.3212,2.3876)");
 $article=['contract'=>'office-material-price-v1','supplier_article_id'=>77,'price_id'=>88,'import_id'=>99,
@@ -197,6 +198,13 @@ $db->exec('UPDATE calculation_versions SET direct_cost=(SELECT quantity*(labour_
 $original = $db->query('SELECT * FROM calculation_lines ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
 $http = dealHttp($office, $db, $deal, $dsn);
 $draftForm = ['action'=>'create_quotation_draft','source_draft'=>12,'source_version'=>2];
+$ownerPage=$http(7,null,200);
+check(str_contains($ownerPage,'Offerteconcept maken · calculatie #12 revisie 2')
+    && !str_contains($ownerPage,'Offerteconcept maken · calculatie #12 revisie 3')
+    && !str_contains($ownerPage,'source_draft=12&amp;source_version=3'),
+    'Historical external version is not a selectable quotation source');
+$http(7,array_replace($draftForm,['source_version'=>3]),409,'Unieke calculatiebron niet beschikbaar');
+check((int)$db->query('SELECT COUNT(*) FROM office_quotations')->fetchColumn()===0,'Historical source POST creates no quotation');
 check(!str_contains($http(9, null, 200), 'Offerteconcept maken · calculatie #12'), 'Unassigned CRM actor cannot see private calculation source');
 $http(7, $draftForm + ['csrf'=>'invalid'], 403, 'formulierbeveiliging');
 $http(7, $draftForm, 303, 'tab=offertes');
@@ -225,6 +233,8 @@ $http(8, ['action'=>'approve_quotation','quotation_id'=>$quotation,'quotation_ve
 $http(7, array_replace($priceForm, ['term_schedule'=>'80% Onvolledig']), 409, '100%');
 $http(7, $priceForm, 303, 'tab=offertes');
 $http(7, $priceForm, 409, 'Actuele conceptofferte');
+$preview=$http(7, ['action'=>'preview_quotation_pdf','quotation_id'=>$quotation,'quotation_version'=>2], 200, 'Content-Type: application/pdf');
+check(str_starts_with($preview,'%PDF-'), 'Priced quotation concept has a real PDF preview');
 $http(7, $approvalForm, 409, 'andere bevoegde medewerker');
 $http(9, $approvalForm, 409, 'bevoegdheid ontbreekt');
 $http(7, $issueForm, 409, 'Offertenummer niet vastgelegd');

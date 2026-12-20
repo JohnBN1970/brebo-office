@@ -125,7 +125,7 @@ try {
     if ($termProject===false) throw new DomainException('Ongeldig project.');
     $terms=$service->termChoices($termProject);
   }
-  $html=\Brebo\Office\Sales\OfficeSalesView::render($service->list(),$invoice,$service->customers(),$service->projects(),$id===null?[]:$service->history($id),$csrf,$canWrite,$canSend,$today,$error,$new,getenv('OFFICE_SALES_REMINDERS_ENABLED')==='enabled',$id===null?[]:$service->receipts($id),$scriptNonce,$draftPreview,$terms,$termSelector,$search,$statusFilter);
+  $html=\Brebo\Office\Sales\OfficeSalesView::render($service->list(),$invoice,$service->customers(),$service->projects(),$id===null?[]:$service->history($id),$csrf,$canWrite,$canSend,$today,$error,$new,getenv('OFFICE_SALES_REMINDERS_ENABLED')==='enabled',$id===null?[]:$service->receipts($id),$scriptNonce,$draftPreview,$terms,$termSelector,$search,$statusFilter,$access->allowsBankRead()&&getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'&&getenv('OFFICE_MONEYBIRD_BANK_READ_ENABLED')==='enabled');
   header('Content-Type: text/html; charset=utf-8'); echo $html;
 } catch (DomainException $e) { http_response_code(403); exit('Geen toegang tot deze verkoopfactuur.'); }
   catch (Throwable $e) { http_response_code(503); exit('Verkoopfacturen zijn tijdelijk niet beschikbaar.'); }

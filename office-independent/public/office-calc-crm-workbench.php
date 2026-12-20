@@ -19,6 +19,7 @@ if (getenv('OFFICE_BASE_PATH')!=='/office-test'
     || getenv('OFFICE_TEST_CRM_ENABLED')!=='enabled'
     || getenv('OFFICE_CRM_AUTH_MODE')!=='session_only'
     || (!$collaborationEnabled&&(getenv('OFFICE_CALC_CRM_DRAFT_LAUNCH_ENABLED')!=='enabled'||getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')!=='enabled'))) $deny(404);
+$orderedTailRows=[];$orderedTailPreview=null;$orderedTailError='';$orderedTailSaved=false;
 $conflict='';$actionError='';$writeAuthorized=false;$recipeGroups=[];$commercial=null;$materialSource=null;$catalog=null;$materialRows=[];$materialQuery='';$materialWarning='';
 $method=$_SERVER['REQUEST_METHOD']??'';
 if (!in_array($method,['GET','POST'],true)) $deny(405);
@@ -108,6 +109,63 @@ try {
     require_once dirname(__DIR__).'/src/Crm/OfficeOrderNumbers.php';
     $calculationNumber=\Brebo\Office\Crm\OfficeOrderNumbers::calculation($db,$draft);
     $repo=new \Brebo\Office\Calculation\OfficeCalcCrmDraftLineRepository($db);
+    if(getenv('OFFICE_TEST_CALC_EXTERNAL_CONFIRM_ENABLED')==='enabled'
+        &&getenv('OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED')==='enabled'){
+        require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalHistoryStore.php';
+        $external=\Brebo\Office\Calculation\OfficeCalcExternalHistoryStore::confirmedWorkbench($db,$draft,$actor,$rights);
+        if($external!==null){
+            if($method!=='GET')$deny(409,'EXTERNAL_READ_ONLY');
+            $e=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalDisplayNumber.php';
+            $money=\Brebo\Office\Calculation\OfficeCalcExternalDisplayNumber::money(...);
+            $quantity=\Brebo\Office\Calculation\OfficeCalcExternalDisplayNumber::quantity(...);
+            $summary=$external['summary'];$version=(int)$summary['calculation_version'];$deal=$external['deal_id'];
+            header('Content-Type: text/html; charset=utf-8');
+            header("Content-Security-Policy: default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+            echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculatiewerkbank · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body class="calc-list-view"><main><h1>Calculatiewerkbank · '.$e($calculationNumber).' · Revisie '.$version.'</h1>';
+            echo '<p><a href="/office-test/crm/verkoopkansen/fase?id='.$deal.'&amp;tab=calculaties">Terug naar Deal</a> · <a href="/office-test/crm/verkoopkansen/fase?id='.$deal.'&amp;tab=offertes&amp;source_draft='.$draft.'&amp;source_version='.$version.'">Controleer offertebron</a></p>';
+            echo '<section class="panel"><h2>Bevestigde WpCalc-calculatie (alleen lezen)</h2><p>Financiële bron vastgelegd. De bronindeling wordt alleen getoond ter inzage; geen native herberekening. Geen klantakkoord of project.</p>';
+            echo '<p>Bronrevisie: '.$e($external['revision']['modified_at_utc']).' · '.$e($external['revision']['modified_origin']==='embedded_modified'?'Interne WpCalc-datum (Nederlandse tijd)':'Bevestigde externe datum').'</p>';
+            echo '<dl><dt>Directe kosten</dt><dd>€ '.$e($money($summary['direct_cost_ex_vat'])).'</dd><dt>Arbeidsuren</dt><dd>'.$e($quantity($external['hours'])).'</dd><dt>Verkoop excl. btw</dt><dd>€ '.$e($money($summary['sales_price_ex_vat'])).'</dd><dt>Btw</dt><dd>€ '.$e($money($summary['vat_amount'])).'</dd><dt>Verkoop incl. btw</dt><dd>€ '.$e($money($summary['sale_incl_vat'])).'</dd></dl></section>';
+            echo '<section class="panel"><h2>Bronhistorie</h2><p>Elke nieuwe bronhash wordt als aparte revisie aan dezelfde calculatie gekoppeld. De actieve calculatie en bestaande offerte wijzigen hierdoor niet.</p><div class="table-wrap"><table><thead><tr><th>Revisie</th><th>Wijzigingsdatum</th><th>Status</th><th>Bronherkenning</th></tr></thead><tbody>';
+            foreach(($external['source_history']??[]) as $source){
+                $label=$source['status']==='external_confirmed'?'Bevestigde bronbasis':'Historische bronrevisie · niet actief';
+                echo '<tr><td>Revisie '.$e($source['version_no']).'</td><td>'.$e($source['modified_at_utc']).'</td><td>'.$e($label).'</td><td><code>'.$e(substr((string)$source['source_sha256'],0,12)).'</code></td></tr>';
+            }
+            echo '</tbody></table></div></section>';
+            echo '<section class="panel"><h2>'.($external['structure']===null?'Financiële calculatieregels':'Calculatieregels').'</h2><div class="table-wrap"><table><thead><tr><th>Omschrijving</th><th>Aantal</th><th>Eenheid</th><th>Norm</th><th>Uren</th><th>Uurtarief</th><th>Arbeid/eh</th><th>Materiaal/eh</th><th>Materieel/eh</th><th>Onderaanneming/eh</th><th>Overig/eh</th><th>Direct totaal</th></tr></thead><tbody>';
+            if($external['structure']===null)echo '<tr><td colspan="12">Bronindeling niet beschikbaar voor deze sessie. Alleen bevestigde prijsregels worden getoond.</td></tr>';
+            $display=$external['structure']??array_map(static fn(array $row):array=>['kind'=>'priced_leaf','financial'=>$row,'memo'=>''],$external['lines']);
+            foreach($display as $item){
+                $kind=$item['kind'];$row=$item['financial'];
+                if($kind==='group_candidate'||$kind==='paragraph_candidate'){
+                    $chapter=$kind==='group_candidate';$code=$chapter?$item['group']:$item['group'].'.'.$item['paragraph'];
+                    echo '<tr class="calc-external-'.($chapter?'chapter':'paragraph').'"><th colspan="12" scope="row">'.$e(($chapter?'Hoofdstuk ':'Paragraaf ').$code.' · '.$item['description']).' <small> · '.$e($quantity($item['hours'])).' uur'.($item['hours_complete']?'':' bekend · onvolledig').'</small></th></tr>';
+                } elseif($kind==='nonfinancial_leaf_candidate'){
+                    $label='Tekstregel';
+                    if($item['source_code']!=='')$label.=' · broncode '.$item['source_code'];
+                    echo '<tr class="calc-external-text"><td colspan="12"><small>'.$e($label).'</small><div>'.$e($item['description']).'</div></td></tr>';
+                }
+                if($row===null){
+                    if($item['memo']!=='')echo '<tr class="calc-external-text"><td colspan="12"><small>Memo</small><div>'.$e($item['memo']).'</div></td></tr>';
+                    continue;
+                }
+                $unit='0.0000';foreach(['labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $key)$unit=bcadd($unit,(string)$row[$key],4);
+                echo '<tr>';foreach(['description','quantity','unit','calc_labor_norm','calc_labor_hours','calc_labor_hourly_rate','labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $key){
+                    $value=$row[$key]??null;
+                    if(in_array($key,['quantity','calc_labor_norm','calc_labor_hours'],true))$value=$quantity($value);
+                    elseif($key==='calc_labor_hourly_rate'||str_ends_with($key,'_unit_cost'))$value=$money($value);
+                    echo '<td>'.$e($value??'—').'</td>';
+                }
+                echo '<td>'.$e($money(bcmul((string)$row['quantity'],$unit,8))).'</td></tr>';
+                if($item['memo']!=='')echo '<tr class="calc-external-text"><td colspan="12"><small>Memo</small><div>'.$e($item['memo']).'</div></td></tr>';
+            }
+            echo '</tbody></table></div></section>';
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalTailView.php';
+            echo \Brebo\Office\Calculation\OfficeCalcExternalTailView::render($external['tail']);
+            echo '</main></body></html>';exit;
+        }
+    }
     $lines=$repo->list($draft,$actor,$rights);
     $writeAuthorized=true;
     require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProfileRepository.php';
@@ -160,7 +218,44 @@ try {
                 $_POST['geometry_proposal_hash'],$_POST['expected_revision'],$rights,$documentTakeoff);
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&edit_line_id='.rawurlencode($_POST['line_id']),true,303);exit;
         }
-        if(!in_array($action,['quantity_control','review_recipe_dwellings','review_recipe_geometry'],true)){
+        if($action==='preview_ordered_tail'){
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcCommercialRepository.php';
+            require_once dirname(__DIR__).'/src/Calculation/OfficeCalcOrderedTailInput.php';
+            if(!$collaborationEnabled||!\Brebo\Office\Calculation\OfficeCalcCommercialRepository::available())$deny(403,'COMMERCIAL_PREVIEW_DISABLED');
+            try{
+                $submittedRows=$_POST['tail_rows']??[];
+                if(!is_array($submittedRows)||count($submittedRows)>50||!array_is_list($submittedRows))throw new DomainException('Ongeldige staartregels.');
+                foreach($submittedRows as $r)if(!is_array($r))throw new DomainException('Ongeldige staartregel.');
+                $orderedTailRows=$submittedRows;
+                $command=$_POST['tail_command']??'calculate';
+                if(!is_string($command))throw new DomainException('Ongeldige actie.');
+                if($command==='add'){
+                    if(count($orderedTailRows)>=50)throw new DomainException('Maximaal 50 regels.');
+                    $used=array_column($orderedTailRows,'id');$n=1;
+                    while(in_array('s'.$n,$used,true))++$n;
+                    $orderedTailRows[]=['id'=>'s'.$n,'label'=>'','type'=>'percentage','basis'=>'direct','percentage'=>'0'];
+                }elseif(preg_match('/^(remove|up|down):([0-9]{1,2})$/D',$command,$m)){
+                    $i=(int)$m[2];
+                    if(!isset($orderedTailRows[$i]))throw new DomainException('Staartregel ontbreekt.');
+                    if($m[1]==='remove')array_splice($orderedTailRows,$i,1);
+                    else{
+                        $j=$i+($m[1]==='up'?-1:1);
+                        if(isset($orderedTailRows[$j]))[$orderedTailRows[$i],$orderedTailRows[$j]]=[$orderedTailRows[$j],$orderedTailRows[$i]];
+                    }
+                }elseif(!in_array($command,['calculate','save'],true))throw new DomainException('Ongeldige actie.');
+                if($command!=='add'){
+                    $rules=\Brebo\Office\Calculation\OfficeCalcOrderedTailInput::rules($orderedTailRows);
+                    $tailRepo=new \Brebo\Office\Calculation\OfficeCalcCommercialRepository($db);
+                    if($command==='save'){
+                        $orderedTailPreview=$tailRepo->saveOrderedTailDraft($draft,$actor,$rules,$rights,(string)($_POST['expected_revision']??''));
+                        $orderedTailSaved=true;
+                    }else{
+                        $orderedTailPreview=$tailRepo->previewOrderedTail($draft,$actor,$rules,$rights,(string)($_POST['expected_revision']??''));
+                    }
+                }
+            }catch(DomainException $e){$orderedTailError=$e->getMessage();http_response_code(422);}
+        }
+        if(!in_array($action,['quantity_control','review_recipe_dwellings','review_recipe_geometry','preview_ordered_tail'],true)){
         if($action==='move_calc_block'){
             require_once dirname(__DIR__).'/src/Calculation/OfficeCalcBlockOrderService.php';
             $headingId=$_POST['heading_id']??'';$blockKey=$_POST['block_key']??'';$beforeKey=$_POST['before_block_key']??'';
@@ -623,7 +718,7 @@ $calcHeadings=[];$calcHeadingWarning='';
 if(getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled'){
     try{
         require_once dirname(__DIR__).'/src/Calculation/OfficeCalcHeadingRepository.php';
-        $versionQuery=$db->prepare('SELECT v.id FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id WHERE d.id=? AND d.project_id IS NULL AND c.office_project_id IS NULL ORDER BY v.version_no DESC LIMIT 1');
+        $versionQuery=$db->prepare('SELECT v.id FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions v ON v.calculation_id=c.id WHERE d.id=? AND d.project_id IS NULL AND c.office_project_id IS NULL AND v.status<>\'external_history\' ORDER BY v.version_no DESC LIMIT 1');
         $versionQuery->execute([$draft]);
         $headingVersion=$versionQuery->fetchColumn();
         if($headingVersion!==false)$calcHeadings=(new \Brebo\Office\Calculation\OfficeCalcHeadingRepository($db))->list((int)$headingVersion);
@@ -909,6 +1004,8 @@ $displayQuantity=static function($value):string {
 $gridEntries=[];
 $gridStructured=getenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED')==='enabled'
     && getenv('OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED')==='enabled' && $calcHeadingWarning==='' && $calcHeadings!==[];
+$headingLabor=$gridStructured?\Brebo\Office\Calculation\OfficeCalcProjectLaborTotal::byHeading($lines,$calcHeadings):[];
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalDisplayNumber.php';
 if($gridStructured){
     $byHeading=[];$knownHeadings=array_column($calcHeadings,null,'id');
     foreach($lines as $gridLine){
@@ -939,6 +1036,10 @@ foreach($gridEntries as $gridEntry) {
         $node=$gridEntry['heading'];$key=(int)$node['id'];$depth=(int)($node['depth']??0);
         $path=implode(' ',array_map('intval',$node['ancestor_ids']??[]));
         echo '<tr class="calc-heading-row calc-heading-depth-'.$depth.'" data-calc-heading-path="'.$h($path).'"><th colspan="16" scope="row"><button type="button" class="calc-heading-toggle" data-calc-heading-toggle="'.$key.'" aria-expanded="true" aria-label="Paragraaf in- of uitklappen">▾</button> <strong>'.$h(str_repeat('› ', $depth).trim($node['heading_code'].' '.$node['title'])).'</strong>';
+        if(isset($headingLabor[$key])){
+            $hoursText=\Brebo\Office\Calculation\OfficeCalcExternalDisplayNumber::quantity($headingLabor[$key]['hours']);
+            echo ' <small> · '.$h($hoursText).' uur'.($headingLabor[$key]['complete']?'':' bekend · onvolledig').'</small>';
+        }
         if($collaborationEnabled&&$key>0&&$depth<3)echo ' <button type="button" class="calc-grid-action" data-calc-add-paragraph="'.$key.'">+ Paragraaf</button>';
         if($collaborationEnabled&&$edit===null&&$key>0&&$depth>0&&($node['is_leaf']??false))echo ' <button type="button" class="calc-grid-action" data-calc-add-line="'.$key.'">+ Regel</button>';
         if($collaborationEnabled&&$key>0){

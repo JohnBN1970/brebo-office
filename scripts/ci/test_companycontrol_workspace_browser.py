@@ -39,7 +39,7 @@ FIXTURES = (
 ASSETS = {
     "/office-test/assets/" + name: ROOT / "office-independent/resources" / name
     for name in (
-        "office-dashboard.css", "office-finance-dashboard.css", "office-navigation.css",
+        "office-dashboard.css", "office-finance.css", "office-finance-dashboard.css", "office-navigation.css",
         "office-theme.css", "office-theme.js", "office-forms.css", "office-marketing.css", "office-marketing-editor.js", "office-project.css", "office-sales.css",
     )
 }
@@ -210,10 +210,10 @@ window.addEventListener('load', () => setTimeout(() => {
     const primary = document.querySelector('nav.project-workspace-nav[aria-label="Projectdossier onderdelen"]');
     const work = document.querySelector('nav.project-workspace-nav.project-work-nav');
     const tiles = [...(primary?.querySelectorAll('a.project-workspace-tile') || [])];
-    const expected = ['Overzicht','Werkvoorbereiding','Uitvoering','Finance','Dossier'];
-    const columns = config.width > 1050 ? 5 : 2;
-    check(tiles.length === 5 && tiles.every((tile,i) => tile.querySelector('.project-workspace-tile-label')?.textContent === expected[i]), 'Five agreed project cards missing or in wrong order');
-    check(primary && getComputedStyle(primary).display === 'grid' && getComputedStyle(primary).gridTemplateColumns.split(' ').length === columns,'Project tiles do not use the responsive five/two column grid');
+    const expected = ['Overzicht','Werkvoorbereiding','Uitvoering','Arbeid','Finance','Dossier'];
+    const columns = config.width > 1050 ? 6 : 2;
+    check(tiles.length === 6 && tiles.every((tile,i) => tile.querySelector('.project-workspace-tile-label')?.textContent === expected[i]), 'Six agreed project cards missing or in wrong order');
+    check(primary && getComputedStyle(primary).display === 'grid' && getComputedStyle(primary).gridTemplateColumns.split(' ').length === columns,'Project tiles do not use the responsive six/two column grid');
     check(tiles.every(tile => visible(tile.querySelector('svg')) && visible(tile.querySelector('small')) && tile.getBoundingClientRect().height >= 85),'Project card icon, description or card height missing');
     check(primary?.querySelectorAll('[aria-current=page]').length === 1,'Project card selection ambiguous');
     check(!!document.querySelector('.project-workspace-heading .project-workspace-status'),'Compact project status header missing');
@@ -223,8 +223,13 @@ window.addEventListener('load', () => setTimeout(() => {
       const headings=[...(dashboard?.querySelectorAll('.project-dashboard-grid > article > h3')||[])].map(h=>h.textContent);
       check(JSON.stringify(headings)===JSON.stringify(['Planning & uitvoering','Aandachtspunten','Gebouwen','Projectteam']),'Dashboard four cards missing or in wrong order');
       check(dashboard?.querySelectorAll('.project-dashboard-kpis .project-metric').length===6,'Dashboard six KPIs missing');
-      const chartGrid=dashboard?.querySelector('.project-chart-grid');
-      check(chartGrid?.querySelectorAll('.project-chart-card').length===4 && !dashboard?.querySelector('.project-chart-tabs'),'Four simultaneous dashboard charts missing');
+      const detailPanel=dashboard?.querySelector('.project-dashboard-details');
+      check(!!detailPanel && !detailPanel.open && detailPanel?.querySelector('summary')?.textContent==='Meer projectinformatie','Secondary project information must be collapsed by default');
+      const chartGrid=detailPanel?.querySelector('.project-chart-grid');
+      check(chartGrid?.querySelectorAll('.project-chart-card').length===4 && !dashboard?.querySelector('.project-chart-tabs'),'Four detailed dashboard charts missing');
+      check(!detailPanel?.open,'Secondary project information must stay collapsed on initial render');
+      detailPanel?.querySelector('summary')?.click();
+      check(detailPanel?.open && visible(chartGrid),'Secondary project details cannot be expanded');
       check(chartGrid && getComputedStyle(chartGrid).gridTemplateColumns.split(' ').length===(config.width>850?2:1),'Chart grid not responsive');
       const graph=dashboard?.querySelector('.project-cost-chart');
       check(visible(graph) && graph?.querySelectorAll('rect.project-chart-paid').length===3 && graph?.querySelectorAll('rect.project-chart-open').length===3 && !graph?.querySelector('polyline'),'Gross payment columns missing or misleading line');
@@ -247,11 +252,13 @@ window.addEventListener('load', () => setTimeout(() => {
       detail?.querySelector('summary')?.click();
       check(detail?.open && visible(detail?.querySelector('table')),'Exact amounts table cannot open');
       detail?.querySelector('summary')?.click();
+      detailPanel?.querySelector('summary')?.click();
+      check(!detailPanel?.open,'Project detail panel does not collapse after review');
       const grid=dashboard?.querySelector('.project-dashboard-grid');
       check(!!grid && getComputedStyle(grid).display==='grid' && getComputedStyle(grid).gridTemplateColumns.split(' ').length===(config.width>650?2:1),'Dashboard card grid not responsive');
       check(!dashboard?.querySelector('[style]'),'Dashboard uses inline CSS');
     } else if (['project-handover','project-packages'].includes(config.fixture)) {
-      check(work?.querySelectorAll('a.project-workspace-tile').length === (config.fixture==='project-handover'?4:6),'Workflow section cards missing');
+      check(work?.querySelectorAll('a.project-workspace-tile').length === (config.fixture==='project-handover'?3:6),'Workflow section cards missing');
       check(work && getComputedStyle(work).display === 'grid' && getComputedStyle(work).gridTemplateColumns.split(' ').length === (config.width > 1050 ? 3 : 2),'Work cards are not the agreed three/two column grid');
       const selected=config.fixture==='project-handover'?'Oplevering':'Werkpakketten en instructies';
       check(work?.querySelector('[aria-current=page] .project-workspace-tile-label')?.textContent === selected,'Work card selection incorrect');
@@ -312,6 +319,12 @@ window.addEventListener('load', () => setTimeout(() => {
     const singleLine = control.matches('input:not([type=checkbox]):not([type=radio])');
     check(control.scrollWidth <= control.clientWidth + 2 || singleLine || control.matches('select,input[type=checkbox],input[type=radio]'), 'Control content is clipped horizontally: ' + name(control));
     if (singleLine) check(control.scrollHeight <= control.clientHeight + 2, 'Control content is clipped vertically: ' + name(control));
+  }
+  if (config.fixture === 'projects') {
+    const labour = main?.querySelector('#arbeid-kpi');
+    check(visible(labour?.querySelector('.office-main-week-chart')), 'Portfolio labour chart missing');
+    check(labour?.querySelector('a[href*="tab=controle"][href*="week="]'), 'Dashboard has no direct week control link');
+    check(labour?.querySelector('.office-main-chart-scroll')?.getBoundingClientRect().right <= innerWidth + 1, 'Week chart escapes viewport');
   }
   if (config.fixture.startsWith('builder')) {
     check(controls.some(control => control.name === 'name'), 'Dashboard name field missing');
@@ -657,6 +670,92 @@ window.addEventListener('load', () => {
         print(f"COMPANYCONTROL_LOGIN_{orientation} {width}x{height}=PASS")
 
 
+
+def check_bank_mutation_layout(browser: str, php: str, work: Path) -> None:
+    """Render the native bank panel with deliberately wide fictitious text."""
+    php_source = (
+        "require 'office-independent/src/Finance/OfficeFinanceBankPanel.php';"
+        "echo Brebo\\Office\\Finance\\OfficeFinanceBankPanel::render(["
+        "'provider'=>'moneybird','balances_available'=>false,'period'=>'this_month',"
+        "'accounts'=>[],'transactions'=>["
+        "['booking_date'=>'2026-12-17','description'=>str_repeat('FICTIEVEOMSCHRIJVING',30),"
+        "'amount'=>'-1234.5678','currency'=>'EUR'],"
+        "['booking_date'=>'2026-12-16','description'=>str_repeat('Fictieve lange omschrijving ',50),"
+        "'amount'=>'50.00','currency'=>'EUR','transaction_id'=>'moneybird:fixture:paid'],"
+        "['booking_date'=>'2026-12-16','description'=>'Fictieve deelbetaling','amount'=>'25.00','currency'=>'EUR',"
+        "'transaction_id'=>'moneybird:fixture:partial']]],['rows'=>["
+        "['status'=>'not_verifiable'],"
+        "['status'=>'exact','reference'=>'moneybird:fixture:paid','mutation'=>['cents'=>5000,'date'=>'2026-12-16'],"
+        "'target'=>['type'=>'sale','id'=>1],'payment_state'=>'paid'],"
+        "['status'=>'partially_allocated','reference'=>'moneybird:fixture:partial','mutation'=>['cents'=>2500,'date'=>'2026-12-16'],"
+        "'target'=>['type'=>'sale','id'=>2],'payment_state'=>'partially_paid']]],null,'fixture');"
+    )
+    panel = subprocess.check_output([php, "-r", php_source], cwd=ROOT, text=True)
+    checks = r"""
+<script>
+window.addEventListener('load', () => {
+  const failures = [];
+  const check = (condition, message) => { if (!condition) failures.push(message); };
+  const wrap = document.querySelector('.office-bank-transactions');
+  const table = wrap?.querySelector('table');
+  const headers = [...(table?.querySelectorAll('th') || [])].map(th => th.textContent);
+  check(headers.join('|') === 'Datum|Bedrag|Omschrijving|Office-bankreferentie|Controle', 'Amount must precede long descriptions');
+  check(!!wrap && !!table && getComputedStyle(table).tableLayout === 'fixed', 'Bank-specific table layout missing');
+  const cells = [...(table?.querySelectorAll('tbody td.office-bank-amount') || [])];
+  check(cells.map(cell => cell.textContent).join('|') === '-€ 1.234,5678|€ 50,00|€ 25,00', 'Exact signed amount changed');
+  const paid = table?.querySelector('tr.office-bank-paid'), partial = table?.querySelector('tr.office-bank-partial');
+  check(!!paid && !!partial && paid.textContent.includes('Volledig gekoppeld') && partial.textContent.includes('Gedeeltelijk gekoppeld'), 'Paid/partial row labels missing');
+  check(paid && partial && getComputedStyle(paid.cells[1]).backgroundColor !== getComputedStyle(partial.cells[1]).backgroundColor, 'Distinct visible row colours missing');
+  check(!!paid?.querySelector('a.office-bank-link') && paid.dataset.bankLink === paid.querySelector('a.office-bank-link').getAttribute('href'), 'Keyboard and double-click route mismatch');
+  check(table?.querySelectorAll('tr[data-bank-link]').length === 2, 'Unverifiable bank row must not become linkable');
+  if (wrap) {
+    const viewport = wrap.getBoundingClientRect();
+    for (const cell of cells) {
+      const rect = cell.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const text = range.getBoundingClientRect();
+      check(rect.left >= viewport.left - 1 && rect.right <= viewport.right + 1 &&
+            text.width > 0 && text.left >= rect.left - 1 && text.right <= rect.right + 1 &&
+            text.right <= innerWidth + 1 && wrap.scrollLeft === 0, 'Mutation amount starts outside visible table');
+    }
+    if (innerWidth >= 1363) check(wrap.scrollWidth <= wrap.clientWidth + 2, 'Long description creates desktop horizontal scrolling');
+  }
+  check(document.documentElement.scrollWidth <= innerWidth + 2, 'Bank panel overflows page');
+  parent.postMessage({kind: 'companycontrol-workspace-fixture', report: {failures, viewport: innerWidth}}, '*');
+});
+</script>
+"""
+    for width in (1363, 390, 320):
+        for theme in ("day", "night"):
+            case = f"bank-mutations-{width}-{theme}"
+            source = (
+                f'<!doctype html><html lang="nl" data-office-theme="{theme}"><head><meta charset="utf-8">'
+                '<link rel="stylesheet" href="/office-test/assets/office-finance.css">'
+                '<link rel="stylesheet" href="/office-test/assets/office-theme.css"></head>'
+                '<body class="office-ui"><div class="office-shell"><aside class="office-sidebar"></aside>'
+                '<main>' + panel + '</main></div>' + checks + '</body></html>'
+            )
+            page = work / f"{case}.html"
+            page.write_text(inline_assets(source))
+            wrapper = work / f"{case}-viewport.html"
+            wrapper.write_text(wrapper_for(page, width, theme))
+            command = [browser, "--headless", "--disable-gpu", "--no-first-run", "--disable-background-networking",
+                       "--force-device-scale-factor=1", f"--window-size={max(500, width)},1200",
+                       "--virtual-time-budget=1500", "--dump-dom", "--user-data-dir=" + str(work / f"profile-{case}")]
+            if os.getuid() == 0:
+                command.append("--no-sandbox")
+            result = subprocess.run(command + [wrapper.as_uri()], cwd=ROOT, capture_output=True, text=True, timeout=60)
+            parser = ResultParser()
+            parser.feed(result.stdout)
+            if result.returncode or not parser.result:
+                raise AssertionError(f"{case}: no valid browser result (exit {result.returncode})")
+            report = json.loads(parser.result)
+            if report["failures"] or report["viewport"] != width:
+                raise AssertionError(f"{case}: {report}")
+            print(f"COMPANYCONTROL_BANK_AMOUNTS {width} {theme}=PASS")
+
+
 def main() -> None:
     browser = os.environ.get("OFFICE_WORKSPACE_BROWSER") or shutil.which("google-chrome") or shutil.which("chromium")
     if not browser:
@@ -672,6 +771,7 @@ def main() -> None:
     failures = []
     with tempfile.TemporaryDirectory(prefix="companycontrol-browser-") as temporary:
         work = Path(temporary)
+        check_bank_mutation_layout(browser, php, work)
         check_responsive_login(browser, php, work, artifacts)
         fixtures = work / "http-fixtures"
         for route_test in ("OfficePersonalDashboardRouteTest.php", "OfficeMarketingAuthenticatedHttpTest.php", "OfficeMarketingEditorialHttpTest.php", "OfficeCalcExecutionHandoffReadModelTest.php", "OfficeWorkspaceLinksHttpTest.php"):

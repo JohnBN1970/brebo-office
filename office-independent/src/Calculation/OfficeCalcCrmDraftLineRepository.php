@@ -43,12 +43,12 @@ final class OfficeCalcCrmDraftLineRepository
             $calc=['id'=>(int)$this->db->lastInsertId(),'status'=>'draft'];
         }
         if ($calc['status']!=='draft') throw new DomainException('Calc is locked');
-        $q=$this->db->prepare('SELECT id,status FROM calculation_versions WHERE calculation_id=? ORDER BY version_no DESC LIMIT 1');
-        $q->execute([(int)$calc['id']]);
-        $row=$q->fetch(PDO::FETCH_ASSOC);
+        require_once __DIR__.'/OfficeCalcVersionSelection.php';
+        $row=OfficeCalcVersionSelection::current($this->db,(int)$calc['id']);
         if (!is_array($row)) {
             if (!$create) return null;
             $insert=$this->db->prepare('INSERT INTO calculation_versions(calculation_id,version_no,status) VALUES(?,1,?)');
+            OfficeCalcVersionSelection::initialNumber($this->db,(int)$calc['id']);
             $insert->execute([(int)$calc['id'],'draft']);
             return (int)$this->db->lastInsertId();
         }
@@ -797,6 +797,18 @@ final class OfficeCalcCrmDraftLineRepository
                 throw new DomainException('De gekozen bouwdeeleenheid komt niet overeen met de eenheid van het standaardsjabloon.');
             if ($unbound && (array_key_exists('dwelling_application',$input) || $packageOrigin !== null || array_key_exists('library_origin',$input)))
                 throw new DomainException('Koppel een standaardrecept eerst aan een bron voordat een woningpakket of projectreferentie wordt toegepast.');
+            $historicalOrigin = $previous['historical_origin'] ?? null;
+            if (array_key_exists('historical_origin', $input) || ($rows === [] && str_starts_with($instance, 'hrp-'))) {
+                if ($rows !== [] || $unbound || $templateOrigin !== null || $packageOrigin !== null
+                    || array_key_exists('library_origin', $input)) {
+                    throw new DomainException('Open het historische voorstel als nieuw gekoppeld recept.');
+                }
+                require_once __DIR__.'/OfficeCalcHistoricalRecipeProposals.php';
+                $historicalOrigin = OfficeCalcHistoricalRecipeProposals::verifyApplication(
+                    OfficeCalcHistoricalRecipeProposals::forDraft($actor, $draft, $audit),
+                    $input['historical_origin'] ?? null, $instance, $source, $input['lines'] ?? null
+                );
+            }
             $libraryOrigin=$previous['library_origin']??null;
             if(array_key_exists('library_origin',$input)){
                 if($rows!==[]||!is_array($input['library_origin']))
@@ -864,6 +876,7 @@ final class OfficeCalcCrmDraftLineRepository
             $metadata = ['instance_id' => $instance, 'name' => $projection['name'], 'source' => $source,
                 'input' => $projection['input'], 'price_snapshots' => $priceSnapshots, 'rate_snapshots' => $rateSnapshots,
                 'reviewed_by' => $actor, 'reviewed_at' => gmdate('c')];
+            if ($historicalOrigin !== null) $metadata['historical_origin'] = $historicalOrigin;
             if($libraryOrigin!==null)$metadata['library_origin']=$libraryOrigin;
             if($templateOrigin!==null)$metadata['template_origin']=$templateOrigin;
             $savedPackage=$packageOrigin??($previous['housing_package_origin']??null);
@@ -956,6 +969,7 @@ final class OfficeCalcCrmDraftLineRepository
                 foreach (($metadata['price_snapshots'] ?? []) as $key => $snapshot) $prices[$key] = $snapshot['source'];
                 $group = OfficeCalcBuildingRecipe::calculate($metadata['input'], $metadata['source'], $prices);
                 $group['snapshot_hash'] = (string)($metadata['snapshot_hash'] ?? '');
+                $group['historical_origin'] = $metadata['historical_origin'] ?? null;
                 $group['library_origin'] = $metadata['library_origin'] ?? null;
                 $group['template_origin'] = $metadata['template_origin'] ?? null;
                 $group['housing_package_origin'] = $metadata['housing_package_origin'] ?? null;

@@ -49,7 +49,7 @@ try {
     if ($project!==''&&!$access($actor,'project',$project,'read')) {http_response_code(403);exit('Geen toegang tot projectkennis.');}
     $store=new OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
     $secret=getenv('OFFICE_CL204_CSRF_SECRET');
-    $withdrawError='';$retryReason='';$actualsPanel='';
+    $withdrawError='';$retryReason='';$revisionError='';$retryFields=[];$actualsPanel='';
     $actualsRequested=($_GET['actuals']??null)==='1';
     if($actualsRequested&&$project!==''&&$domain==='calculation'&&$id===''){
         require_once $src.'WorkingBudget/ProjectActualsKnowledge.php';
@@ -85,13 +85,14 @@ try {
     }
     if($method==='POST'){
         $action=$_POST['action']??null;
-        if(!is_string($action)||!in_array($action,['approve','withdraw'],true)){http_response_code(400);exit('Ongeldige kennisactie.');}
-        $permission=$action==='approve'?'review':'withdraw';
+        if(!is_string($action)||!in_array($action,['approve','approve_own','withdraw','revise'],true)){http_response_code(400);exit('Ongeldige kennisactie.');}
+        $permission=match($action){'approve'=>'review','approve_own'=>'approve_own','withdraw'=>'withdraw','revise'=>'create'};
         if ($id===''||!is_string($secret)||strlen($secret)<32||!$access($actor,'project',$project,$permission)) {http_response_code(403);exit('Kennisactie niet toegestaan.');}
         $service=new OfficeAiKnowledgeReview($store);
         try {
-            if($action==='approve')$service->approve($actor,$operator->sessionId,$secret,$project,$domain,$id,$_POST);
-            else $service->withdraw($actor,$operator->sessionId,$secret,$project,$domain,$id,$_POST);
+            if($action==='approve'||$action==='approve_own')$service->approve($actor,$operator->sessionId,$secret,$project,$domain,$id,$_POST);
+            elseif($action==='withdraw')$service->withdraw($actor,$operator->sessionId,$secret,$project,$domain,$id,$_POST);
+            else $service->revise($actor,$operator->sessionId,$secret,$project,$domain,$id,$_POST);
         } catch(InvalidArgumentException $e){http_response_code(400);exit('Ongeldig of onvolledig beoordelingsformulier.');}
         catch(RuntimeException $e){
             if(in_array($e->getMessage(),['knowledge_access_denied','knowledge_csrf_denied'],true)){http_response_code(403);exit('Kennisactie niet toegestaan.');}
@@ -102,10 +103,14 @@ try {
                 $withdrawError='Vul een geldige reden voor intrekking in (maximaal 1000 bytes).';
                 $retryReason=is_string($_POST['reason']??null)?$_POST['reason']:'';
                 http_response_code(422);
+            } elseif($action==='revise'&&$e->getMessage()==='knowledge_revision_input_invalid'){
+                $revisionError='Controleer de bron, maatregel, cyclus, eenheid en eventuele bronraming met prijspeil.';
+                $retryFields=$_POST['knowledge_rule'];
+                http_response_code(422);
             } else throw $e;
         }
-        if($withdrawError===''){
-            $notice=$action==='approve'?'approved':'withdrawn';
+        if($withdrawError===''&&$revisionError===''){
+            $notice=match($action){'approve','approve_own'=>'approved','withdraw'=>'withdrawn','revise'=>'revised'};
             header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'domain'=>$domain,'knowledge_id'=>$id,$notice=>'1']),true,303);exit;
         }
     }
@@ -123,15 +128,28 @@ try {
             $validContext=is_string($secret) && strlen($secret)>=32
                 && preg_match('/^[a-f0-9]{64}$/D',(string)$latest['content_sha256'])
                 && hash_equals((string)$latest['content_sha256'],hash('sha256',(string)$latest['content']));
-            $mayReview=$validContext && $access($actor,'project',$project,'review') && (string)$latest['authored_by']!==$actor && $latest['status']==='draft';
-            if($mayReview)$csrf=OfficeAiKnowledgeReview::token($operator->sessionId,$secret,$project,$domain,$id,(string)$latest['revision'],(string)$latest['content_sha256']);
+            $own=(string)$latest['authored_by']===$actor;
+            $mayReview=$validContext && $latest['status']==='draft'
+                && (!$own || array_key_exists('self_approved',$latest))
+                && $access($actor,'project',$project,$own?'approve_own':'review');
+            if($mayReview)$csrf=OfficeAiKnowledgeReview::token($operator->sessionId,$secret,$project,$domain,$id,(string)$latest['revision'],(string)$latest['content_sha256'],$own);
             if($validContext&&in_array($latest['status'],['draft','approved'],true)&&$access($actor,'project',$project,'withdraw'))
                 $withdrawCsrf=OfficeAiKnowledgeReview::withdrawalToken($operator->sessionId,$secret,$project,$domain,$id,(string)$latest['revision'],(string)$latest['content_sha256'],(string)$latest['status']);
             if($withdrawError!==''&&($withdrawCsrf===''||(string)$latest['revision']!==($_POST['revision']??null)
                 ||$latest['status']!==($_POST['expected_status']??null)||!hash_equals($withdrawCsrf,(string)($_POST['csrf']??'')))){
                 http_response_code(409);exit('Kennisbron gewijzigd. Open de bron opnieuw.');
             }
-            $panel=OfficeAiKnowledgeView::reviewPanel($history,$actor,$csrf,$mayReview,$withdrawCsrf,$retryReason,$withdrawError!=='');
+            $revisionForm=[];
+            if($validContext&&(int)$latest['revision']<4294967295&&in_array($latest['status'],['draft','approved','withdrawn'],true)
+                &&$access($actor,'project',$project,'create')&&($fields=OfficeAiKnowledgeReview::revisionFields($latest))!==null){
+                $revisionCsrf=OfficeAiKnowledgeReview::revisionToken($operator->sessionId,$secret,$project,$domain,$id,(string)$latest['revision'],(string)$latest['content_sha256'],(string)$latest['status']);
+                if($revisionError!==''&&(!hash_equals($revisionCsrf,(string)($_POST['csrf']??'')))){
+                    http_response_code(409);exit('Kennisbron gewijzigd. Open de bron opnieuw.');
+                }
+                $revisionForm=['csrf'=>$revisionCsrf,'fields'=>$revisionError!==''?$retryFields:$fields,'retry'=>$revisionError!==''];
+            }
+            if($revisionError!==''&&!$revisionForm){http_response_code(409);exit('Kennisbron gewijzigd. Open de bron opnieuw.');}
+            $panel=OfficeAiKnowledgeView::reviewPanel($history,$actor,$csrf,$mayReview,$withdrawCsrf,$retryReason,$withdrawError!=='',$revisionForm,$own && $mayReview);
         }
     }
     $e=static fn(string $s):string=>htmlspecialchars($s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
@@ -152,7 +170,9 @@ try {
         if(count($rows)===100&&(int)$offset<100000)echo '<p><a href="'.$e($path.'?'.http_build_query($pageQuery+['offset'=>(int)$offset+100])).'">Volgende 100 regels</a></p>';
         if(($_GET['approved']??null)==='1'&&$history&&$history[0]['status']==='approved')echo '<p role="status">Revisie is goedgekeurd.</p>';
         if(($_GET['withdrawn']??null)==='1'&&$history&&$history[0]['status']==='withdrawn')echo '<p role="status">Revisie is ingetrokken.</p>';
+        if(($_GET['revised']??null)==='1'&&$history&&$history[0]['status']==='draft')echo '<p role="status">Nieuwe conceptrevisie opgeslagen; goedkeuring is nog nodig.</p>';
         if($withdrawError!=='')echo '<p role="alert">'.$e($withdrawError).'</p>';
+        if($revisionError!=='')echo '<p role="alert">'.$e($revisionError).'</p>';
         echo $panel;
     }
     echo '</main></body></html>';

@@ -54,6 +54,10 @@ try {
     header('Location: ' . \Brebo\Office\Intake\OfficeMount::route('inloggen'), true, 302);
     exit;
   }
+  // Default only on the test project landing page; retain existing list bookmarks.
+  $requestedView = is_string($_GET['view'] ?? null) ? $_GET['view'] :
+    (\Brebo\Office\Intake\OfficeMount::isTest() && $_GET === [] ? 'gantt' : 'list');
+  $compactOverall = \Brebo\Office\Intake\OfficeMount::isTest() && $requestedView === 'gantt';
   $ganttDemoRequest = \Brebo\Office\Intake\OfficeMount::isTest()
     && ($_GET['view'] ?? '') === 'gantt' && ($_GET['demo'] ?? '') === '1';
   $demoSql = $ganttDemoRequest ? " AND (UPPER(p.code) LIKE 'DEMO-%' OR UPPER(p.code) LIKE 'TEST-%')" : '';
@@ -65,7 +69,7 @@ try {
      LEFT JOIN office_project_buildings pb ON pb.project_id = p.id
      WHERE m.operator_id = :operator_id AND m.permission IN ('read','manage') AND a.active = 1" . $demoSql . "
      GROUP BY p.id, p.code, p.title, p.status
-     ORDER BY p.id DESC LIMIT 100"
+     ORDER BY p.id DESC" . ($compactOverall ? '' : ' LIMIT 100')
   );
   $statement->execute([':operator_id' => $operator->operatorId]);
   $projects = $statement->fetchAll(PDO::FETCH_ASSOC);
@@ -112,7 +116,7 @@ try {
 $escape = static fn(mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $base = \Brebo\Office\Intake\OfficeMount::basePath();
 $inzetView = \Brebo\Office\Intake\OfficeMount::isTest() && ($_GET['view'] ?? '') === 'inzet';
-$ganttView = !$inzetView && ($_GET['view'] ?? '') === 'gantt';
+$ganttView = !$inzetView && $requestedView === 'gantt';
 $kanbanView = !$inzetView && ($_GET['view'] ?? '') === 'kanban';
 $externalPortfolio = !$inzetView && \Brebo\Office\Intake\OfficeMount::isTest();
 require_once dirname(__DIR__) . '/src/Project/OfficeProjectPortfolioView.php';
@@ -249,9 +253,9 @@ if ($inzetView) {
       $overview = new \Brebo\Office\Inzet\OfficeInzetHoursOverview($db);
       require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetWeekCalendar.php';
       $weekInput = (string)($_GET['week'] ?? '');
-      $weekStart = new DateTimeImmutable('monday this week');
+      $weekStart = new DateTimeImmutable('monday this week', new DateTimeZone('Europe/Brussels'));
       if (preg_match('/^([0-9]{4})-W(0[1-9]|[1-4][0-9]|5[0-3])$/D', $weekInput, $match)) {
-        $candidate = (new DateTimeImmutable())->setISODate((int)$match[1], (int)$match[2], 1)->setTime(0, 0);
+        $candidate = (new DateTimeImmutable('now', new DateTimeZone('Europe/Brussels')))->setISODate((int)$match[1], (int)$match[2], 1)->setTime(0, 0);
         if ($candidate->format('o-\\WW') === $weekInput) $weekStart = $candidate;
       }
       $weekStart = $weekStart->setTime(0, 0);
@@ -271,9 +275,9 @@ if ($inzetView) {
           echo '<p role="status">Uren van project #' . $projectId . ' tijdelijk niet beschikbaar (meldcode ' . $escape($incidentId) . '). Andere projecten blijven zichtbaar.</p>';
           continue;
         }
+        $projectCalendarRows[$projectId] = $projectResult;
         if (!$projectResult['available']) continue;
         if(array_key_exists('active',$projectResult))$netEvidence[$projectId]=$projectResult;
-        $projectCalendarRows[$projectId] = ['title'=>(string)$project['title'], 'sessions'=>$projectResult['sessions']];
         foreach ($projectResult['sessions'] as $session) $allProjectSessions[] = $session;
       }
       $demoMode = \Brebo\Office\Intake\OfficeMount::isTest() && (string)($_GET['demo'] ?? '') === '1';
@@ -321,32 +325,60 @@ if ($inzetView) {
         echo \Brebo\Office\Inzet\OfficeInzetWeekCalendar::render($allProjectSessions, $weekStart, $escape, $projectNames,$exactNet);
         echo '<p>Open de projectverdeling onder een medewerker voor de uitsplitsing per werkdag.</p>';
       }
-      echo '<h3>Details en afwijkingen per project</h3>';
-      foreach ($projects as $project) {
+      // Never mix real attendance details into the demonstrative calendar.
+      if (!$demoMode) {
+      echo '<h3>Details en afwijkingen per project · week ' . $escape($weekStart->format('W / o')) . '</h3>';
+      require_once dirname(__DIR__).'/src/Inzet/OfficeInzetCalendar.php';
+      require_once dirname(__DIR__).'/src/Dashboard/OfficeLabourWeeks.php';
+      $signalNow=new DateTimeImmutable('now',new DateTimeZone('Europe/Brussels'));
+      $signalCount=static function(array $evidence)use($weekStart,$signalNow):?int {
+        if (getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')!=='enabled'||$evidence===[]) return null;
         try {
-          $result = $overview->forProject($operator->operatorId, (int)$project['id']);
-        } catch (Throwable $projectError) {
-          $incidentId = bin2hex(random_bytes(6));
-          error_log('[Office Inzet project detail ' . (int)$project['id'] . ' incident ' . $incidentId . '] ' . get_class($projectError) . ': ' . $projectError->getMessage());
-          echo '<p role="status">Projectdetails tijdelijk niet beschikbaar (meldcode ' . $escape($incidentId) . ').</p>';
+          return \Brebo\Office\Dashboard\OfficeLabourWeeks::clock($evidence,$weekStart,$signalNow)['anomalies'];
+        } catch(Throwable) {
+          return null;
+        }
+      };
+      // The portfolio is bounded to 100 projects. Do not imply completeness at that limit.
+      $totalSignals=count($projects)<100&&count($netEvidence)===count($projects)?$signalCount($netEvidence):null;
+      echo '<p role="status">Kloksignalen (alle projecten): '.($totalSignals===null?'onbekend':$totalSignals).'</p>';
+      echo '<p>Dezelfde klokcontrole als op het hoofddashboard. Bronmeldingen staan apart; projectaantallen zijn niet optelbaar bij projectoverstijgende afwijkingen.</p>';
+      $weekFrom=$weekStart->getTimestamp(); $weekTo=$weekStart->modify('+7 days')->getTimestamp();
+      $todayLocal=(new DateTimeImmutable('now',new DateTimeZone('Europe/Brussels')))->setTime(0,0)->getTimestamp();
+      $stamp=static fn(string $at):int=>\Brebo\Office\Inzet\OfficeInzetCalendar::timestamp($at);
+      foreach ($projects as $project) {
+        $projectId=(int)$project['id'];
+        $result=$projectCalendarRows[$projectId]??null;
+        $detailUrl=$base.'/projecten/detail?'.http_build_query(['id'=>$projectId,'tab'=>'arbeid-inzet','year'=>$weekStart->format('o'),'week'=>$weekStart->format('W')]);
+        echo '<section><h4>'.$escape((string)$project['title']).' · <a href="'.$escape($detailUrl).'">Open Arbeid / beoordelen ↗</a></h4>';
+        if ($result===null||!$result['available']) {
+          echo '<p>OnSite-weekgegevens niet beschikbaar. Kloksignalen: onbekend.</p></section>';
           continue;
         }
-        echo '<details><summary>' . $escape((string)$project['title']) . '</summary>';
-        if (!$result['available']) {
-          echo '<p>OnSite-klokgebeurtenissen nog niet aangesloten.</p>';
-        } else {
-          echo '<p>Sessies: ' . count($result['sessions']) . ' · Afwijkingen: ' . count($result['exceptions']) . '</p>';
-          echo \Brebo\Office\Inzet\OfficeInzetWeekCalendar::render($result['sessions'], $weekStart, $escape);
-          echo '<table><thead><tr><th>Medewerker-ID</th><th>Start</th><th>Einde</th><th>Uren</th><th>Status</th></tr></thead><tbody>';
-          foreach ($result['sessions'] as $session) {
-            echo '<tr><td>' . (int)$session['person_id'] . '</td><td>' . $escape((string)$session['started_at']) . '</td><td>' . $escape((string)$session['ended_at']) . '</td><td>' . number_format((int)$session['duration_seconds'] / 3600, 2, ',', '.') . '</td><td>Ter controle</td></tr>';
-          }
-          echo '</tbody></table>';
-          foreach ($result['exceptions'] as $exception) {
-            echo '<p>Afwijking: ' . $escape((string)$exception['reason']) . ' · medewerker ' . (int)$exception['person_id'] . '</p>';
-          }
+        $sessions=array_values(array_filter($result['sessions'],static fn(array $session):bool=>
+          $stamp((string)$session['started_at'])<$weekTo&&$stamp((string)$session['ended_at'])>$weekFrom));
+        $exceptions=array_values(array_filter($result['exceptions'],static function(array $x)use($stamp,$weekFrom,$weekTo,$todayLocal):bool{
+          if(!isset($x['occurred_at']))return true;
+          $at=$stamp((string)$x['occurred_at']);
+          if(($x['reason']??'')==='open_session')return $at<$weekTo&&$at<$todayLocal&&time()>=$weekFrom;
+          return $at>=$weekFrom&&$at<$weekTo;
+        }));
+        $projectSignals=isset($netEvidence[$projectId])?$signalCount([$projectId=>$netEvidence[$projectId]]):null;
+        echo '<p>Sessies: '.count($sessions).' · Kloksignalen: '.($projectSignals===null?'onbekend':$projectSignals).' · Bronmeldingen: '.count($exceptions).'</p>';
+        foreach($exceptions as $exception){
+          echo '<p role="status">Afwijking: '.$escape((string)$exception['reason']).' · medewerker '.(int)$exception['person_id']
+            .(!isset($exception['occurred_at'])?' · week niet vastgesteld':'').'</p>';
         }
-        echo '</details>';
+        if($sessions===[]){echo '<p>Geen afgesloten sessies in deze week.</p></section>';continue;}
+        echo '<table><thead><tr><th>Medewerker-ID</th><th>Start</th><th>Einde</th><th>Bruto uren in week</th><th>Actie</th></tr></thead><tbody>';
+        foreach($sessions as $session){
+          $startAt=$stamp((string)$session['started_at']);$endAt=$stamp((string)$session['ended_at']);
+          $seconds=max(0,min($weekTo,$endAt)-max($weekFrom,$startAt));
+          $action=($endAt<=$startAt||$endAt>$signalNow->getTimestamp()||$endAt-$startAt>86400)?'Ongeldige klokduur · beoordelen':'Controleren';
+          echo '<tr><td>'.(int)$session['person_id'].'</td><td>'.$escape((string)$session['started_at']).'</td><td>'.$escape((string)$session['ended_at']).'</td><td>'.number_format($seconds/3600,2,',','.').'</td><td><a href="'.$escape($detailUrl).'">'.$escape($action).'</a></td></tr>';
+        }
+        echo '</tbody></table></section>';
+      }
       }
     } catch (Throwable $error) {
       // Keep sensitive attendance details out of the browser, but log a
@@ -667,12 +699,14 @@ if ($inzetView) {
   }
 }
 if (!$inzetView) {
-  if(($ganttView||$kanbanView)&&\Brebo\Office\Intake\OfficeMount::isTest()
+  if((($ganttView&&!$compactOverall)||$kanbanView)&&\Brebo\Office\Intake\OfficeMount::isTest()
     &&($_GET['demo']??'')!=='1'&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
     require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
     echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
   }
-if (!$inzetView) {
+if ($externalPortfolio) {
+  echo '<nav aria-label="Projectweergaven" class="office-view-switch"><a href="' . $escape($base . '/projecten?view=gantt') . '"' . ($ganttView ? ' aria-current="page"' : '') . '>Overallplanning</a><a href="' . $escape($base . '/projecten?view=list') . '"' . (!$ganttView && !$kanbanView ? ' aria-current="page"' : '') . '>Lijst</a><a href="' . $escape($base . '/projecten?view=kanban') . '"' . ($kanbanView ? ' aria-current="page"' : '') . '>Planbord</a></nav>';
+} else {
   echo '<nav aria-label="Projectweergaven" class="office-view-switch"><a href="' . $escape($base . '/projecten') . '">Lijst</a><a href="' . $escape($base . '/projecten?view=gantt') . '">Planschema</a><a href="' . $escape($base . '/projecten?view=kanban') . '">Planbord</a></nav>';
 }
 if ($kanbanView) {
@@ -690,6 +724,30 @@ if ($kanbanView) {
       preg_match('/^(DEMO|TEST)-/i', (string)($project['code'] ?? '')) === 1));
     echo '<p role="status" class="office-portfolio-test-notice"><strong>TESTPROJECTEN UIT OFFICE-DATABASE.</strong> Geen fictieve PHP-records. Alleen projecten met code DEMO- of TEST- en bestaande toegangsrechten.</p>';
   }
+  if ($compactOverall) {
+    require_once dirname(__DIR__) . '/src/Project/OfficeProjectPortfolioGantt.php';
+    $window = \Brebo\Office\Project\OfficeProjectPortfolioGantt::window($_GET);
+    $capacity = null;
+    if ($window['mode'] === 'capacity' && !$demo
+      && getenv('OFFICE_TEST_INZET_SHIFTS_ENABLED') === 'enabled'
+      && getenv('OFFICE_TEST_INZET_SHIFTS_SCHEMA_VERIFIED') === 'enabled') {
+      try {
+        require_once dirname(__DIR__) . '/src/Project/OfficeProjectPortfolioPlannedHours.php';
+        $capacity = [];
+        for ($i=0; $i<$window['weeks']; $i++) {
+          $weekStart = $window['from']->modify('+'.($i*7).' days');
+          $capacity[] = \Brebo\Office\Project\OfficeProjectPortfolioPlannedHours::forWeek(
+            $db, (string)$operator->operatorId, (int)$weekStart->format('o'), (int)$weekStart->format('W')
+          );
+        }
+      } catch (Throwable $unavailable) { $capacity = null; }
+    }
+    echo \Brebo\Office\Project\OfficeProjectPortfolioGantt::renderCompact($projects, $base, $window, $capacity, $demo, $liveClockNonce);
+    if (!$demo && getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
+      require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+      echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
+    }
+  } else {
   $criticalOnly = ($_GET['filter'] ?? '') === 'kritiek';
   $sortOptions = ['name_asc'=>'Naam A-Z','name_desc'=>'Naam Z-A','newest'=>'Nieuwste eerst','oldest'=>'Oudste eerst','status'=>'Status','buildings'=>'Meeste gebouwen'];
   $groupOptions = ['none'=>'Geen groepering','status'=>'Status','buildings'=>'Gebouwen gekoppeld'];
@@ -750,6 +808,7 @@ if ($kanbanView) {
         echo '</details>';
       }
     }
+  }
   }
 } elseif (!$inzetView) {
   require_once dirname(__DIR__) . '/src/Project/OfficeProjectPageStructure.php';

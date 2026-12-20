@@ -8,7 +8,7 @@ final class OfficeProjectWorkspace
 {
     public const PRIMARY = [
         'overzicht'=>'Overzicht', 'werkvoorbereiding'=>'Werkvoorbereiding',
-        'uitvoering'=>'Uitvoering', 'finance'=>'Finance', 'dossier'=>'Dossier',
+        'uitvoering'=>'Uitvoering', 'arbeid-inzet'=>'Arbeid', 'finance'=>'Finance', 'dossier'=>'Dossier',
     ];
 
     public const SECTIONS = [
@@ -18,7 +18,7 @@ final class OfficeProjectWorkspace
             'wbs-rbs'=>'Werkpakketten en instructies', 'vgm'=>'Veiligheid',
         ],
         'uitvoering'=>[
-            'uitvoering'=>'Werkplanning en voortgang', 'arbeid-inzet'=>'Arbeid en inzet',
+            'uitvoering'=>'Werkplanning en voortgang',
             'extra-werk'=>'Meer- en minderwerk', 'oplevering'=>'Oplevering',
         ],
         'finance'=>['werkbegroting'=>'Werkbegroting', 'verkoop'=>'Opdracht en facturatie'],
@@ -29,7 +29,7 @@ final class OfficeProjectWorkspace
         return match ($tab) {
             'werk', 'kickstart' => 'werkvoorbereiding',
             'werkpakketten' => 'wbs-rbs',
-            'inzet' => 'arbeid-inzet',
+            'inzet', 'arbeid' => 'arbeid-inzet',
             'financieel', 'finance' => 'werkbegroting',
             default => $tab,
         };

@@ -75,6 +75,114 @@ final class OfficeCalcCommercialRepository
 
     public static function money(int $cents): string { return bcdiv((string)$cents, '100', 2); }
 
+    public static function orderedTailStorageAvailable(): bool
+    {
+        return self::available() && getenv('OFFICE_CALC_ORDERED_TAIL_SCHEMA_VERIFIED')==='enabled';
+    }
+
+    /** Deterministically distribute fractional cents across the canonical
+     * cost categories, never round the component totals independently.
+     * The sum equals the one rounded canonical direct cost. */
+    public static function orderedTailBasis(array $rows, string $direct): array
+    {
+        $summary=OfficeCalcLineRules::summarize($rows);
+        if(bccomp($summary['direct_total'],$direct,8)!==0)
+            throw new DomainException('De kostensoorten wijken af van de directe kosten.');
+        $components=[];$remainders=[];$floorSum=0;
+        $directCents=self::cents($summary['direct_total']);
+        foreach($summary['component_totals'] as $kind=>$amount){
+            if(bccomp($amount,'0',8)<0)throw new DomainException('Negatieve kostengrondslag.');
+            $scaled=bcmul($amount,'100',8);
+            $components[$kind]=(int)bcadd($scaled,'0',0);
+            $floorSum+=$components[$kind];
+            $remainders[$kind]=bcsub($scaled,(string)$components[$kind],8);
+        }
+        uksort($remainders,static function(string $a,string $b)use($remainders):int{
+            $cmp=bccomp($remainders[$b],$remainders[$a],8);
+            return $cmp!==0?$cmp:strcmp($a,$b);
+        });
+        $left=$directCents-$floorSum;
+        if($left<0||$left>count($components))throw new DomainException('Onjuiste centenverdeling.');
+        foreach($remainders as $kind=>$_){if($left===0)break;$components[$kind]++;$left--;}
+        return ['components'=>$components,'exact_components'=>$summary['component_totals'],
+            'direct_cents'=>$directCents,'direct_decimal'=>$summary['direct_total']];
+    }
+
+    /** Preview only: read the current authorized canonical draft under the
+     * same lock and optimistic revision check as commercial saves.
+     * No commercial state or sales price is written by this method. */
+    public function previewOrderedTail(int $draft,int $actor,array $rules,callable $rights,string $expected):array
+    {
+        return $this->locked($draft,$actor,$rights,function()use($draft,$rules,$expected):array{
+            $audit=new OfficeCalcDraftCollaboration($this->db);
+            $state=$audit->state($draft);
+            $audit->expect($expected,$state);
+            if($state['version']===null||($state['calculation']['status']??null)!=='draft')
+                throw new DomainException('Maak eerst een bewerkbaar calculatieconcept.');
+            $this->assertMutable($state['version']);
+            $rows=array_values(array_filter($state['lines'],static fn(array $row):bool=>($row['line_type']??null)==='item'));
+            $basis=self::orderedTailBasis($rows,(string)$state['version']['direct_cost']);
+            try{
+                $result=(new OfficeCalcCommercialCalculator())->calculateOrderedTail($basis['components'],$rules);
+            }catch(\InvalidArgumentException $e){throw new DomainException($e->getMessage(),0,$e);}
+            if($result['sale_cents']>999999999999)throw new DomainException('De verkoopprijs valt buiten het ondersteunde bereik.');
+            return $result+['version_id'=>(int)$state['version']['id'],'token'=>$audit->token($state),
+                'exact_components'=>$basis['exact_components']];
+        });
+    }
+
+
+    /** Saved version-local draft definition. It does not activate a commercial
+     * method. Existing quotation prices and historical snapshots stay intact. */
+    public function saveOrderedTailDraft(int $draft,int $actor,array $rules,callable $rights,string $expected):array
+    {
+        if(!self::orderedTailStorageAvailable())throw new DomainException('Opslag van het vrije staartblad is nog niet vrijgegeven.');
+        return $this->locked($draft,$actor,$rights,function()use($draft,$actor,$rules,$expected):array{
+            $audit=new OfficeCalcDraftCollaboration($this->db);
+            $before=$audit->state($draft);
+            $audit->expect($expected,$before);
+            if($before['version']===null||($before['calculation']['status']??null)!=='draft')
+                throw new DomainException('Maak eerst een bewerkbaar calculatieconcept.');
+            $this->assertMutable($before['version']);
+            if(!array_key_exists('ordered_tail_draft_json',$before['version']))
+                throw new DomainException('De vereiste staartbladopslag ontbreekt.');
+            $rows=array_values(array_filter($before['lines'],static fn(array $row):bool=>($row['line_type']??null)==='item'));
+            $basis=self::orderedTailBasis($rows,(string)$before['version']['direct_cost']);
+            try{
+                $result=(new OfficeCalcCommercialCalculator())->calculateOrderedTail($basis['components'],$rules);
+            }catch(\InvalidArgumentException $e){throw new DomainException($e->getMessage(),0,$e);}
+            if($result['sale_cents']>999999999999)throw new DomainException('De verkoopprijs valt buiten het ondersteunde bereik.');
+            $json=json_encode(['contract'=>'office-ordered-tail-draft-v1','rules'=>$rules],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+            if(strlen($json)>65536)throw new DomainException('Het staartblad is te groot.');
+            $version=(int)$before['version']['id'];
+            $q=$this->db->prepare("UPDATE calculation_versions SET ordered_tail_draft_json=? WHERE id=? AND status='draft'");
+            $q->execute([$json,$version]);
+            $after=$audit->state($draft);
+            if(($after['version']['ordered_tail_draft_json']??null)!==$json
+                ||($after['version']['sales_price']??null)!==($before['version']['sales_price']??null))
+                throw new DomainException('De staartbladopslag kon niet worden bevestigd.');
+            $audit->record($draft,$actor,'revision_saved','Vrij staartblad als concept opgeslagen; verkoopprijs ongewijzigd',$before,$after);
+            return $result+['version_id'=>$version,'token'=>$audit->token($audit->state($draft)),
+                'exact_components'=>$basis['exact_components']];
+        });
+    }
+
+    private static function storedOrderedTailDraft(array $version):?array
+    {
+        if(!self::orderedTailStorageAvailable())return null;
+        if(!array_key_exists('ordered_tail_draft_json',$version))
+            throw new DomainException('De vereiste staartbladopslag ontbreekt.');
+        $raw=$version['ordered_tail_draft_json'];
+        if($raw===null)return null;
+        if(!is_string($raw)||strlen($raw)>65536)throw new DomainException('Ongeldig opgeslagen staartbladconcept.');
+        try{$value=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}
+        catch(\JsonException $error){throw new DomainException('Ongeldig opgeslagen staartbladconcept.',0,$error);}
+        if(!is_array($value)||($value['contract']??null)!=='office-ordered-tail-draft-v1'
+            ||!is_array($value['rules']??null)||!array_is_list($value['rules'])||count($value['rules'])>50)
+            throw new DomainException('Ongeldig opgeslagen staartbladconcept.');
+        return $value['rules'];
+    }
+
     private static function reason(string $reason): string
     {
         $reason = trim($reason);
@@ -119,6 +227,7 @@ final class OfficeCalcCommercialRepository
         } else {
             $model = $this->model((int)$state['version']['id']);
         }
+        $model['ordered_tail_draft']=is_array($state['version'])?self::storedOrderedTailDraft($state['version']):null;
         $model['token'] = $audit->token($state);
         return $model;
     }
@@ -141,6 +250,8 @@ final class OfficeCalcCommercialRepository
             $q->execute([$identity,'CRM-DRAFT-'.$draft,'CRM calculatie #'.$draft]);
             $calculation = ['id'=>(int)$this->db->lastInsertId()];
         }
+        require_once __DIR__.'/OfficeCalcVersionSelection.php';
+        OfficeCalcVersionSelection::initialNumber($this->db,(int)$calculation['id']);
         $q = $this->db->prepare("INSERT INTO calculation_versions(calculation_id,version_no,status) VALUES(?,1,'draft')");
         $q->execute([$calculation['id']]);
         return (int)$this->db->lastInsertId();

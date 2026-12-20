@@ -36,8 +36,19 @@ foreach(['name="method"','value="tail_costs"','value="single_margin"','name="mar
 }
 $check(str_contains($html,'Kozijnen &lt;script&gt;')&&!str_contains($html,'Kozijnen <script>'),
     'Part labels must be HTML escaped');
-$check(substr_count($html,'name="expected_revision"')===3 && substr_count($html,'name="csrf"')===3,
-    'Central, recipe and loose-line forms preserve revision and CSRF');
+$check(substr_count($html,'name="expected_revision"')===4 && substr_count($html,'name="csrf"')===4,
+    'Central, recipe, loose-line and ordered-tail preview forms preserve revision and CSRF');
+foreach(['preview_ordered_tail','tail_rows[0][label]','tail_command','+ Staartregel','Bereken proefprijs','De bestaande verkoopprijs verandert niet'] as $token)
+    $check(str_contains($html,$token),'Missing ordered tail preview: '.$token);
+$orderedTailRows=[['id'=>'s1','type'=>'fixed','label'=>'Proef <script>','amount'=>'25']];
+$orderedTailPreview=['direct_cents'=>110000,'sale_cents'=>112500,'rows'=>[
+    ['rule'=>['label'=>'Proef <script>'],'basis_cents'=>null,'delta_cents'=>2500,'running_cents'=>112500]]];
+$_POST=['action'=>'preview_ordered_tail'];
+ob_start();require __DIR__.'/../public/office-calc-crm-commercial-panel.php';$previewHtml=ob_get_clean();
+$check(str_contains($previewHtml,'Proef &lt;script&gt;')&&!str_contains($previewHtml,'Proef <script>')
+    &&str_contains($previewHtml,'1.125,00')&&str_contains($previewHtml,'niet opgeslagen.')
+    &&str_contains($previewHtml,'1.220,00'),'Preview remains escaped, separate and non-binding');
+$_POST=[];unset($orderedTailRows,$orderedTailPreview);
 putenv('OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED=disabled');
 $commercial['method']='tail_costs';
 $commercial['recipes']['r1']['inherited']=['ak'=>true,'risk'=>true,'profit'=>true];

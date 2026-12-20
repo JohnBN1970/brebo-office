@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { canonicalLanguage, languageContentSchema, previewLanguage } from "./onsite-language";
+import { canonicalLanguage, languageContentSchema, previewLanguage, speechNeedsReview, employeeSpeechNeedsReview } from "./onsite-language";
 import { ProviderResponseError, ProviderTimeoutError, translateOnSiteText } from "./openai";
 
 // A deliberately narrow test transport: metadata-free PCM WAV, mono, 16 kHz,
@@ -38,15 +38,24 @@ const providerSchema = z.object({
   languages: z.array(z.object({code:z.string().max(64)})).max(32).optional(),
 });
 
-export async function speechPreview(input: Pick<SpeechRequest, "target_language"> & {source_language_hint?: string | undefined}, audio: Uint8Array<ArrayBuffer>, env: Env) {
+export async function speechPreview(input: Pick<SpeechRequest, "target_language"> & {source_language_hint?: string | undefined; contract?: string}, audio: Uint8Array<ArrayBuffer>, env: Env) {
   const form = new FormData();
   form.set("file", new Blob([audio.buffer], {type:"audio/wav"}), "sample.wav");
   form.set("model", "gpt-transcribe");
   form.set("response_format","json");
-  if (input.source_language_hint) {
-    const hint = canonicalLanguage(input.source_language_hint);
-    if (hint) form.set("prompt", "Expected speaker language: " + hint);
+  const employee = input.contract === "onsite-employee-language-v1";
+  // A preference is a hint, never a forced language or a detection result.
+  const preferred = canonicalLanguage(input.source_language_hint ?? "")?.split("-")[0];
+  if (employee && preferred && ["nl","pl","uk","cs","ro","tr","en"].includes(preferred)) {
+    for (const tag of new Set([preferred,"nl"])) form.append("languages[]",tag);
   }
+  // Spelling hints only. Never suggest example measurements or force a language.
+  for (const word of ["kozijn", "stelkozijn", "negge", "glaslat", "ościeżnica", "склопакет",
+                      "zárubeň", "tâmplărie", "doğrama", "glazing bead"]) {
+    form.append("keywords[]", word);
+  }
+  // Preserve the spoken language and technical quantities; a profile preference is not evidence of the recording language.
+  form.set("prompt", "Transcribe verbatim in the language actually spoken, including language switches. Preserve spoken numbers, dimensions, units and construction terminology. Window frame vocabulary where audible: kozijn, rama okienna, віконна рама, okenní rám, tocul ferestrei, pencere kasası. Write unambiguous measurements in digits without thousands separators. Keep unclear quantities in words. Use the original script, including Ukrainian Cyrillic when spoken. Do not translate, correct measurements, or invent missing words.");
   const controller = new AbortController();
   const configured = Number(env.OPENAI_TIMEOUT_MS);
   const timeout = setTimeout(()=>controller.abort(), Number.isFinite(configured)&&configured>0 ? Math.min(configured,60000):30000);
@@ -73,14 +82,27 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
   // Some providers return only text; in that case ask the existing text
   // translator to identify its language, preserving the original transcript.
   let result: ReturnType<typeof previewLanguage> | null = null;
-  if (translation.success && (detected.length===1 || parsed.data.languages===undefined)) {
+  const needsReview = employee ? employeeSpeechNeedsReview : speechNeedsReview;
+  const hold = employee && needsReview(text);
+  if (!hold && translation.success && (detected.length===1 || parsed.data.languages===undefined)) {
     try {
       const independentInput = {
         ...translation.data,
         source_language: null
       };
-      const independentResult = await translateOnSiteText(independentInput,env);
-      result=previewLanguage(translation.data,independentResult);
+      const independentResult = await translateOnSiteText(independentInput,env,false,true);
+      // Compare English grouped millimetres only after independent detection.
+      // Keep the original transcript for display. Never strip decimal commas
+      // from Dutch speech, codes, unlabelled numbers or the translated text.
+      const english = independentResult.detected_language?.split("-")[0] === "en";
+      const comparison = english && input.target_language.split("-")[0] === "nl"
+        ? text.replace(/(?<![\p{L}\p{N}.,])([1-9]\d{0,2}),(\d{3})(?=\s*(?:mm|millimet(?:er|re)s?)\b)/giu, "$1$2")
+        : text;
+      const checked = previewLanguage({...translation.data, text:comparison}, independentResult);
+      result = checked.status === "translated" &&
+        (needsReview(text) || needsReview(checked.translated_text ?? ""))
+        ? {...checked, status:"uncertain", translated_text:null, warning:"Check spoken dimensions and terminology against the recording."}
+        : checked;
       if (parsed.data.languages===undefined && result.detected_language!==null)
         detected.push(result.detected_language);
     } catch (error) {
@@ -91,6 +113,6 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
   return {contract:"onsite-speech-v1",source_text:translation.success?text:null,detected_languages:detected,
     target_language:canonicalLanguage(input.target_language),status:result?.status??"uncertain",
     translated_text:result?.translated_text??null,
-    warning:result?.warning??(result?null:"Speech or source language requires manual review."),
+    warning:hold ? "Check spoken measurements against the recording." : result?.warning??(result?null:"Speech or source language requires manual review."),
     human_review_required:true,stored:false,sent:false};
 }

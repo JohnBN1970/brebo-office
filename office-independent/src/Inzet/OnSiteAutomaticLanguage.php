@@ -18,6 +18,11 @@ final class OnSiteAutomaticLanguage
             && OnSiteEmployeeLanguageClient::automaticEnabled()
             && getenv('OFFICE_TEST_ONSITE_AUTOMATIC_LANGUAGE_SCHEMA_VERIFIED')==='enabled';
     }
+    /** A combined worker may claim jobs only when both local engines are ready. */
+    public static function localWorkerCanClaim(bool $automaticEnabled,bool $translationReady,string $speechReadiness): bool {
+        return $automaticEnabled&&$translationReady&&$speechReadiness==='configured';
+    }
+
     private static function personnelEnabled(): bool {
         return getenv('OFFICE_TEST_PERSONNEL_DETAILS_SCHEMA_VERIFIED')==='enabled';
     }
@@ -113,17 +118,12 @@ final class OnSiteAutomaticLanguage
             JOIN office_documents d ON d.id=a.document_id AND d.original_id=a.original_id
             WHERE a.event_id=? AND d.mime_type='audio/wav' AND d.lifecycle_status='active'",[$job['report_event_id']]);
         if(!$doc)return null;
+        // Only pass a configured base language. Never default an absent preference to Dutch.
         $hint=null;
-        if(self::personnelEnabled()){
-            $profile=$this->one(
-                'SELECT preferred_language FROM office_inzet_personnel_details WHERE person_id=?',
-                [$r['person_id']]
-            );
-            $candidate=$profile['preferred_language']??null;
-            if(is_string($candidate)&&strlen($candidate)<=8
-                &&preg_match('/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/D',$candidate)
-                &&!in_array(strtolower(explode('-',$candidate)[0]),['und','mul','zxx'],true))
-                $hint=strtolower($candidate);
+        if(self::personnelEnabled() && $voiceReader!==null){
+            $profile=$this->one("SELECT preferred_language FROM office_inzet_personnel_details WHERE person_id=?",[$r['person_id']]);
+            $tag=strtolower(trim((string)($profile['preferred_language']??'')));
+            if(preg_match('/^(nl|pl|uk|cs|ro|tr|en)(?:-[a-z0-9]{1,8})*$/D',$tag,$matches))$hint=$matches[1];
         }
         // The separate CLI identity never opens private document files.
         // The loopback reader independently verifies the same job, live ACL,

@@ -4,8 +4,14 @@ declare(strict_types=1);
 /** Shared, read-only contract for the registered Calc migrations and privileged VPS preflight. */
 final class OfficeCalcWorkbenchSchemaPlan
 {
-    public const FLAGS = ['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED','OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED','OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED','OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED','OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED','OFFICE_CALC_UNIT_CATALOG_SCHEMA_VERIFIED'];
+    public const FLAGS = ['OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED','OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED','OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED','OFFICE_CALC_AI_PROPOSALS_SCHEMA_VERIFIED','OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED','OFFICE_CALC_PRINT_PROFILES_SCHEMA_VERIFIED','OFFICE_CALC_UNIT_CATALOG_SCHEMA_VERIFIED','OFFICE_CALC_LABOR_SCHEMA_VERIFIED','OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED','OFFICE_CALC_ORDERED_TAIL_SCHEMA_VERIFIED'];
     private const SOURCES = [
+        'ordered_tail'=>['id'=>'calc-ordered-tail-20261218-v1','files'=>[
+            'deployment/vps/sql/office-calc-ordered-tail-20261218.sql'=>'33cebff5711e880e20448d16e52a07716ac80f0718e01967eef94c100cb2d55f']],
+        'external_labor'=>['id'=>'calc-external-labor-prerequisite-20261217-v1','files'=>[
+            'deployment/vps/sql/office-calc-external-labor-20261217.sql'=>'8b85d999605b302f8922a591609976b5215e293e801938b6edaaf50d9731b1f7']],
+        'external_history'=>['id'=>'calc-external-history-20261217-v1','files'=>[
+            'deployment/vps/sql/office-calc-external-history-20261217.sql'=>'9d6ed2eb5c46517315ff9712f3274f973d4efffe7392afaa587a2f368cd0a0f4']],
         'commercial'=>['id'=>'calc-commercial-20261209-v1','files'=>[
             'deployment/vps/sql/office-calc-commercial-20261209.sql'=>'37797e5820a5686485f1f357a4e2d7c9c831e34a12c3782f53da0b7df2eda1ac']],
         'structure'=>['id'=>'calc-structure-20261209-v1','files'=>[
@@ -22,7 +28,7 @@ final class OfficeCalcWorkbenchSchemaPlan
         'price_sources'=>['id'=>'calc-price-sources-20261215-v1','files'=>[
             'deployment/vps/sql/office-calc-price-sources-20261215.sql'=>'f79104cbdd92ed41b80f945eec34f73ec37f20dd4ae943211ec9da2614ac1d23']],
     ];
-    private const TABLES = ['office_calc_unit_revisions','office_calc_print_profile_revisions','calculation_versions','calculation_lines','office_operator_accounts','office_development_migrations',
+    private const TABLES = ['calculations','office_calc_external_version_sources','office_calc_unit_revisions','office_calc_print_profile_revisions','calculation_versions','calculation_lines','office_operator_accounts','office_development_migrations',
         'office_calc_recipe_commercial_overrides','office_calc_version_headings','office_calc_heading_line_links',
         'office_calc_ai_proposals','office_calc_ai_proposal_events','office_calc_line_commercial_overrides'];
 
@@ -53,7 +59,7 @@ final class OfficeCalcWorkbenchSchemaPlan
         $result=['tables'=>[],'columns'=>[],'indexes'=>[],'foreign_keys'=>[],'collations'=>[],'defaults'=>[],'extras'=>[],'delete_rules'=>[]];
         $q=$db->prepare('SELECT TABLE_NAME,ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('.$in.')');$q->execute(self::TABLES);
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)$result['tables'][$row['TABLE_NAME']]=(string)$row['ENGINE'];
-        $q=$db->prepare('SELECT TABLE_NAME,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLLATION_NAME,COLUMN_DEFAULT,EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('.$in.')');$q->execute(self::TABLES);
+        $q=$db->prepare('SELECT TABLE_NAME,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLLATION_NAME,COLUMN_DEFAULT,EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('.$in.') ORDER BY TABLE_NAME,ORDINAL_POSITION');$q->execute(self::TABLES);
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
             $table=$row['TABLE_NAME'];$column=$row['COLUMN_NAME'];
             $result['columns'][$table][$column]=['type'=>self::type((string)$row['COLUMN_TYPE']),'nullable'=>(string)$row['IS_NULLABLE']];
@@ -83,7 +89,63 @@ final class OfficeCalcWorkbenchSchemaPlan
             if (($schema['columns'][$table]['id']??null)!==['type'=>'bigint unsigned','nullable'=>'NO']) $errors[]='PREREQUISITE_ID_'.$table;
             if (($schema['indexes'][$table.'.PRIMARY']??null)!==['unique'=>true,'columns'=>['id']]) $errors[]='PREREQUISITE_PRIMARY_'.$table;
         }
-        if ($feature==='price_sources') {
+        if ($feature==='external_labor') {
+            $table='calculation_lines';
+            $definitions=[$table=>[
+                'calc_labor_norm'=>['decimal(18,4)','YES'],
+                'calc_labor_hours'=>['decimal(18,4)','YES'],
+                'calc_labor_hourly_rate'=>['decimal(18,4)','YES'],
+                'calc_labor_driver'=>['varchar(16)','YES'],
+            ]];
+            $additive=[$table=>array_keys($definitions[$table])];$indexes=[];$foreign=[];
+            $present=array_intersect(array_keys($definitions[$table]),array_keys($schema['columns'][$table]??[]));
+            if(count($present)!==0&&count($present)!==count($definitions[$table]))$errors[]='EXTERNAL_LABOR_PARTIAL_SCHEMA';
+            foreach($present as $column) {
+                if(!in_array($schema['defaults'][$table][$column]??null,[null,'NULL'],true)
+                    ||($schema['extras'][$table][$column]??'')!=='')$errors[]='EXTERNAL_LABOR_DEFAULT_OR_GENERATED_'.$column;
+            }
+            foreach(['quantity','labour_unit_cost','material_unit_cost','equipment_unit_cost','subcontracting_unit_cost','other_unit_cost'] as $column)
+                if(($schema['columns'][$table][$column]['type']??'')!=='decimal(18,4)')$errors[]='EXTERNAL_LABOR_PARENT_'.$column;
+            if(($schema['columns'][$table]['source_details']['type']??'')!=='text')$errors[]='EXTERNAL_LABOR_PARENT_SOURCE_DETAILS';
+        } elseif ($feature==='external_history') {
+            $table='office_calc_external_version_sources';
+            $definitions=[$table=>[
+                'version_id'=>['bigint unsigned','NO'],'calculation_id'=>['bigint unsigned','NO'],
+                'source_sha256'=>['char(64)','NO'],'source_manifest_sha256'=>['char(64)','NO'],
+                'modified_at_utc'=>['varchar(27)','NO'],'modified_origin'=>['varchar(24)','NO'],
+                'mapping_version'=>['varchar(64)','NO'],'review_sha256'=>['char(64)','NO'],
+                'commercial_json'=>['longtext','NO'],'commercial_sha256'=>['char(64)','NO'],
+                'reviewed_by'=>['bigint unsigned','NO'],'confirmed_by'=>['bigint unsigned','YES'],
+                'confirmed_at'=>['datetime','YES'],'confirmed_rows_sha256'=>['char(64)','YES'],'created_at'=>['datetime','NO'],
+            ]];
+            $additive=[];
+            $indexes=[$table.'.PRIMARY'=>['unique'=>true,'columns'=>['version_id']],
+                $table.'.uq_external_calc_source'=>['unique'=>true,'columns'=>['calculation_id','source_sha256']],
+                $table.'.ix_external_calc_date'=>['unique'=>false,'columns'=>['calculation_id','modified_at_utc']]];
+            $foreign=[$table.'.version_id'=>'calculation_versions.id',$table.'.calculation_id'=>'calculations.id',
+                $table.'.reviewed_by'=>'office_operator_accounts.id',$table.'.confirmed_by'=>'office_operator_accounts.id'];
+            if(($schema['tables']['calculations']??'')!=='InnoDB'
+                ||($schema['columns']['calculations']['id']??null)!==['type'=>'bigint unsigned','nullable'=>'NO']
+                ||($schema['indexes']['calculations.PRIMARY']??null)!==['unique'=>true,'columns'=>['id']])
+                $errors[]='EXTERNAL_HISTORY_CANONICAL_CALCULATION';
+            foreach(['calculations'=>['office_calculation_id','status'],
+                'calculation_versions'=>['calculation_id','version_no','status','direct_cost','sales_price'],
+                'calculation_lines'=>['version_id','source_details']] as $parent=>$fields)
+                foreach($fields as $field)if(!isset($schema['columns'][$parent][$field]))$errors[]='EXTERNAL_HISTORY_PARENT_'.$parent.'_'.$field;
+            if(($schema['columns']['calculation_versions']['status']['type']??'')!=='varchar(24)'
+                ||($schema['columns']['calculation_versions']['direct_cost']['type']??'')!=='decimal(22,8)'
+                ||($schema['columns']['calculation_versions']['sales_price']['type']??'')!=='decimal(22,8)')
+                $errors[]='EXTERNAL_HISTORY_REVISION_TYPES';
+            if(isset($schema['tables'][$table])){
+                if(array_keys($schema['columns'][$table]??[])!==array_keys($definitions[$table]))$errors[]='EXTERNAL_HISTORY_COLUMN_SHAPE';
+                foreach(['source_sha256','source_manifest_sha256','modified_at_utc','review_sha256','commercial_sha256','confirmed_rows_sha256'] as $column)
+                    if(($schema['collations'][$table][$column]??null)!=='ascii_bin')$errors[]='EXTERNAL_HISTORY_COLLATION_'.$column;
+                foreach($foreign as $key=>$target)
+                    if(!in_array($schema['delete_rules'][$key]??null,['RESTRICT','NO ACTION'],true))$errors[]='EXTERNAL_HISTORY_DELETE_RULE_'.$key;
+                $actualForeign=array_filter($schema['foreign_keys'],static fn($key)=>str_starts_with($key,$table.'.'),ARRAY_FILTER_USE_KEY);
+                if(array_diff_key($actualForeign,$foreign)!==[])$errors[]='EXTERNAL_HISTORY_EXTRA_FOREIGN_KEY';
+            }
+        } elseif ($feature==='price_sources') {
             $table='calculation_lines';
             $definitions=[$table=>[
                 'price_source_type'=>["enum('manual','article','recipe','supplier_quote')",'NO'],
@@ -136,6 +198,13 @@ final class OfficeCalcWorkbenchSchemaPlan
             $additive=['calculation_versions'=>array_keys($definitions['calculation_versions'])];
             $indexes=['office_calc_recipe_commercial_overrides.PRIMARY'=>['unique'=>true,'columns'=>['version_id','recipe_instance_id']]];
             $foreign=['office_calc_recipe_commercial_overrides.version_id'=>'calculation_versions.id','office_calc_recipe_commercial_overrides.updated_by'=>'office_operator_accounts.id'];
+        } elseif ($feature==='ordered_tail') {
+            $table='calculation_versions';$column='ordered_tail_draft_json';
+            $definitions=[$table=>[$column=>['longtext','YES']]];
+            $additive=[$table=>[$column]];$indexes=[];$foreign=[];
+            if(isset($schema['columns'][$table][$column])&&
+                (!in_array($schema['defaults'][$table][$column]??null,[null,'NULL'],true)||
+                ($schema['extras'][$table][$column]??'')!==''))$errors[]='ORDERED_TAIL_DEFAULT_OR_GENERATED';
         } elseif ($feature==='commercial_method') {
             if (($schema['tables']['office_calc_recipe_commercial_overrides']??'')!=='InnoDB') {
                 $errors[]='COMMERCIAL_OVERRIDE_PREREQUISITE_MISSING';
@@ -253,6 +322,21 @@ final class OfficeCalcWorkbenchSchemaPlan
     {
         $state=self::feature(self::metadata($db),$feature);
         if($state['status']!=='READY')throw new RuntimeException('CALC_'.strtoupper($feature).'_SCHEMA_NOT_VERIFIED');
+        if($feature==='external_history'){
+            if(self::feature(self::metadata($db),'external_labor')['status']!=='READY')throw new RuntimeException('CALC_EXTERNAL_LABOR_SCHEMA_NOT_VERIFIED');
+            // Preserve the original exact FK-set contract, including duplicate or cross-schema references.
+            $q=$db->query("SELECT COLUMN_NAME,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME,
+                (REFERENCED_TABLE_SCHEMA=DATABASE()) AS local_schema
+                FROM information_schema.KEY_COLUMN_USAGE
+                WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_calc_external_version_sources'
+                  AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY COLUMN_NAME");
+            $foreign=$q->fetchAll(PDO::FETCH_ASSOC);
+            $expected=['calculation_id'=>'calculations','confirmed_by'=>'office_operator_accounts','reviewed_by'=>'office_operator_accounts','version_id'=>'calculation_versions'];
+            if(array_column($foreign,'COLUMN_NAME')!==array_keys($expected))throw new RuntimeException('CALC_EXTERNAL_HISTORY_FK_SET');
+            foreach($foreign as $fk)if($fk['REFERENCED_TABLE_NAME']!==$expected[$fk['COLUMN_NAME']]
+                ||$fk['REFERENCED_COLUMN_NAME']!=='id'||(int)$fk['local_schema']!==1)
+                throw new RuntimeException('CALC_EXTERNAL_HISTORY_FK_TARGET');
+        }
         if($feature==='structure'&&$db->query('SELECT 1 FROM office_calc_version_headings h LEFT JOIN office_calc_version_headings p ON p.id=h.parent_heading_id WHERE h.parent_heading_id IS NOT NULL AND (p.id IS NULL OR p.version_id<>h.version_id) LIMIT 1')->fetchColumn())throw new RuntimeException('CALC_STRUCTURE_PARENT_IDENTITY_MISMATCH');
     }
 
@@ -297,6 +381,15 @@ final class OfficeCalcWorkbenchSchemaPlan
             $previous=false;
             if($registryReady){$q=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');$q->execute([$source['id']]);$previous=$q->fetchColumn();}
             else $state['errors'][]='MIGRATION_REGISTRY_MISSING';
+            if($feature==='external_history'){
+                // A combined plan may provision the labor predecessor first;
+                // a standalone history apply must see the registered parent.
+                $labor=$result['external_labor']??self::plan($db,$root,['external_labor'])['external_labor'];
+                if($labor['status']!=='READY'&&!(isset($result['external_labor'])&&in_array($labor['status'],['PENDING','REGISTER_EXISTING'],true)))
+                    $state['errors'][]='EXTERNAL_LABOR_PREREQUISITE_NOT_REGISTERED';
+                if($previous===false&&isset($schema['tables']['office_calc_external_version_sources']))
+                    $state['errors'][]='EXTERNAL_HISTORY_UNREGISTERED_TABLE_REQUIRES_REVIEW';
+            }
             if($previous!==false&&!hash_equals((string)$previous,$source['checksum']))$state['errors'][]='MIGRATION_CHECKSUM_CHANGED';
             if($previous!==false&&$state['actions']!==[])$state['errors'][]='REGISTERED_SCHEMA_DRIFT';
             if($state['status']==='READY'){

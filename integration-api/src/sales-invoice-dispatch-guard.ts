@@ -26,7 +26,7 @@ export class SalesInvoiceDispatchGuard extends DurableObject<Env> {
   }
 
   async begin(commandHash: string, expiresAt: number, now: number): Promise<{ accepted: boolean; record: SalesInvoiceDispatchRecord }> {
-    this.ctx.storage.sql.exec("DELETE FROM sales_invoice_dispatches WHERE expires_at <= ?", now);
+    this.ctx.storage.sql.exec("DELETE FROM sales_invoice_dispatches WHERE expires_at > 0 AND expires_at <= ?", now);
     const inserted = this.ctx.storage.sql.exec<{ command_hash: string }>(
       "INSERT OR IGNORE INTO sales_invoice_dispatches (command_hash, state, response_json, expires_at, updated_at) VALUES (?, 'provider_pending', NULL, ?, ?) RETURNING command_hash",
       commandHash,
@@ -34,6 +34,19 @@ export class SalesInvoiceDispatchGuard extends DurableObject<Env> {
       now,
     ).toArray();
     return { accepted: inserted.length === 1, record: this.get(commandHash) ?? { state: "provider_pending", response_json: null, updated_at: now } };
+  }
+
+  /**
+   * Document-source receipts survive classification and ordinary dispatch expiry.
+   * Zero is the non-expiring sentinel in the existing storage schema. Promote an
+   * extant receipt before cleanup; never infer a new upload from a changed reference.
+   */
+  async beginRetained(commandHash: string, now: number): Promise<{ accepted: boolean; record: SalesInvoiceDispatchRecord }> {
+    this.ctx.storage.sql.exec(
+      "UPDATE sales_invoice_dispatches SET expires_at = 0 WHERE command_hash = ?",
+      commandHash,
+    );
+    return this.begin(commandHash, 0, now);
   }
 
   async complete(commandHash: string, responseJson: string, now: number): Promise<void> {

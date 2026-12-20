@@ -29,9 +29,25 @@ final class OfficeProjectTrafficLight {
       && ((int)($project['planning_draft_count']??0)>0||(int)($project['planning_missing_dates']??0)>0)) {
       return ['color'=>'orange','label'=>'Concept / onvolledig','reason'=>'WBS-planning bevat conceptactiviteiten of ontbrekende datums'];
     }
+    // Green means an explicit schedule assessment, never merely "planned".
+    if (in_array($status, ['ontrack','op schema'], true)) {
+      return ['color'=>'green','label'=>'Op schema','reason'=>'Projectstatus expliciet als op schema vastgelegd'];
+    }
     $items = $project['plan_items'] ?? [];
-    if ($items !== [] && count(array_filter($items, static fn(array $p): bool => !in_array(strtolower(trim((string)($p['status'] ?? ''))), ['ontrack','op schema','done','gereed','planned','gepland'], true))) === 0) {
-      return ['color'=>'green','label'=>'Op schema','reason'=>'Geen geregistreerde knelpunten in de planning'];
+    if ($items !== [] && count(array_filter($items, static fn(array $p): bool =>
+      in_array(strtolower(trim((string)($p['status'] ?? ''))), ['ontrack','op schema'], true)
+    )) === count($items)) {
+      return ['color'=>'green','label'=>'Op schema','reason'=>'Alle geregistreerde activiteiten expliciet als op schema beoordeeld'];
+    }
+    if ($items !== [] && count(array_filter($items, static fn(array $p): bool =>
+      in_array(strtolower(trim((string)($p['status'] ?? ''))), ['planned','gepland'], true)
+    )) === count($items)) {
+      return ['color'=>'gray','label'=>'Nog niet beoordeeld','reason'=>'Activiteiten zijn ingepland, maar er is nog geen voortgangsbeoordeling vastgelegd'];
+    }
+    if ($items !== [] && count(array_filter($items, static fn(array $p): bool =>
+      in_array(strtolower(trim((string)($p['status'] ?? ''))), ['done','gereed'], true)
+    )) === count($items)) {
+      return ['color'=>'gray','label'=>'Activiteiten afgerond','reason'=>'Alle geregistreerde activiteiten zijn afgerond; de projectoplevering is afzonderlijk'];
     }
     return ['color'=>'gray','label'=>'Onbekend','reason'=>'Planning of risicostatus onvoldoende vastgesteld'];
   }

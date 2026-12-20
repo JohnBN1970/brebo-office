@@ -82,3 +82,7 @@ foreach(Rules::TYPES as $i=>$type){
 }
 foreach(['offerte','customer',[],1] as $visibility)$reject(fn()=>Rules::normalize(['print_visibility'=>$visibility]),'Unknown or customer visibility accepted');
 echo "OFFICE_CALC_LINE_RULES=PASS\n";
+
+// External mapping preflight is part of the existing native line-rule gate.
+require __DIR__.'/OfficeCalcExternalImportPreflightTest.php';
+require __DIR__.'/OfficeCalcExternalRevisionPlanTest.php';

@@ -4,12 +4,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "npm run typecheck && npm run test && npm run deploy:dry-run",
+    "check": "npm run typecheck && npm run test && npm run deploy:dry-run && npm run deploy:acceptance:dry-run",
     "deploy": "wrangler deploy --keep-vars",
     "deploy:dry-run": "wrangler deploy --dry-run --outdir dist",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "types": "wrangler types"
+    "types": "wrangler types",
+    "deploy:acceptance:dry-run": "wrangler deploy --config wrangler.accounting-acceptance.jsonc --dry-run --outdir dist-accounting-acceptance",
+    "test:accounting-acceptance-probe": "node --test scripts/accounting-acceptance-probe.check.mjs",
+    "acceptance:accounting": "node scripts/accounting-acceptance-probe.mjs",
+    "deploy:acceptance": "wrangler deploy --config wrangler.accounting-acceptance.jsonc --keep-vars"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.21.0",

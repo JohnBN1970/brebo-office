@@ -179,6 +179,12 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
         CREATE TABLE office_project_memberships (project_id INTEGER,operator_id INTEGER,permission TEXT);
         CREATE TABLE office_module_permissions (operator_id INTEGER,module TEXT,permission TEXT);
         CREATE TABLE office_ai_knowledge_revisions (knowledge_id TEXT,revision INTEGER,scope_type TEXT,scope_id TEXT,domain_code TEXT,title TEXT,content TEXT,source_reference TEXT,content_sha256 TEXT,authored_by TEXT,status TEXT DEFAULT 'draft',approved_by TEXT,approved_at TEXT,PRIMARY KEY(knowledge_id,revision));
+        CREATE TABLE brebo_supplier (id INTEGER PRIMARY KEY,name TEXT,active INTEGER);
+        CREATE TABLE brebo_article (id INTEGER PRIMARY KEY,description TEXT,active INTEGER);
+        CREATE TABLE brebo_supplier_article (id INTEGER PRIMARY KEY,supplier_id INTEGER,article_id INTEGER,supplier_article_no TEXT,use_unit TEXT,active INTEGER);
+        CREATE TABLE brebo_catalog_import (id INTEGER PRIMARY KEY,status TEXT);
+        CREATE TABLE brebo_material_import_reviews (catalog_import_id INTEGER PRIMARY KEY,source_sha256 TEXT,reviewed_at TEXT,actor_id TEXT,reviewed_rows_json TEXT);
+        CREATE TABLE brebo_article_price (id INTEGER PRIMARY KEY,supplier_article_id INTEGER,catalog_import_id INTEGER,net_price TEXT,currency TEXT,quantity_from INTEGER,valid_from TEXT,valid_until TEXT);
         INSERT INTO office_module_permissions VALUES (1,'ai_knowledge','read');
         CREATE TABLE office_buildings (id INTEGER PRIMARY KEY,building_name TEXT,street_address TEXT,postal_code TEXT,city TEXT,active INTEGER);
         CREATE TABLE office_project_buildings (project_id INTEGER,building_id INTEGER);
@@ -200,6 +206,14 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
         INSERT INTO office_document_contexts VALUES (100,'building','10'),(200,'building','20');
     """)
     db.execute("INSERT INTO office_document_originals VALUES (1,?,'office_private',?,?)", (photo_sha, photo_key, len(photo_bytes)))
+    material_hash = "b" * 64
+    db.execute("INSERT INTO brebo_supplier VALUES (1,'CI Leverancier',1)")
+    db.execute("INSERT INTO brebo_article VALUES (1,'CI EPDM-materiaal',1)")
+    db.execute("INSERT INTO brebo_supplier_article VALUES (1,1,1,'EPDM-1','m2',1)")
+    db.execute("INSERT INTO brebo_catalog_import VALUES (1,'actief')")
+    db.execute("INSERT INTO brebo_material_import_reviews VALUES (1,?,?,?,?)",
+               (material_hash, "2026-12-19 00:00:00", "9", json.dumps([{"supplier":"CI Leverancier","article_code":"EPDM-1","description":"CI EPDM-materiaal","price_date":"2026-01-01","currency":"EUR","unit":"m2","net_price":"12.34"}])))
+    db.execute("INSERT INTO brebo_article_price VALUES (1,1,1,'12.34','EUR',1,'2026-01-01',NULL)")
     knowledge_id = "a" * 32
     knowledge_content = "<script>CI onderhoudsbron</script>"
     knowledge_hash = sha256(knowledge_content.encode()).hexdigest()
@@ -231,6 +245,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                OFFICE_INTAKE_PDO_DSN=f"sqlite:{database}", OFFICE_INTAKE_DB_USER="", OFFICE_INTAKE_DB_PASSWORD="",
                OFFICE_TEST_AI_MAINTENANCE_PHOTO_ENABLED="disabled",
                OFFICE_TEST_AI_KNOWLEDGE_ENABLED="enabled", OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED="enabled",
+               OFFICE_TEST_MATERIAL_CATALOG_PDO="enabled",
                OFFICE_MAIL_OUTBOUND_ENABLED="disabled", OFFICE_MAIL_TRANSPORT_ENABLED="disabled")
     router = temp / "router.php"
     # TLS terminates outside PHP in production; emulate only that transport fact.
@@ -318,11 +333,54 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             rule = {"title":"CI nieuw concept","source":"CI bron","classification":"31","material":"CI hout",
                     "description":"CI schilderwerk","unit":"m2","kind":"preventief","defect_code":"",
                     "cycle_years":"6","cycle_basis":"maintenance","building_year_fallback":"0",
-                    "unit_cost_euros":"123,45","price_year":"2026"}
+                    "unit_cost_euros":"123,45","price_year":"2026","price_kind":"estimate"}
             post = {**controls(), "action":"save_knowledge_rule","knowledge_project":"1",
                     "knowledge_domain":"inspection","knowledge_rule":rule}
             demand(request(query={"tab":"inspection"},data=post)[0]==403,"Creation without knowledge grant")
             db.execute("INSERT INTO office_module_permissions VALUES (1,'ai_knowledge','create')")
+            db.execute("INSERT INTO office_module_permissions VALUES (1,'materials','read')")
+            db.commit()
+            material_query = {"tab":"inspection","knowledge_project":"1","knowledge_domain":"construction",
+                              "material_browse":"1","material_search":"EPDM"}
+            status, _, page = request(query=material_query, accept="text/html")
+            demand(status==200 and b"Beoordeelde materiaalprijs als prijsbewijs toevoegen" in page
+                   and b"CI Leverancier" in page and b"EPDM-1" in page and b"12,34" in page,
+                   "Reviewed material price source picker missing or unauthorized")
+            material_token = "1:1:1:" + material_hash
+            selected_material_query = {**material_query,"material_source":material_token}
+            status, _, page = request(query=selected_material_query, accept="text/html")
+            demand(status==200 and b"Geselecteerd prijsbewijs" in page and b"Prijsbewijs als concept opslaan" in page
+                   and b"niet rechtstreeks in de MJOP-raming" in page,
+                   "Selected material price evidence is not clearly distinguished from an estimate")
+            material_post = {**controls(),"action":"save_material_price_evidence","knowledge_project":"1",
+                             "knowledge_domain":"construction","material_source_token":material_token}
+            status, _, body = request(query={"tab":"inspection"},data=material_post)
+            demand(status==200,"Material price evidence creation failed: "+repr(body[:200]))
+            material_evidence_id = json.loads(body)["knowledge_id"]
+            material_evidence = db.execute("SELECT status,content,source_reference,content_sha256 FROM office_ai_knowledge_revisions WHERE knowledge_id=?",
+                                           (material_evidence_id,)).fetchone()
+            material_content = json.loads(material_evidence[1])
+            demand(material_evidence[0]=="draft" and material_content["schema"]=="mjop_price_evidence_v1"
+                   and material_content["price_kind"]=="cost" and material_content["net_price"]=="12.34"
+                   and material_content["source_sha256"]==material_hash and material_content["price_id"]==1
+                   and material_evidence[2].endswith(material_hash)
+                   and material_evidence[3]==sha256(material_evidence[1].encode()).hexdigest(),
+                   "Material price source hash, revision, or cost classification not persisted")
+            db.execute("UPDATE office_ai_knowledge_revisions SET status='approved',approved_by='9',approved_at='2026-12-19' WHERE knowledge_id=?",
+                       (material_evidence_id,))
+            db.commit()
+            status, _, page = request(query=material_query, accept="text/html")
+            demand(status==200 and b"Materiaalprijs" in page and b"Voorstel bekijken" not in page,
+                   "Approved material cost evidence was exposed as an MJOP advice rule")
+            db.execute("INSERT INTO brebo_article_price VALUES (2,1,1,'13.00','EUR',1,'2026-12-19',NULL)")
+            db.commit()
+            status, _, body = request(query={"tab":"inspection"},data=material_post)
+            demand(status==422,"Replaced material price ID was accepted as current evidence")
+            db.execute("DELETE FROM office_module_permissions WHERE operator_id=1 AND module='materials' AND permission='read'")
+            db.commit()
+            status, _, body = request(query={"tab":"inspection"},data={**material_post,"material_source_token":"1:2:1:"+material_hash})
+            demand(status!=200,"Material evidence write bypassed materials.read")
+
             db.commit()
             status, _, body = request(query=knowledge_query, accept="text/html")
             demand(status==200 and b"Kennisregel als concept opslaan" in body, "Authorized creation form absent")
@@ -334,6 +392,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             status, _, body = request(query=knowledge_query, accept="text/html")
             demand(status==200 and b"CI nieuw concept" not in body,"Unapproved draft exposed as advice source")
             demand(request(query={"tab":"inspection"},data={**post,"knowledge_rule":{**rule,"price_year":""}})[0]==422,"Incomplete price accepted")
+            demand(request(query={"tab":"inspection"},data={**post,"knowledge_rule":{k:v for k,v in rule.items() if k!="price_kind"}})[0]==422,"Price without source kind accepted")
             retry_rule = {**rule, "title": 'CI retry "<script>"', "description": "CI <maatregel>", "price_year": ""}
             before_retry = db.execute("SELECT COUNT(*) FROM office_ai_knowledge_revisions").fetchone()[0]
             status, _, body = request(query={"tab":"inspection"},data={**post,"knowledge_rule":retry_rule},accept="text/html")
@@ -395,27 +454,51 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             demand(request(data={**stale, "action": "save_settings", "entity": {"title": "Verouderde wijziging"}})[0] == 409,
                    "Stale revision overwrote an already saved dossier")
 
-            save("save_element", {"code": "GEVEL-01", "name": "Fictieve gevel", "classification": "21", "source_element_id": 101,
+            status, headers, body = request(query={"tab": "inspection"}, accept="text/html",
+                data={**controls(), "action": "save_element", "next_step": "defects",
+                      "entity": {"code": "GEVEL-01", "name": "Fictieve gevel", "classification": "21", "source_element_id": 101,
                                  "zone_id": 1001, "zone": "Voorgevel", "discipline": "Bouwkundig",
                                  "quantity": 100, "unit": "m2", "inspection_coverage": "inspected",
                                  "condition_score": 4, "condition_verified": True, "inspection_date": "2026-12-09",
-                                 "inspector": "Fictieve inspecteur", "norm_reference": "Eigen inspectiebeoordeling; normbron geregistreerd"})
+                                 "inspector": "Fictieve inspecteur", "norm_reference": "Eigen inspectiebeoordeling; normbron geregistreerd"}})
+            demand(status == 303, "Save and continue inventory failed")
+            inventory_next = urlsplit(headers["Location"])
+            inventory_query = {key: values[0] for key, values in parse_qs(inventory_next.query).items()}
 
             def persisted():
                 return json.loads(db.execute("SELECT payload FROM office_maintenance_dossiers WHERE building_id=10").fetchone()[0])
 
             element = persisted()["elements"][0]["id"]
+            demand(inventory_next.fragment == "mjop-inspection-workspace" and inventory_query["part"] == element
+                   and inventory_query["tab"] == "inspection" and inventory_query["edit"] == "new-defect:" + element,
+                   "Inventory continuation did not use the saved physical part")
+            status, _, page = request(query=inventory_query, accept="text/html")
+            demand(status == 200 and b'data-mjop-step="defects" open' in page
+                   and b'name="next_step" value="measures"' in page and b"CI brongebrek" in page,
+                   "Saved inventory cannot open contextual defect editor and library")
             fields = controls()
             before_revision = int(fields["revision"])
             status, _, _ = request(data={**fields, "action": "save_element", "entity": {
                 "code": "CROSS-BUILDING", "name": "Verkeerd gekoppeld", "source_element_id": 201}})
             demand(status in (400, 403, 422), "Foreign building's source element accepted")
             demand(int(controls()["revision"]) == before_revision, "Rejected reference incremented revision")
-            save("save_defect", {"element_id": element, "code": "CI-SCHEUR", "description": "Fictieve scheurvorming", "severity": "serieus",
+            status, headers, body = request(query={"tab": "inspection", "part": element}, accept="text/html",
+                data={**controls(), "action": "save_defect", "next_step": "measures",
+                      "entity": {"element_id": element, "code": "CI-SCHEUR", "description": "Fictieve scheurvorming", "severity": "serieus",
                                 "intensity": "gevorderd", "extent_percent": 12, "observed_quantity": 12,
                                 "reference_quantity": 100, "risk": "high", "latest_year": 2027, "photo_document_id": 100,
-                                "photo_caption": "Fictieve foto voor de technische controle"})
+                                "photo_caption": "Fictieve foto voor de technische controle"}})
+            demand(status == 303, "Save and continue defect failed")
             defect = persisted()["defects"][0]["id"]
+            defect_next = urlsplit(headers["Location"])
+            defect_query = {key: values[0] for key, values in parse_qs(defect_next.query).items()}
+            demand(defect_next.fragment == "mjop-inspection-workspace" and defect_query["part"] == element
+                   and defect_query["edit"] == "new-measure-for-defect:" + defect,
+                   "Defect continuation did not retain the saved defect")
+            status, _, page = request(query=defect_query, accept="text/html")
+            demand(status == 200 and b'data-mjop-step="measures" open' in page and b"CI bronactiviteit" in page
+                   and ('value="' + defect + '" selected').encode() in page,
+                   "Saved defect cannot open linked measure editor and library")
 
             # Source choices are read-only previews using real building/defect context.
             saved_before_reference = persisted()
@@ -460,7 +543,7 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             rule_content = json.dumps({"schema": "mjop_advice_v1", "classification": "21", "defect_code": "CI-SCHEUR",
                 "material": "Fictief metselwerk", "description": "CI bronmaatregel", "kind": "herstel",
                 "cycle_years": 10, "cycle_basis": "maintenance", "building_year_fallback": False,
-                "unit": "m2", "unit_cost_cents": 12345, "price_year": 2027})
+                "unit": "m2", "unit_cost_cents": 12345, "price_year": 2027, "price_kind": "estimate"})
             rule_hash = sha256(rule_content.encode()).hexdigest()
             db.execute("INSERT INTO office_ai_knowledge_revisions VALUES (?,1,'project','1','inspection','CI onderhoudsregel',?,'Fictieve bron',?,'8','approved','9','2026-12-10')",
                        (rule_id, rule_content, rule_hash))
@@ -472,6 +555,35 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
                              "advice_basis": "maintenance", "advice_year": "2020"}
             before_advice = persisted()
             revision_before_advice = controls()["revision"]
+            matches = {k: v for k, v in advice_query.items() if k != "knowledge_source"}
+            status, _, page = request(query=matches, accept="text/html")
+            demand(status == 200 and page.count(b"Voorstel bekijken") == 1
+                   and b"CI bronmaatregel" in page and b"Elke 10 jaar" in page and b"Onderhoudsraming" in page and b"2027" in page
+                   and (rule_hash + "#mjop-advice").encode() in page
+                   and b"unit_cost_cents" not in page and b"123,45" not in page, "Suggestion missing or unconfirmed cost exposed")
+            status, _, page = request(query={**matches, "edit": "new-measure:" + element}, accept="text/html")
+            demand(status == 200 and b"Voorstel bekijken" not in page and b"CI bronmaatregel" not in page,
+                   "Defect rule suggested without a defect")
+            import re
+            activity = re.search(rb'knowledge_activity=([a-f0-9]{64}-[0-9]+)#mjop-rule', page)
+            demand(activity and b"CI-LOS-M" not in page, "Missing or unrelated knowledge activity")
+            token = activity.group(1).decode()
+            count_before = db.execute("SELECT COUNT(*) FROM office_ai_knowledge_revisions").fetchone()[0]
+            status, _, page = request(query={**matches, "knowledge_activity": token}, accept="text/html")
+            demand(status == 200 and b'MY REV activiteit CI-BRON-M' in page
+                   and b'name="knowledge_rule[classification]" maxlength="100" value="21"' in page
+                   and b'name="knowledge_rule[unit]" maxlength="30" value="m2"' in page
+                   and b'name="knowledge_rule[cycle_years]" value="8"' in page
+                   and b'name="knowledge_rule[material]" maxlength="180" value=""' in page
+                   and b'name="knowledge_rule[defect_code]" maxlength="100" value=""' in page
+                   and b'name="knowledge_rule[unit_cost_euros]" inputmode="decimal" maxlength="14" value=""' in page,
+                   "Activity lost source values or inferred unsupported fields")
+            status, _, page = request(query={**matches, "knowledge_activity": "bad-" + token}, accept="text/html")
+            demand(status == 200 and b"Activiteit gewijzigd" in page and b'MY REV activiteit CI-BRON-M' not in page,
+                   "Stale activity accepted")
+            demand(db.execute("SELECT COUNT(*) FROM office_ai_knowledge_revisions").fetchone()[0] == count_before,
+                   "Preview wrote knowledge")
+            demand(persisted() == before_advice, "Suggestion modified dossier")
             status, _, body = request(query=advice_query)
             demand(status == 200 and json.loads(body)["maintenance_advice"]["calculated"] is False,
                    "Unconfirmed source produced advice")
@@ -506,6 +618,30 @@ with tempfile.TemporaryDirectory(prefix="office-maintenance-http-") as temporary
             demand(status == 200 and not json.loads(body)["maintenance_advice"]["available"],
                    "Applicability confirmation bypassed")
             demand(request(2, query=preview_query)[0] == 404, "Unauthorized knowledge reader can see advice")
+            # Legacy untyped prices remain readable as source evidence but cannot populate MJOP estimates.
+            legacy_rule_id = "c" * 32
+            legacy_rule = json.loads(rule_content)
+            legacy_rule.pop("price_kind")
+            legacy_content = json.dumps(legacy_rule)
+            legacy_hash = sha256(legacy_content.encode()).hexdigest()
+            db.execute("INSERT INTO office_ai_knowledge_revisions VALUES (?,1,'project','1','inspection','CI legacy prijsbron',?,'Fictieve legacy bron',?,'8','approved','9','2026-12-10')",
+                       (legacy_rule_id, legacy_content, legacy_hash))
+            db.commit()
+            legacy_matches = {**matches, "knowledge_source": legacy_rule_id + ":1:" + legacy_hash}
+            status, _, page = request(query=legacy_matches, accept="text/html")
+            demand(status == 200 and b"Oude bronprijs niet geclassificeerd" in page,
+                   "Legacy price is not clearly labelled as unclassified")
+            legacy_preview = {**preview_query, "knowledge_source": legacy_rule_id + ":1:" + legacy_hash}
+            status, _, body = request(query=legacy_preview)
+            demand(status == 200, "Legacy advice preview failed")
+            legacy_advice = json.loads(body)["maintenance_advice"]
+            demand(legacy_advice["unit_cost_cents"] is None and legacy_advice["price_kind"] is None,
+                   "Legacy untyped price was used as a maintenance estimate")
+            legacy_takeover = {**legacy_preview, "advice_takeover": "1", "advice_revision": str(revision_before_advice)}
+            status, _, body = request(query=legacy_takeover)
+            legacy_draft = json.loads(body)["advice_draft_fields"]
+            demand(status == 200 and legacy_draft["unit_cost_euros"] == "" and legacy_draft["source"] == "",
+                   "Legacy untyped price was transferred into a maintenance estimate")
             db.execute("UPDATE office_ai_knowledge_revisions SET status='withdrawn' WHERE knowledge_id=?", (rule_id,))
             db.commit()
             status, _, body = request(query=preview_query)

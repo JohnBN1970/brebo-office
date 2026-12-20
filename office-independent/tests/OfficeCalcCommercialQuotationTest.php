@@ -61,8 +61,12 @@ $snapshot=json_decode($row['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
 $expect($snapshot['commercial_sale_price_ex_vat']==='1118.02' && $snapshot['amount_ex_vat_cents']===111802,'Cent-exact sales price copied from calculation');
 $expect($snapshot['commercial_breakdown']['totals']['direct_cents']===100000 && $snapshot['commercial_breakdown']['totals']['commercial_adjustment_cents']===-5000,'Costs and commercial correction separately recorded');
 $reject(fn()=>OfficeCalculationQuotationDraft::setSalePrice($db,11,$quote,1,7,'1200'),'Cannot create a second manual price truth');
-$next=OfficeCalculationQuotationDraft::setSalePrice($db,11,$quote,1,7,'1118.02',"20% Bij opdracht\n80% Bij oplevering");
+$next=OfficeCalculationQuotationDraft::setSalePrice($db,11,$quote,1,7,'1118.02',"20% Bij opdracht\n80% Bij oplevering",['scope'=>'Vervanging van de bestaande kozijnen.','technical'=>'Bestaande aansluitingen controleren.'],true);
 $expect($next===2,'Exact sale supports existing instalment version flow');
+$generated=json_decode($db->query('SELECT snapshot_json FROM office_quotation_versions WHERE version=2')->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+$expect(str_contains($generated['customer_text']['introduction']??'',$generated['title']),'Local draft uses the exact quotation title');
+$expect(($generated['customer_text']['scope']??null)==='Vervanging van de bestaande kozijnen.' && !isset($generated['customer_text']['warranty']) && !isset($generated['customer_text']['planning']),'Local draft preserves human text and invents no terms');
+$expect($db->query('SELECT cost_sha256 FROM office_quotation_budget_bindings WHERE quotation_version=1')->fetchColumn()===$db->query('SELECT cost_sha256 FROM office_quotation_budget_bindings WHERE quotation_version=2')->fetchColumn(),'Customer prose cannot change cost binding');
 $reject(fn()=>OfficeCalculationQuotationDraft::approve($db,11,$quote,2,7),'Self approval remains forbidden');
 $reject(fn()=>OfficeCalculationQuotationDraft::approve($db,11,$quote,2,9),'Unassigned reviewer remains forbidden');
 $repo=new OfficeCalcCommercialRepository($db);
@@ -82,9 +86,14 @@ $reject(fn()=>OfficeCalculationQuotationDraft::approve($db,11,$quote,3,8),'Equal
 $db->exec("UPDATE calculation_lines SET quantity='16.0000',material_unit_cost='62.5000' WHERE id=61");
 // SQLite text fixtures preserve entered scale; restore its original lexical quantity.
 if (!$mysql) $db->exec("UPDATE calculation_lines SET quantity='16' WHERE id=61");
+$previewPdf=OfficeIssuedQuotationPdf::previewDraft($db,11,$quote,3,8);
+$expect(str_starts_with($previewPdf,'%PDF') && str_contains($previewPdf,'CONCEPT-DEAL-11')
+    && str_contains($previewPdf,'1.152,04'),'Authorized current draft produces a non-persistent customer PDF preview');
+$expect((string)$db->query('SELECT status FROM office_quotations')->fetchColumn()==='draft','PDF preview does not approve or issue the quotation');
 OfficeCalculationQuotationDraft::approve($db,11,$quote,3,8);
 $expect((string)$db->query('SELECT status FROM office_quotations')->fetchColumn()==='approved','Second authorized actor approves exact current calculation');
 $render=new ReflectionMethod(OfficeIssuedQuotationPdf::class,'render');
+$expect(($latest['customer_text']['scope']??null)==='Vervanging van de bestaande kozijnen.','Reviewed draft text survives calculation refresh for renewed approval');
 $document=['snapshot'=>$latest,'deal_id'=>11,'calculation_version'=>1,'quotation_version'=>3,'document_number'=>'O-CI-0001'];
 $pdf=$render->invoke(null,$document);
 $expect(str_starts_with($pdf,'%PDF') && str_contains($pdf,'1.152,04'),'Issued PDF accepts protected commercial snapshot and exact sale');
@@ -102,4 +111,63 @@ $json=json_encode($legacy,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
 $db->prepare('UPDATE office_quotation_versions SET snapshot_json=?,snapshot_sha256=? WHERE quotation_id=? AND version=3')->execute([$json,hash('sha256',$json),$quote]);
 $expect(OfficeCalculationQuotationDraft::create($db,11,12,1,7)===$quote && $db->query('SELECT snapshot_json FROM office_quotation_versions WHERE version=3')->fetchColumn()===$json,'Legacy snapshot is not silently converted or repriced');
 $expect(OfficeCalculationQuotationDraft::setSalePrice($db,11,$quote,3,7,'1300.00')===4,'Existing manual commercial flow remains available');
+
+// Guarded AI proposal and reviewed text-only revision on the existing disposable fixture.
+// The injected provider receives only the explicitly previewed projection; no external request.
+$aiFlags=['OFFICE_BASE_PATH'=>'/office-test','OFFICE_TEST_AI_PROPOSALS_ENABLED'=>'enabled',
+    'OFFICE_TEST_AI_CALCULATION_ENABLED'=>'enabled','OFFICE_TEST_AI_QUOTATION_ENABLED'=>'enabled',
+    'OFFICE_TEST_AI_QUOTATION_PRIVACY_VERIFIED'=>'enabled'];
+$oldFlags=[];
+foreach ($aiFlags as $flag=>$value) {$oldFlags[$flag]=getenv($flag);putenv($flag.'='.$value);}
+try {
+    $source=OfficeCalculationQuotationDraft::customerAiContext($db,11,$quote,4,7);
+    $hash=$source['snapshot_sha256'];
+    $expect(array_keys($source)===['draft_id','snapshot_sha256','lines'] && count($source['lines'])===1
+        && array_keys($source['lines'][0])===['description','quantity'],'Only a bounded customer-facing projection is exposed');
+    $calls=0;
+    $provider=static function(int $actor,int $draft,string $task) use (&$calls,$expect,$source):array {
+        $calls++;
+        $data=json_decode($task,true,16,JSON_THROW_ON_ERROR);
+        $expect($actor===7 && $draft===12 && $data['lines']===$source['lines'],'Exact previewed context and authorized draft reach the provider');
+        $expect(array_keys($data)===['task','lines'] && !str_contains($task,'1300.00') && !str_contains($task,'direct_cents')
+            && !str_contains($task,'Commerciële calculatie'),'No separate price, internal cost or client title leaves the quotation');
+        return ['humanReviewRequired'=>true,'suggestedTools'=>[],'calculationProposals'=>[],'recipeProposals'=>[],
+            'text'=>json_encode(['introduction'=>'Dank voor uw aanvraag.','scope'=>'De offerte betreft werkzaamheden aan de kozijnen.'],JSON_THROW_ON_ERROR)];
+    };
+    $reject(fn()=>OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,false,$provider),'No provider call without explicit consent');
+    $reject(fn()=>OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,9,$hash,true,$provider),'Unassigned operator cannot send quotation data');
+    $reject(fn()=>OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,str_repeat('0',64),true,$provider),'Stale preview cannot be sent');
+    putenv('OFFICE_TEST_AI_QUOTATION_PRIVACY_VERIFIED=disabled');
+    $reject(fn()=>OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,$provider),'Privacy flag is mandatory');
+    putenv('OFFICE_TEST_AI_QUOTATION_PRIVACY_VERIFIED=enabled');
+    $expect($calls===0,'All denied proposals remain local');
+    $result=OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,$provider);
+    $expect($calls===1 && $result['snapshot_sha256']===$hash && isset($result['text']['scope']),'Proposal received for exact version');
+    $expect((int)$db->query('SELECT version FROM office_quotations')->fetchColumn()===4,'Proposal does not save or approve any quotation');
+    $reject(fn()=>OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,
+        static fn()=>['humanReviewRequired'=>true,'suggestedTools'=>['send'],'text'=>'{}']),'Reject AI tool suggestions');
+    $reject(fn()=>OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,
+        static fn()=>throw new RuntimeException('provider unavailable')),'AI failure leaves manual flow available');
+    $reject(fn()=>OfficeCalculationQuotationDraft::reviewAiCustomerText($db,11,$quote,4,7,$hash,$result['text'],false),'Explicit human review required');
+    $reject(fn()=>OfficeCalculationQuotationDraft::reviewAiCustomerText($db,11,$quote,4,9,$hash,$result['text'],true),'Unauthorized reviewer cannot save');
+    $reject(fn()=>OfficeCalculationQuotationDraft::reviewAiCustomerText($db,11,$quote,4,7,$hash,$result['text']+['planning'=>'Tomorrow'],true),'AI review cannot modify other conditions');
+    $before=$db->query('SELECT snapshot_json FROM office_quotation_versions WHERE version=4')->fetchColumn();
+    $reviewed=$result['text'];$reviewed['scope']='Door medewerker gecontroleerde werkzaamheden aan de kozijnen.';
+    $expect(OfficeCalculationQuotationDraft::reviewAiCustomerText($db,11,$quote,4,7,$hash,$reviewed,true)===5,'Explicit review creates one new draft revision');
+    $after=json_decode($db->query('SELECT snapshot_json FROM office_quotation_versions WHERE version=5')->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+    $previous=json_decode($before,true,512,JSON_THROW_ON_ERROR);
+    $expect($after['customer_text']['scope']===$reviewed['scope']
+        && $after['customer_text']['technical']===$previous['customer_text']['technical'],'Reviewed wording and unrelated sections preserved');
+    unset($after['customer_text'],$previous['customer_text']);
+    $expect($after===$previous,'AI review cannot modify commercial price, terms, quantities or other snapshot data');
+    $expect($db->query('SELECT cost_sha256 FROM office_quotation_budget_bindings WHERE quotation_version=4')->fetchColumn()
+        ===$db->query('SELECT cost_sha256 FROM office_quotation_budget_bindings WHERE quotation_version=5')->fetchColumn(),'AI review retains exact cost evidence');
+    $expect($db->query('SELECT status FROM office_quotations')->fetchColumn()==='draft','Independent approval still required');
+    $reject(fn()=>OfficeCalculationQuotationDraft::reviewAiCustomerText($db,11,$quote,4,7,$hash,$reviewed,true),'Old proposal cannot overwrite newer version');
+} finally {
+    foreach ($oldFlags as $flag=>$value) putenv($value===false?$flag:$flag.'='.$value);
+}
 echo 'OFFICE_CALC_COMMERCIAL_QUOTATION='.($mysql?'MARIADB':'SQLITE')."_PASS\n";
+
+
+require_once __DIR__.'/OfficeCalcExternalConfirmationTest.php';
