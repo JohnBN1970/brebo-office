@@ -93,10 +93,26 @@
   };
   // A fixed orthographic view exposes exactly two axes. The hidden axis and
   // the measured dimensions never change when placing the centre graphically.
-  const hiddenAxis = view => ({front:'y',side:'x',top:'z'})[view];
+  const fixedViews=Object.freeze({
+    front:{axis:'y',size:'depth',end:false,yaw:0,pitch:0,label:'Voorgevel'},
+    right:{axis:'x',size:'width',end:true,yaw:-Math.PI/2,pitch:0,label:'Rechtergevel'},
+    back:{axis:'y',size:'depth',end:true,yaw:Math.PI,pitch:0,label:'Achtergevel'},
+    left:{axis:'x',size:'width',end:false,yaw:Math.PI/2,pitch:0,label:'Linkergevel'},
+    top:{axis:'z',size:'height',end:true,yaw:0,pitch:Math.PI/2,label:'Bovenaanzicht'}
+  });
+  const fixedView=view=>{const key=view==='side'?'left':view;return Object.hasOwn(fixedViews,key)?fixedViews[key]:null;};
+  const hiddenAxis = view => fixedView(view)?.axis;
+  // A fixed elevation is an exterior surface of the rectangular envelope,
+  // not a projection through the volume. Actual geometry is authoritative;
+  // source_face is provenance and can differ after a manual move.
+  const visibleInView=(position,env,view)=>{
+    const face=fixedView(view);
+    if(!face)return true;
+    return face.end?position[face.axis]+position[face.size]===env[face.size]:position[face.axis]===0;
+  };
   const validPlacementInput=(position,view)=>Boolean(hiddenAxis(view))&&sizes.every(k=>mm(position[k],true))&&mm(position[hiddenAxis(view)]);
   const placeInView = (position,env,view,point,scale,w,h) => {
-    if (!hiddenAxis(view))throw Error('Kies Voor, Zij of Boven om een positie te plaatsen.');
+    if (!hiddenAxis(view))throw Error('Kies een vast gevel- of bovenaanzicht om een positie te plaatsen.');
     if (!env || !sizes.every(k=>mm(env[k],true)) || !validPlacementInput(position,view)
         || !Array.isArray(point) || point.length!==2 || !point.every(Number.isFinite)
         || !Number.isFinite(scale) || scale<=0 || !Number.isFinite(w) || w<=0 || !Number.isFinite(h) || h<=0)
@@ -106,13 +122,16 @@
     if(view==='front'){
       next.x=Math.round(env.width/2+dx-position.width/2);
       next.z=Math.round(env.height/2-dy-position.height/2);
-    }else if(view==='side'){
-      next.y=Math.round(env.depth/2-dx-position.depth/2);
+    }else if(view==='back'){
+      next.x=Math.round(env.width/2-dx-position.width/2);
+      next.z=Math.round(env.height/2-dy-position.height/2);
+    }else if(view==='side'||view==='left'||view==='right'){
+      next.y=Math.round(env.depth/2+(view==='right'?dx:-dx)-position.depth/2);
       next.z=Math.round(env.height/2-dy-position.height/2);
     }else if(view==='top'){
       next.x=Math.round(env.width/2+dx-position.width/2);
       next.y=Math.round(env.depth/2+dy-position.depth/2);
-    }else throw Error('Kies Voor, Zij of Boven om een positie te plaatsen.');
+    }else throw Error('Kies een vast gevel- of bovenaanzicht om een positie te plaatsen.');
     if(!axes.every((a,i)=>mm(next[a])&&next[a]+next[sizes[i]]<=env[sizes[i]]))
       throw Error('De volledige positie moet binnen de gebouwomhulling blijven.');
     return next;
@@ -280,7 +299,7 @@
   };
   const corners = (p) => Array.from({length:8},(_,i)=>[p.x+((i&1)?p.width:0),p.y+((i&2)?p.depth:0),p.z+((i&4)?p.height:0)]);
   const edges = Array.from({length:8},(_,i)=>[1,2,4].filter(b=>!(i&b)).map(b=>[i,i|b])).flat();
-  if (typeof module !== 'undefined') module.exports={normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions,facadeProjection,facadeGeometry,facadeDetection,envelopeView,envelopeProposal};
+  if (typeof module !== 'undefined') module.exports={normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions,facadeProjection,facadeGeometry,facadeDetection,envelopeView,envelopeProposal,visibleInView};
   if (typeof document === 'undefined') return;
   const root = document.querySelector('[data-building-model]');
   if (!root) return;
@@ -300,7 +319,12 @@
   };
   function draw() {
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    if (!model.envelope) {ctx.fillStyle=getComputedStyle(root).color;ctx.font='20px system-ui';ctx.textAlign='center';ctx.fillText('Nog geen gebouwomhulling',canvas.width/2,canvas.height/2);return;}
+    const fixed=fixedView(view),status=el('view-status'),theme=getComputedStyle(root);
+    for(const button of root.querySelectorAll('[data-view]')){
+      if(!button.hasAttribute('data-reset'))button.setAttribute('aria-pressed',String(button.dataset.view===view));
+    }
+    canvas.setAttribute('aria-label',fixed?fixed.label+' van het gebouw':'Draaibaar draadmodel van het gebouw');
+    if (!model.envelope) {if(status)status.textContent='';ctx.fillStyle=theme.color;ctx.font='20px system-ui';ctx.textAlign='center';ctx.fillText('Nog geen gebouwomhulling',canvas.width/2,canvas.height/2);return;}
     const env = model.envelope, center = sizes.map(k=>env[k]/2);
     const scale = cameraScale(env);
     const project = v=>projection(v,center,yaw,pitch,scale,canvas.width,canvas.height);
@@ -309,11 +333,25 @@
       ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();
       for (const [a,b] of edges) {ctx.moveTo(...c[a]);ctx.lineTo(...c[b]);}ctx.stroke();
     };
-    box({x:0,y:0,z:0,...env},getComputedStyle(root).color,1.3);
-    for (const p of model.positions) {
+    const outer={x:0,y:0,z:0,...env};
+    const positions=fixed?model.positions.filter(p=>visibleInView(p,env,view)):model.positions;
+    if(status)status.textContent=fixed?fixed.label+' — '+positions.length+' van '+model.positions.length+' posities zichtbaar op dit buitenvlak. Overige posities blijven zichtbaar in 3D.':'';
+    const rectangle=p=>{
+      const c=corners(p).map(project),xs=c.map(v=>v[0]),ys=c.map(v=>v[1]);
+      return [Math.min(...xs),Math.min(...ys),Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys)];
+    };
+    if(fixed){
+      const bounds=rectangle(outer);
+      ctx.fillStyle=theme.getPropertyValue('--office-raised').trim()||'#f7f9fc';
+      ctx.fillRect(...bounds);
+      ctx.strokeStyle=theme.color;ctx.lineWidth=1.3;ctx.strokeRect(...bounds);
+    }else box(outer,theme.color,1.3);
+    for (const p of positions) {
       const stale = modelElements.get(p.element_id)?.revision!==p.element_revision;
       const color = stale?'#bd7219':p.position===selected?'#c3297b':'#2385c9';
-      box(p,color,p.position===selected?3:2);
+      if(fixed){
+        ctx.strokeStyle=color;ctx.lineWidth=p.position===selected?3:2;ctx.strokeRect(...rectangle(p));
+      }else box(p,color,p.position===selected?3:2);
       const at = project([p.x+p.width/2,p.y+p.depth/2,p.z+p.height/2]);
       ctx.fillStyle=color;ctx.font='bold 14px system-ui';ctx.textAlign='center';ctx.fillText(p.position, ...at);
     }
@@ -355,7 +393,7 @@
   }
   root.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>{
     armPlacement(false);view=b.dataset.view;
-    [yaw,pitch]=({iso:[-.65,.55],front:[0,0],side:[Math.PI/2,0],top:[0,Math.PI/2]})[view];if(b.hasAttribute('data-reset'))zoom=1;draw();
+    const fixed=fixedView(view);[yaw,pitch]=fixed?[fixed.yaw,fixed.pitch]:[-.65,.55];if(b.hasAttribute('data-reset'))zoom=1;draw();
   }));
   root.querySelectorAll('[data-zoom]').forEach(b=>b.addEventListener('click',()=>{zoom=Math.max(.2,Math.min(5,zoom*Math.pow(1.25,Number(b.dataset.zoom))));draw();}));
   canvas.addEventListener('pointerdown',e=>{
@@ -401,7 +439,7 @@
     choose(model.positions.find(p=>p.position===next.position));
     try {
       normalize(model,modelElements);
-      notice('Positie aangepast in concept.');
+      notice('Positie aangepast in concept.'+(visibleInView(next,model.envelope,view)?'':' Deze positie ligt achter het gekozen buitenvlak; bekijk deze in 3D.'));
     } catch {
       notice('Positie aangepast. Controleer ook de overige verouderde posities vóór opslag.');
     }
@@ -470,7 +508,7 @@
     el('position-apply').addEventListener('click',attempt(()=>commitPosition(readPosition())));
     el('place-graphic').addEventListener('click',attempt(()=>{
       if(placing){armPlacement(false);notice('Grafisch plaatsen geannuleerd.');return;}
-      if(!['front','side','top'].includes(view))throw Error('Kies eerst Voor, Zij of Boven.');
+      if(!fixedView(view))throw Error('Kies eerst een vast gevel- of bovenaanzicht.');
       if(!model.envelope)throw Error('Vul eerst de gebouwomhulling in.');
       const next=readPosition();
       if(!modelElements.has(next.element_id)||!/^[A-Za-z0-9_-]{1,64}$/.test(next.position)||!validPlacementInput(next,view))
