@@ -10,7 +10,7 @@ require_once __DIR__.'/OfficeFinanceExtractionQueue.php';
  * No review fields, native invoice, payment or posting are changed. */
 final class OfficeFinanceMoneybirdRoundTrip {
     private const LIMIT=2;
-    private const ORIGIN='https://brebo-integration-api.john-boon.workers.dev';
+    private const ORIGIN='https://brebo-companycontrol-moneybird-roundtrip-acceptance.john-boon.workers.dev';
     public static function enabled():bool {
         return OfficeFinanceExtractionQueue::enabled() && getenv('OFFICE_TEST_FINANCE_AUTO_MAIL_ENABLED')==='enabled'
             && getenv('OFFICE_TEST_FINANCE_MONEYBIRD_ENABLED')==='enabled';
@@ -18,8 +18,8 @@ final class OfficeFinanceMoneybirdRoundTrip {
     public static function configuration():array {
         $admin=(string)getenv('OFFICE_TEST_FINANCE_MONEYBIRD_ADMINISTRATION_ID');
         $from=(string)getenv('OFFICE_TEST_FINANCE_MONEYBIRD_FROM');
-        $secret=(string)getenv('OFFICE_INTEGRATION_SHARED_SECRET');
-        // A sandbox acceptance must never automatically forward unrelated business mail.
+        $secret=(string)getenv('OFFICE_TEST_FINANCE_MONEYBIRD_SHARED_SECRET');
+        // A controlled acceptance must never automatically forward unrelated business mail.
         $allowedSource=(string)getenv('OFFICE_TEST_FINANCE_MONEYBIRD_SOURCE_SHA256');
         if(!preg_match('/^\d{1,32}$/D',$admin)||!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/D',$from)
           ||strtotime($from)===false||!preg_match('/^[a-f0-9]{64}$/D',$allowedSource)||strlen($secret)<24||!function_exists('curl_init'))throw new \RuntimeException('Moneybird-testconfiguratie ontbreekt.');
