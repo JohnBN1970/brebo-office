@@ -199,4 +199,12 @@ $db->prepare("UPDATE office_project_plan_events SET after_json=? WHERE activity_
 $lateProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
 if(($lateProjection[0]['progress_summary']['color']??null)!=='purple')
   throw new RuntimeException('Expired activity end date must retain BREBO purple');
+// The same existing execution writer must change the very next portfolio read.
+if($writer->recordProgress(4,2,2,1,true,50,'Fictieve voortgangsproef')!==3)
+  throw new RuntimeException('Live progress revision not recorded');
+$updatedProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
+$updated=$updatedProjection[0]['progress_summary']??[];
+if(($updated['available']??false)!==true||($updated['fresh']??false)!==true
+  ||abs((float)($updated['actual_percent']??0)-66.7)>0.01||($updated['color']??null)!=='purple')
+  throw new RuntimeException('Execution writer not reflected in current portfolio progress');
 echo "PROJECT_PORTFOLIO_WBS_AND_LABOR_SOURCE_PASS\\n";
