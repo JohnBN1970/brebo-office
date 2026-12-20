@@ -231,19 +231,22 @@ try {
                 "SELECT p.id,p.title,o.id AS deal_id,o.relation_id,o.stage,o.status,
                         r.display_name,c.id AS contract_id,c.contract_amount,c.status AS contract_status
                  FROM office_projects p
-                 JOIN office_crm_direct_project_transfers t ON t.project_id=p.id
-                 JOIN office_crm_opportunities o ON o.id=t.opportunity_id
+                 JOIN office_crm_opportunities o ON o.id=11 AND o.relation_id=4
                  JOIN office_crm_relations r ON r.id=o.relation_id
-                 JOIN office_project_contracts c ON c.office_project_id=p.id
-                 WHERE p.id=7 AND o.id=11 AND r.id=4 AND c.id=5"
+                 JOIN office_project_contracts c ON c.office_project_id=p.id AND c.id=5
+                 WHERE p.id=7"
             );
-            try {$q->execute();} catch(Throwable $e) {planboardDeny('QBUILD_EXISTING_MAPPING_UNAVAILABLE');}
+            $q->execute();
             $row=$q->fetch(PDO::FETCH_ASSOC);
-            if(!$row||$row['title']!=='Loevesteinlaan glas vervangen'
+            $linked=(new \\Brebo\\Office\\Crm\\OfficeCrmProjectHandoff($db))->projectId(11);
+            if(!$row||$linked!==7||$row['title']!=='Loevesteinlaan glas vervangen'
                 ||$row['stage']!=='won'||!in_array($row['status'],['closed','won'],true)
                 ||$row['contract_status']!=='accepted'||(string)$row['contract_amount']!=='970000.00') {
                 planboardDeny('QBUILD_EXISTING_CONTRACT_OR_DEAL_MISMATCH');
             }
+            $membership=$db->prepare("SELECT 1 FROM office_project_memberships WHERE project_id=7 AND operator_id=1 AND permission='manage'");
+            $membership->execute();
+            if(!$membership->fetchColumn()) planboardDeny('QBUILD_PROJECT_MANAGE_MEMBERSHIP_REQUIRED');
             if($mode==='--plan') $counts['existing_project']++;
             $planned[$sourceKey]=['project_id'=>7,'relation_id'=>4,'deal_id'=>11,'contract_id'=>5,'existing'=>true];
             continue;
@@ -394,9 +397,9 @@ try {
             $db->beginTransaction();
             try {
                 if($key!=='PB25-0009') {
+                    $customerName=trim((string)$project['customer_placeholder']);
+                    $external='CUSTOMER-'.substr(hash('sha256',$customerName),0,40);
                     if($relationId<1) {
-                        $customerName=trim((string)$project['customer_placeholder']);
-                        $external='CUSTOMER-'.substr(hash('sha256',$customerName),0,40);
                         $q=$db->prepare("SELECT relation_id FROM office_crm_external_identities WHERE provider_code='planboard_v25' AND external_id=? FOR UPDATE");
                         $q->execute([$external]);
                         $existing=$q->fetchColumn();
@@ -413,9 +416,16 @@ try {
                                 $q->execute([$customerName]);
                                 $relationId=(int)$db->lastInsertId();
                             }
-                            $db->prepare("INSERT IGNORE INTO office_crm_relation_roles(relation_id,role_code) VALUES(?,'customer')")->execute([$relationId]);
-                            $db->prepare("INSERT INTO office_crm_external_identities(provider_code,external_id,relation_id) VALUES('planboard_v25',?,?)")->execute([$external,$relationId]);
                         }
+                    }
+                    $role=$db->prepare("INSERT IGNORE INTO office_crm_relation_roles(relation_id,role_code) VALUES(?,'customer')");
+                    $role->execute([$relationId]);
+                    $identity=$db->prepare("SELECT relation_id FROM office_crm_external_identities WHERE provider_code='planboard_v25' AND external_id=? FOR UPDATE");
+                    $identity->execute([$external]);
+                    $identityRelation=$identity->fetchColumn();
+                    if($identityRelation!==false && (int)$identityRelation!==$relationId) throw new RuntimeException('CUSTOMER_EXTERNAL_IDENTITY_CONFLICT_'.$key);
+                    if($identityRelation===false) {
+                        $db->prepare("INSERT INTO office_crm_external_identities(provider_code,external_id,relation_id) VALUES('planboard_v25',?,?)")->execute([$external,$relationId]);
                     }
                     if($dealId<1) {
                         $dealTitle=trim((string)$project['deal_placeholder']);
@@ -429,6 +439,9 @@ try {
                                 throw new RuntimeException('DEAL_IDENTITY_MISMATCH_'.$key);
                             }
                             $dealId=(int)$rows[0]['id'];
+                            $update=$db->prepare("UPDATE office_crm_opportunities SET expected_value=? WHERE id=? AND stage='prospect' AND status='open' AND description LIKE '%PLANBOARD_V25_FICTITIOUS%'");
+                            $update->execute([(string)$project['planboard_total_budget'],$dealId]);
+                            if($update->rowCount()>1) throw new RuntimeException('DEAL_SOURCE_VALUE_NOT_SAVED_'.$key);
                         } else {
                             $dealId=$relationRepo->create($relationId,$dealTitle);
                             $description="PLANBOARD_V25_FICTITIOUS | Fictieve testdeal voor bronproject ".$key.
@@ -488,7 +501,12 @@ try {
             }
 
             if($key!=='PB25-0009') {
-                $q=$db->prepare('SELECT id,starts_at,ends_at,planned_minutes,status FROM office_project_plan_activities WHERE project_id=? AND code=? ORDER BY id');
+                $nodeQuery=$db->prepare("SELECT id FROM office_project_wbs_nodes WHERE project_id=? AND code='PB25-ROOT' ORDER BY id");
+                $nodeQuery->execute([$projectId]);
+                $nodeRows=$nodeQuery->fetchAll(PDO::FETCH_COLUMN);
+                if(count($nodeRows)!==1) throw new RuntimeException('WBS_ROOT_NOT_UNIQUE_'.$key);
+                $nodeId=(int)$nodeRows[0];
+                $q=$db->prepare('SELECT id,starts_at,ends_at,planned_minutes,status,wbs_node_id FROM office_project_plan_activities WHERE project_id=? AND code=? ORDER BY id');
                 $q->execute([$projectId,$key]);
                 $rows=$q->fetchAll(PDO::FETCH_ASSOC);
                 if(count($rows)>1) throw new RuntimeException('DUPLICATE_ACTIVITY_'.$key);
@@ -496,7 +514,7 @@ try {
                 $end=$project['planned_end_date']!==null?$project['planned_end_date'].' 23:59:59':null;
                 $minutes=(int)round((float)($project['total_hours_in_source']??0)*60);
                 if(count($rows)===0) {
-                    $planningWriter->createDraft($projectId,0,$operatorId,true,$key,[
+                    $planningWriter->createDraft($projectId,$nodeId,$operatorId,true,$key,[
                         'title'=>'Bronplanning v25 – '.$project['project_name'],
                         'starts_at'=>$start,'ends_at'=>$end,'planned_minutes'=>$minutes
                     ]);
