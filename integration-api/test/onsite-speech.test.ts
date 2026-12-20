@@ -216,4 +216,27 @@ describe("OnSite employee recordings",()=>{
     expect(form.has("language")).toBe(false);
     expect(answer).toMatchObject({detected_languages:["en"],status:"translated",translated_text:"10 kokers nodig"});
   });
+
+  it.each([
+    ["pl", "Przed godziną 23:35.", "Voor 23:35 uur.", "translated"],
+    ["ro", "Nu mai puțin de 20%.", "Niet minder dan 20%.", "translated"],
+    ["pl", "O 23:35.", "Om 23 35.", "uncertain"],
+    ["pl", "O 23:35.", "Om 23:53.", "uncertain"],
+    ["ro", "Reducere 20%.", "Korting 20.", "uncertain"],
+    ["ro", "Reducere 20% la 3 produse.", "Korting 20 op 3% producten.", "uncertain"],
+    ["tr", "%20 indirim", "20% korting", "translated"]
+  ])("checks time and percentage notation without a hint: %s %s → %s", async (code, text, translated_text, status) => {
+    const mock = vi.fn().mockResolvedValueOnce(Response.json({text, languages:[{code}]}))
+      .mockResolvedValueOnce(Response.json({output:[{content:[{type:"output_text",text:JSON.stringify({
+        status:"translated", detected_language:code, translated_text, warning:null
+      })}]}]}));
+    vi.stubGlobal("fetch", mock);
+    const input = {...request(), contract:"onsite-employee-language-v1", target_language:"nl"};
+    const answer = await speechPreview(input, decodeSpeechWave(input.audio_base64), env);
+    expect(mock.mock.calls[0]?.[1]?.body.get("prompt")).toContain("HH:MM");
+    expect(mock.mock.calls[1]?.[1]?.body).toContain("colon and % symbol");
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(answer).toMatchObject({source_text:text, status, human_review_required:true,
+      translated_text:status === "translated" ? translated_text : null});
+  });
 });
