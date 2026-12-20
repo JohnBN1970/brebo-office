@@ -1262,13 +1262,13 @@ foreach($gridEntries as $gridEntry) {
             $fragmentIndex=(int)($externalSource['source_fragment_index']??1);
             $fragmentCount=(int)($externalSource['source_fragment_count']??1);
             $sourceMarkup='<small class="calc-rule-label">Bronregel #'.$h((string)$externalSource['source_ordinal'])
-                .($externalSource['source_code']!==''?' · code '.$h((string)$externalSource['source_code']):'')
+                .(!in_array($externalSource['source_code'],['','__OFFICE_NULL_REVIEW__'],true)?' · code '.$h((string)$externalSource['source_code']):'')
                 .($fragmentCount>1?' · deel '.$fragmentIndex.' van '.$fragmentCount:'').'</small>';
             if(!in_array(($externalSource['memo']??''),['','__OFFICE_NULL_REVIEW__'],true))$sourceMarkup.='<small class="calc-rule-label">Memo: '.$h((string)$externalSource['memo']).'</small>';
             $rawSource=[];
             foreach(['source_unit'=>'eenheid','source_quantity'=>'aantal','source_price'=>'prijs','source_cost_per_unit'=>'kost/eh','source_norm'=>'norm','source_minutes'=>'minuten'] as $field=>$label){
                 $rawValue=(string)($externalSource[$field]??'');
-                if($rawValue!=='')$rawSource[]=$label.': '.($rawValue==='__OFFICE_NULL_REVIEW__'?'NULL':$rawValue);
+                if(!in_array($rawValue,['','__OFFICE_NULL_REVIEW__'],true))$rawSource[]=$label.': '.$rawValue;
             }
             if($rawSource!==[])$sourceMarkup.='<small class="calc-rule-label">Oorspronkelijke brondata: '.$h(implode(' · ',$rawSource)).'</small>';
         }
