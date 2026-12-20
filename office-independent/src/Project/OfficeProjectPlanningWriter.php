@@ -163,6 +163,102 @@ final class OfficeProjectPlanningWriter
         }
     }
 
+    /**
+     * Preserve a historical source progress snapshot on a draft activity.
+     * This is not a current-day observation and never publishes the baseline.
+     * Replaying the same source identity is idempotent.
+     */
+    public function recordSourceProgress(
+        int $projectId,
+        int $activityId,
+        int $expectedRevision,
+        int $actorId,
+        bool $canManageProject,
+        float $percent,
+        string $snapshotDate,
+        string $sourceKey,
+        string $sourceSha256,
+        string $note
+    ): int {
+        $note = trim($note);
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $snapshotDate);
+        if (!$canManageProject || min($projectId, $activityId, $expectedRevision, $actorId) <= 0
+            || !is_finite($percent) || $percent < 0 || $percent > 100
+            || !$date || $date->format('Y-m-d') !== $snapshotDate
+            || !preg_match('/^PB25-[0-9]{4}$/D', $sourceKey)
+            || !preg_match('/^[a-f0-9]{64}$/D', $sourceSha256)
+            || $note === '' || strlen($note) > 2000 || !preg_match('//u', $note)) {
+            throw new DomainException('Ongeldige of onbevoegde bronvoortgang');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $lock = $this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+            $q = $this->db->prepare(
+                'SELECT * FROM office_project_plan_activities WHERE project_id=? AND id=?' . $lock
+            );
+            $q->execute([$projectId, $activityId]);
+            $current = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$current || (int)$current['revision'] !== $expectedRevision || $current['status'] !== 'draft') {
+                throw new DomainException('Bronvoortgang vereist de actuele conceptrevisie');
+            }
+            OfficeProjectPlanningPolicy::assertActivity($current);
+
+            $priorQuery = $this->db->prepare(
+                "SELECT after_json FROM office_project_plan_events
+                 WHERE project_id=? AND activity_id=? AND event_type='source_progress_imported'
+                 ORDER BY revision_after DESC LIMIT 1"
+            );
+            $priorQuery->execute([$projectId, $activityId]);
+            $priorJson = $priorQuery->fetchColumn();
+            $before = $priorJson === false
+                ? ['revision'=>$expectedRevision, 'status'=>'draft']
+                : json_decode((string)$priorJson, true, 512, JSON_THROW_ON_ERROR);
+            if ($priorJson !== false && ($before['source_sha256'] ?? null) === $sourceSha256) {
+                if (($before['source_key'] ?? null) !== $sourceKey
+                    || ($before['source_snapshot_date'] ?? null) !== $snapshotDate
+                    || (float)($before['progress_percent'] ?? -1) !== $percent) {
+                    throw new DomainException('Dezelfde bronhash bevat afwijkende voortgang');
+                }
+                $this->db->commit();
+                return $expectedRevision;
+            }
+
+            $after = [
+                'progress_percent' => $percent,
+                'source_snapshot_date' => $snapshotDate,
+                'source_key' => $sourceKey,
+                'source_sha256' => $sourceSha256,
+                'note' => $note,
+                'status' => 'draft',
+                'revision' => $expectedRevision + 1,
+            ];
+            $update = $this->db->prepare(
+                "UPDATE office_project_plan_activities
+                 SET updated_by=?,revision=revision+1
+                 WHERE project_id=? AND id=? AND revision=? AND status='draft'"
+            );
+            $update->execute([$actorId, $projectId, $activityId, $expectedRevision]);
+            if ($update->rowCount() !== 1) {
+                throw new DomainException('Gelijktijdige bronvoortgangswijziging gedetecteerd');
+            }
+            $this->recordEvent(
+                $projectId,
+                $activityId,
+                $expectedRevision,
+                $actorId,
+                'source_progress_imported',
+                $before,
+                $after
+            );
+            $this->db->commit();
+            return $expectedRevision + 1;
+        } catch (Throwable $error) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $error;
+        }
+    }
+
     /** Record observed physical progress on an already established activity.
      * The existing revision ledger is canonical; no second planning table.
      * This does not publish drafts, release work, or approve costs or quality.

@@ -443,9 +443,12 @@ jobs:
           php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeProjectPagesV3Test.php
           php office-independent/tests/test_project_portfolio_gantt.php
           php office-independent/tests/test_project_planning_writer.php
+          php office-independent/tests/test_project_planning_source_progress.php
           python3 scripts/ci/test_project_planning_events_migration_contract.py
       - name: Validate project WBS and RBS projections
         run: php office-independent/tests/OfficeProjectBreakdownTest.php
+      - name: Guard v25 planboard import boundaries
+        run: python3 scripts/ci/test_planboard_v25_import_contract.py
       - name: Verify native project mail context and direct message authorization
         run: |
           php office-independent/tests/office_mail_context_access_smoke.php
