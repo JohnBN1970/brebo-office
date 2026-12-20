@@ -131,6 +131,14 @@ jobs:
           grep -Fq "'/office-test/instellingen/acceptatie' => 'office-test-module-acceptance.php'" office-independent/public/index.php
           python3 -m py_compile office-independent/deployment/hostinger/collect-mail-worker-diagnostics.py
 
+      - name: Validate offline OnSite speech benchmark contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/onsite -p 'test_*.py'
+          python3 -m py_compile scripts/onsite/run_fleurs_local.py
+          bash -n scripts/onsite/run_self_hosted_pilot.sh
+
       - name: Validate offline OnSite local translation benchmark
         shell: bash
         run: |
