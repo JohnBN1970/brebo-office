@@ -726,7 +726,22 @@ if ($kanbanView) {
   }
   if ($compactOverall) {
     require_once dirname(__DIR__) . '/src/Project/OfficeProjectPortfolioGantt.php';
-    $window = \Brebo\Office\Project\OfficeProjectPortfolioGantt::window($_GET);
+    $windowQuery = $_GET;
+    if ($demo && ($windowQuery['mode'] ?? '') === 'source') $windowQuery['mode'] = 'planning';
+    if (!$demo && ($windowQuery['mode'] ?? '') === 'source') {
+      require_once dirname(__DIR__) . '/src/Project/OfficeProjectPortfolioSourceSnapshot.php';
+      try {
+        $projects = \Brebo\Office\Project\OfficeProjectPortfolioSourceSnapshot::read($db, $projects);
+        if (empty($windowQuery['from']) && ($windowQuery['range'] ?? '4y') === '4y') {
+          $dates = array_filter(array_map(static fn(array $p) => $p['source_snapshot']['start'], $projects));
+          if ($dates !== []) $windowQuery['from'] = min($dates);
+        }
+      } catch (Throwable $unavailable) {
+        $projects = [];
+        echo '<p role="status" class="office-portfolio-test-notice">Bronplanning tijdelijk niet beschikbaar.</p>';
+      }
+    }
+    $window = \Brebo\Office\Project\OfficeProjectPortfolioGantt::window($windowQuery);
     $capacity = null;
     if ($window['mode'] === 'capacity' && !$demo
       && getenv('OFFICE_TEST_INZET_SHIFTS_ENABLED') === 'enabled'
