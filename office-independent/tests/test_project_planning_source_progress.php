@@ -70,12 +70,25 @@ $repeat=$writer->recordSourceProgress(
 sourceProgressCheck($repeat===2,'same_source_import_is_idempotent');
 sourceProgressCheck((int)$db->query('SELECT COUNT(*) FROM office_project_plan_events')->fetchColumn()===2,
     'same_source_import_does_not_duplicate_event');
+$nextSha=str_repeat('b',64);
+$nextRevision=$writer->recordSourceProgress(
+    7,$activity,2,1,true,51.25,'2026-12-01','PB25-0001',$nextSha,
+    'Nieuwe bronrevisie: peildatum 01-12-2026.'
+);
+sourceProgressCheck($nextRevision===3,'new_source_hash_creates_a_revision');
+$nextRepeat=$writer->recordSourceProgress(
+    7,$activity,3,1,true,51.25,'2026-12-01','PB25-0001',$nextSha,
+    'Nieuwe bronrevisie: peildatum 01-12-2026.'
+);
+sourceProgressCheck($nextRepeat===3,'new_source_revision_is_idempotent');
+sourceProgressCheck((int)$db->query('SELECT COUNT(*) FROM office_project_plan_events')->fetchColumn()===3,
+    'source_changes_are_revisions_not_duplicates');
 sourceProgressReject(
-    fn()=>$writer->recordSourceProgress(7,$activity,1,1,true,42.5,'2026-11-24','PB25-0001',$sha,'stale'),
+    fn()=>$writer->recordSourceProgress(7,$activity,2,1,true,42.5,'2026-11-24','PB25-0001',$sha,'stale'),
     'stale revision must be rejected'
 );
 sourceProgressReject(
-    fn()=>$writer->recordSourceProgress(7,$activity,2,1,true,140.0,'2026-11-24','PB25-0001',str_repeat('b',64),'invalid percent'),
+    fn()=>$writer->recordSourceProgress(7,$activity,3,1,true,140.0,'2026-12-01','PB25-0001',str_repeat('c',64),'invalid percent'),
     'invalid source percent must be rejected'
 );
 echo "PROJECT_PLANNING_SOURCE_PROGRESS_OK\n";
