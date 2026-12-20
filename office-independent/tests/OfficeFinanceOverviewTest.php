@@ -126,6 +126,50 @@ try{
   $html=OfficeFinanceView::render(['upload_csrf'=>'fixture','can_upload_drafts'=>true,'extraction_queue_enabled'=>true,'drafts'=>[['id'=>$ids[0],'created_at'=>'2026-12-14','mime'=>'application/pdf','status'=>'uploaded_not_processed','queue_state'=>'queued']]],'new');
   if(!str_contains($html,'In wachtrij')||!str_contains($html,'max. 20'))throw new RuntimeException('Durable queue UI');
 }finally{foreach(array_merge(glob($root.'/*')?:[],glob($root.'/.draft-*')?:[])as$path)if(is_file($path))unlink($path);rmdir($root);}
+require_once dirname(__DIR__).'/src/Finance/OfficeFinanceMoneybirdRoundTrip.php';
+$round=\Brebo\Office\Finance\OfficeFinanceMoneybirdRoundTrip::class;
+$root=sys_get_temp_dir().'/finance-moneybird-test-'.bin2hex(random_bytes(8));mkdir($root,0700);
+try{
+  $id=str_repeat('a',32);$file=str_repeat('c',48).'.pdf';$bytes="%PDF-1.4\n%%EOF\n";$sha=hash('sha256',$bytes);
+  file_put_contents($root.'/'.$file,$bytes);
+  $record=['id'=>$id,'operator_id'=>'1','file'=>$file,'mime'=>'application/pdf','sha256'=>$sha,'status'=>'uploaded_not_processed',
+    'created_at'=>gmdate('c'),'source'=>['kind'=>'functional_mail_attachment','automatic_intake'=>true,'sha256'=>$sha]];
+  $extractor::saveLocked($root,$record);
+  $authorize=static fn()=>true;$calls=0;
+  $request=static function($method,$path,$payload)use(&$calls,$sha,$bytes){
+    $calls++;
+    if($method==='POST'){
+      if(base64_decode($payload['content_base64'],true)!==$bytes||$payload['expected_administration_id']!=='999')throw new RuntimeException('Incorrect submission source');
+      return ['status'=>'ok','provider'=>'moneybird','document'=>['provider'=>'moneybird','source_sha256'=>$sha,
+        'provider_administration_id'=>'999','provider_document_id'=>'100','provider_attachment_id'=>'900','status'=>'uploaded_untyped']];
+    }
+    return ['status'=>'recognized','provider'=>'moneybird','source_sha256'=>$sha,'source_bytes_verified'=>true,
+      'provider_administration_id'=>'999','provider_document_id'=>'100','provider_attachment_id'=>'900','proposal'=>[
+        'supplier_name'=>'Test','reference'=>'TEST','net'=>'100.00','gross'=>'121.00','currency'=>'EUR',
+        'lines'=>[['provider_line_id'=>'10','description'=>'Test','quantity'=>'2','unit_price'=>'50','net_amount'=>'100',
+          'tax_rate_id'=>'5','tax_percentage'=>'21','ledger_account_id'=>'6','ledger_name'=>'Inkoop diensten']]]];
+  };
+  if($round::work($root,'999',time()-60,$authorize,$request,str_repeat('0',64))['processed']!==0||$calls!==0)throw new RuntimeException('Unexpected sandbox source accepted');
+  $counts=$round::work($root,'999',time()-60,static fn()=>false,$request,$sha);
+  if($counts['denied']!==1||$calls!==0)throw new RuntimeException('Moneybird missing authorization');
+  $denied=$extractor::record($root,$id,'1');
+  if(($denied['moneybird_recognition']['next_at']??0)<=time()||$round::work($root,'999',time()-60,$authorize,$request,$sha)['processed']!==0)throw new RuntimeException('Denied work monopolizes worker');
+  $denied['moneybird_recognition']['next_at']=0;$extractor::saveLocked($root,$denied);
+  if($round::work($root,'999',time()-60,$authorize,$request,$sha)['waiting']!==1||$calls!==1)throw new RuntimeException('Moneybird submission missing');
+  $saved=$extractor::record($root,$id,'1');
+  if($saved['moneybird_recognition']['state']!=='waiting'||$saved['status']!==$record['status'])throw new RuntimeException('Moneybird receipt lost');
+  $round::work($root,'999',time()-60,$authorize,$request,$sha);
+  if($calls!==1)throw new RuntimeException('Moneybird poll delay missing');
+  $saved['moneybird_recognition']['next_at']=0;$extractor::saveLocked($root,$saved);
+  if($round::work($root,'999',time()-60,$authorize,$request,$sha)['recognized']!==1||$calls!==2)throw new RuntimeException('Moneybird return missing');
+  $saved=$extractor::record($root,$id,'1');
+  if(isset($saved['review'])||$saved['status']!==$record['status']||$saved['moneybird_recognition']['proposal']['lines'][0]['ledger_name']!=='Inkoop diensten')throw new RuntimeException('Moneybird overwrote review or lost rubrication');
+  $round::work($root,'999',time()-60,$authorize,$request,$sha);
+  if($calls!==2)throw new RuntimeException('Moneybird repeated completed document');
+  $saved['moneybird_recognition']['state']='submitting';$saved['moneybird_recognition']['next_at']=0;
+  $extractor::saveLocked($root,$saved);
+  if($round::work($root,'999',time()-60,$authorize,$request,$sha)['reconciliation']!==1||$calls!==2)throw new RuntimeException('Moneybird replayed uncertain write');
+}finally{foreach(array_merge(glob($root.'/*')?:[],glob($root.'/.draft-*')?:[])as$path)if(is_file($path))unlink($path);rmdir($root);}
 require_once dirname(__DIR__).'/src/Finance/OfficeFinanceAutomaticMailIntake.php';
 $autoClass=\Brebo\Office\Finance\OfficeFinanceAutomaticMailIntake::class;
 if(!$autoClass::looksLikeInvoice(['filename'=>'factuur123.pdf','subject'=>'Levering'])||

@@ -151,6 +151,7 @@ final class OfficeCalcCrmDraftLineRepository
                 (new OfficeCalcUnitCatalog($this->db))->assertManualChoice($unit,is_array($existingRow)?(string)$existingRow['unit']:null);
             if ($existing === false && str_starts_with($lineId, 'rcp-')) throw new DomainException('Gebruik de receptbediening om een receptregel toe te voegen.');
             $existingRecipe = is_array($existingRow) ? self::recipeMetadata($existingRow) : null;
+            if(isset($existingRecipe['glass_origin']))throw new DomainException('Wijzig glasposities via de vrijgegeven glasbron.');
             require_once __DIR__.'/OfficeCalcMeasuredConversion.php';
             $priorDetails=is_array($existingRow)?json_decode((string)($existingRow['source_details']??''),true):null;
             if(is_array($priorDetails)&&array_key_exists(OfficeCalcMeasuredConversion::KEY,$priorDetails)){
@@ -176,7 +177,7 @@ final class OfficeCalcCrmDraftLineRepository
                         ||trim((string)($existingRow['calc_quantity_source_ref']??''))!==''
                         ||($existingRow['calc_material_loss_percent']??null)!==null||($existingRow['calc_extra_labor_hours']??null)!==null
                         ||(string)$existingRow['unit']!==$unit||OfficeCalcLineRules::metadata($existingRow)['type']!=='normal'
-                        ||(is_array($oldDetails)&&array_diff(array_keys($oldDetails),[OfficeCalcComponentAdjustments::KEY,OfficeCalcLineRules::KEY])!==[])
+                        ||(is_array($oldDetails)&&array_diff(array_keys($oldDetails),[OfficeCalcComponentAdjustments::KEY,OfficeCalcLineRules::KEY,'_office_external_source_v1'])!==[])
                     )))
                     throw new DomainException('Componentcorrecties zijn alleen beschikbaar op normale handmatige regels zonder gekoppelde bron.');
                 if(is_array($existingRow)&&getenv('OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED')==='enabled'){
@@ -417,7 +418,7 @@ final class OfficeCalcCrmDraftLineRepository
                 ||(int)$source['building_element_revision']!==$line['building_element_revision'])
                 throw new DomainException('De gekoppelde bouwdeelbron is gewijzigd.');
             $details=($row['source_details']??'')===''||$row['source_details']===null?[]:json_decode($row['source_details'],true,64,JSON_THROW_ON_ERROR);
-            if(!is_array($details)||array_diff(array_keys($details),[OfficeCalcLineRules::KEY])!==[]
+            if(!is_array($details)||array_diff(array_keys($details),[OfficeCalcLineRules::KEY,'_office_external_source_v1'])!==[]
                 ||bccomp($line['net_quantity_decimal'],$line['quantity_decimal'],4)!==0)
                 throw new DomainException('De bestaande bron of nettohoeveelheid vraagt afzonderlijke beoordeling.');
             $proposal=OfficeCalcMeasuredConversion::forLine($this->db,$takeoff,$actor,$draft,$line,$basis,true);
@@ -486,6 +487,7 @@ final class OfficeCalcCrmDraftLineRepository
             $selected->execute([$version,...array_values($codes)]);
             $removedRows=$selected->fetchAll(PDO::FETCH_ASSOC);
             if(count($removedRows)===1 && ($recipeMetadata=self::recipeMetadata($removedRows[0]))!==null){
+                if(isset($recipeMetadata['glass_origin']))throw new DomainException('Een glasbron kan niet gedeeltelijk worden verwijderd.');
                 if(is_array($recipeMetadata['input']['dwelling_application']??null))
                     throw new DomainException('Verwijder een woningreceptregel via Recept bewerken en controleer de woningafwijkingen.');
                 $recipeLineKey=substr((string)$removedRows[0]['code'],strlen('X:rcp-'.$recipeMetadata['instance_id'].'-'));
@@ -648,6 +650,46 @@ final class OfficeCalcCrmDraftLineRepository
         }
     }
 
+    /** Apply one verified glass position through the canonical recipe transaction. */
+    public function applyGlassPosition(int $draft,int $actor,array $request,callable $rights,?string $expected,
+        ?OfficeCalcDraftMaterialSource $materials=null): string
+    {
+        require_once __DIR__.'/OfficeCalcGlassHandoff.php';
+        require_once __DIR__.'/OfficeCalcDraftCollaboration.php';
+        if(!self::linkedRecipesAvailable()||$this->db->inTransaction()||($request['confirmed']??null)!=='1')
+            throw new DomainException('Bevestig de glasbron en scope voordat u deze overneemt.');
+        $this->db->beginTransaction();
+        try{
+            $batch=OfficeCalcGlassHandoff::forDraft($actor,$draft,new OfficeCalcDraftCollaboration($this->db));
+            $id=filter_var($request['position_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if($batch===null||$id===false||!isset($batch['positions'][$id])
+                ||($request['batch_sha256']??null)!==$batch['sha256'])
+                throw new DomainException('Glasbron ontbreekt of gewijzigd; open de bron opnieuw.');
+            $instance=$this->writeGlassPosition($draft,$actor,$batch,$id,$request,$rights,$expected,$materials);
+            $this->db->commit();return $instance;
+        }catch(Throwable $error){
+            if($this->db->inTransaction())$this->db->rollBack();throw $error;
+        }
+    }
+
+    /** Only the private validated source path may call this method. */
+    private function writeGlassPosition(int $draft,int $actor,array $batch,int $id,array $request,callable $rights,
+        ?string $expected,?OfficeCalcDraftMaterialSource $materials): string
+    {
+        $position=$batch['positions'][$id];$selected=null;
+        if($position['scope']!=='install'){
+            $choice=$request['material_choice']??null;
+            if($materials===null||!is_string($choice)||!preg_match('/^([1-9][0-9]*):([1-9][0-9]*)$/D',$choice,$m))
+                throw new DomainException('Kies een overeenkomende actuele glasprijs.');
+            $selected=$materials->choose((string)$actor,(int)$m[1],(int)$m[2],$batch['price_date'],OfficeCalcGlassHandoff::materialQuantity($position));
+        }
+        $rate=is_string($request['rate_code']??null)?$request['rate_code']:'';
+        $input=OfficeCalcGlassHandoff::recipe($position,$selected,$rate);
+        $origin=['batch_sha256'=>$batch['sha256'],'price_date'=>$batch['price_date'],'position'=>$position,'rate_code'=>$rate];
+        return $this->saveBuildingRecipeInTransaction($draft,$actor,$position['target_element_id'],$position['target_element_revision'],
+            $input,$rights,$expected,$materials,null,null,$origin);
+    }
+
     /** Every member is written through the existing canonical recipe writer. Nothing commits until all members pass. */
     public function applyApprovedHousingPackage(int $draft,int $actor,array $request,callable $rights,?string $expected,
         ?OfficeCalcDraftMaterialSource $materials=null): array
@@ -729,7 +771,7 @@ final class OfficeCalcCrmDraftLineRepository
 
     private function saveBuildingRecipeInTransaction(int $draft, int $actor, int $element, int $revision, array $input,
         callable $rights, ?string $expected, ?OfficeCalcDraftMaterialSource $materials, ?\Closure $afterSave,
-        ?array $packageOrigin=null): string
+        ?array $packageOrigin=null,?array $glassOrigin=null): string
     {
         require_once __DIR__.'/OfficeCalcBuildingRecipe.php';
         require_once __DIR__.'/OfficeCalcLineRules.php';
@@ -775,6 +817,24 @@ final class OfficeCalcCrmDraftLineRepository
             }
             $rows = $this->recipeRows($version, $instance);
             $previous = $rows === [] ? null : self::recipeMetadata($rows[0]);
+            if((str_starts_with($instance,'gls-')||isset($previous['glass_origin']))&&$glassOrigin===null)
+                throw new DomainException('Gebruik de vrijgegeven glasbron om deze positie te verwerken.');
+            if($glassOrigin!==null){
+                $p=$glassOrigin['position'];$prior=$previous['glass_origin']??null;
+                if($unbound||$packageOrigin!==null||$templateOrigin!==null||$instance!==$p['instance']
+                    ||$source['id']!==$p['target_element_id']||$source['building_id']!==$p['target_building_id']
+                    ||!in_array($source['unit'],['st','stuk','stuks','pcs'],true)
+                    ||bccomp($source['quantity'],(string)$p['quantity'],4)!==0)
+                    throw new DomainException('Glaspositie komt niet overeen met het gekoppelde bouwdeel en aantal.');
+                if($rows!==[]&&(!is_array($prior)||$prior['position']['position_id']!==$p['position_id']
+                    ||$prior['position']['legacy_project_id']!==$p['legacy_project_id']
+                    ||$prior['position']['legacy_building_id']!==$p['legacy_building_id']))
+                    throw new DomainException('Dit glasrecept hoort bij een andere bron.');
+                if(is_array($prior)&&$prior===$glassOrigin)
+                    throw new DomainException('Deze glasbron is al overgenomen; geen dubbele regels toegevoegd.');
+            }
+            if($rows===[]&&$templateCode==='glas-vervangen')
+                throw new DomainException('Gebruik de bestaande glasmodule als glasbron, niet het generieke HR++ sjabloon.');
             if ($rows !== []) {
                 $previousSource = is_array($previous['source'] ?? null) ? $previous['source'] : [];
                 $previousElement = (int)($previousSource['id'] ?? 0);
@@ -834,6 +894,9 @@ final class OfficeCalcCrmDraftLineRepository
             $prices = [];
             $priceSnapshots = [];
             $rateSnapshots = [];
+            $normSnapshots = [];
+            $normStore = null;
+            require_once __DIR__.'/OfficeCalcKnowledgeNorm.php';
             $refreshPrices = ($input['refresh_prices'] ?? '') === '1';
             $date = (new \DateTimeImmutable('now', new \DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
             if (!is_array($input['lines'] ?? null)) throw new DomainException('Receptregels ontbreken.');
@@ -841,19 +904,36 @@ final class OfficeCalcCrmDraftLineRepository
                 if (!is_array($line)) throw new DomainException('Ongeldige receptregel.');
                 $key = $line['key'] ?? '';
                 if (!is_string($key) || !preg_match('/^[A-Za-z0-9_-]{1,24}$/D', $key)) throw new DomainException('Ongeldige receptregelcode.');
+                // A knowledge token is resolved under the same write transaction. A free-text
+                // source remains a manual assumption, never a verified knowledge norm.
+                $verifiedNorm = null;
+                if (OfficeCalcKnowledgeNorm::isReference($line['norm_source'] ?? null)) {
+                    if ($normStore === null) {
+                        require_once dirname(__DIR__).'/Project/OfficeNativeProjectAccess.php';
+                        require_once dirname(__DIR__).'/Documents/OfficeAiKnowledgeAccess.php';
+                        require_once dirname(__DIR__).'/Documents/OfficeAiKnowledgeStore.php';
+                        $knowledgeAccess = new \Brebo\Office\Documents\OfficeAiKnowledgeAccess($this->db);
+                        $normStore = new \Brebo\Office\Documents\OfficeAiKnowledgeStore($this->db, \Closure::fromCallable($knowledgeAccess));
+                    }
+                    $verifiedNorm = OfficeCalcKnowledgeNorm::verify($normStore,$actor,$source,$line);
+                    $normSnapshots[$key] = $verifiedNorm;
+                }
                 $article = trim((string)($line['supplier_article_id'] ?? ''));
                 $price = trim((string)($line['price_id'] ?? ''));
                 if ($article !== '' || $price !== '') {
                     if (($line['cost_type'] ?? '') !== 'material' || !ctype_digit($article) || (int)$article < 1 || !ctype_digit($price) || (int)$price < 1)
                         throw new DomainException('Kies artikel en prijsversie samen voor een materiaalregel.');
                     $saved = $previous['price_snapshots'][$key] ?? null;
-                    if (!$refreshPrices && is_array($saved) && (int)($saved['supplier_article_id'] ?? 0) === (int)$article
+                    if ($verifiedNorm === null && !$refreshPrices && is_array($saved) && (int)($saved['supplier_article_id'] ?? 0) === (int)$article
                         && (int)($saved['price_id'] ?? 0) === (int)$price) {
                         $selected = $saved['source'];
                     } else {
                         if ($materials === null) throw new DomainException('Geen leesrecht op de materialenprijslijst.');
-                        $selected = $materials->choose((string)$actor, (int)$article, (int)$price, $date);
+                        $selected = $materials->choose((string)$actor, (int)$article, (int)$price, $date,
+                            $glassOrigin!==null&&$key==='glass'?OfficeCalcGlassHandoff::materialQuantity($glassOrigin['position']):null);
                     }
+                    if($glassOrigin!==null&&$key==='glass'&&!OfficeCalcGlassHandoff::matchesPrice($glassOrigin['position'],$selected))
+                        throw new DomainException('De glasprijs is gewijzigd ten opzichte van de bron.');
                     $prices[$key] = $selected;
                     $priceSnapshots[$key] = ['supplier_article_id' => (int)$article, 'price_id' => (int)$price, 'source' => $selected];
                 }
@@ -862,21 +942,29 @@ final class OfficeCalcCrmDraftLineRepository
                     if (($line['cost_type'] ?? '') !== 'labor' || getenv('OFFICE_CALC_LABOR_RATES_SCHEMA_VERIFIED') !== 'enabled')
                         throw new DomainException('Arbeidstarieven zijn niet beschikbaar.');
                     $saved = $previous['rate_snapshots'][$key] ?? null;
-                    if (!$refreshPrices && is_array($saved) && ($saved['code'] ?? '') === $rateCode) $rate = $saved;
+                    if ($verifiedNorm === null && !$refreshPrices && is_array($saved) && ($saved['code'] ?? '') === $rateCode) $rate = $saved;
                     else {
                         require_once __DIR__.'/OfficeCalcLaborRateCatalog.php';
                         $rate = (new OfficeCalcLaborRateCatalog($this->db))->resolve($rateCode);
                     }
+                    if($glassOrigin!==null&&bccomp((string)$rate['hourly_rate'],'0',4)<=0)throw new DomainException('Geen positief actueel arbeidstarief voor glas.');
                     $line['unit_cost'] = (string)$rate['hourly_rate'];
                     $rateSnapshots[$key] = $rate;
                 }
             }
             unset($line);
             $projection = OfficeCalcBuildingRecipe::calculate($input, $source, $prices, $previous['input'] ?? []);
+            foreach($projection['input']['lines'] as $normalizedLine){
+                if(isset($normSnapshots[$normalizedLine['key']])&&($normalizedLine['cost_components']!==null
+                    ||$normalizedLine['manual_quantity']!==''))
+                    throw new DomainException('Een bevestigde kennisnorm kan niet tegelijk een gemengde kostenafwijking of handmatige regelhoeveelheid hebben.');
+            }
             $metadata = ['instance_id' => $instance, 'name' => $projection['name'], 'source' => $source,
                 'input' => $projection['input'], 'price_snapshots' => $priceSnapshots, 'rate_snapshots' => $rateSnapshots,
                 'reviewed_by' => $actor, 'reviewed_at' => gmdate('c')];
+            if ($normSnapshots !== []) $metadata['norm_snapshots'] = $normSnapshots;
             if ($historicalOrigin !== null) $metadata['historical_origin'] = $historicalOrigin;
+            if($glassOrigin!==null)$metadata['glass_origin']=$glassOrigin;
             if($libraryOrigin!==null)$metadata['library_origin']=$libraryOrigin;
             if($templateOrigin!==null)$metadata['template_origin']=$templateOrigin;
             $savedPackage=$packageOrigin??($previous['housing_package_origin']??null);
@@ -970,6 +1058,7 @@ final class OfficeCalcCrmDraftLineRepository
                 $group = OfficeCalcBuildingRecipe::calculate($metadata['input'], $metadata['source'], $prices);
                 $group['snapshot_hash'] = (string)($metadata['snapshot_hash'] ?? '');
                 $group['historical_origin'] = $metadata['historical_origin'] ?? null;
+                $group['glass_origin']=$metadata['glass_origin']??null;
                 $group['library_origin'] = $metadata['library_origin'] ?? null;
                 $group['template_origin'] = $metadata['template_origin'] ?? null;
                 $group['housing_package_origin'] = $metadata['housing_package_origin'] ?? null;
@@ -1056,6 +1145,28 @@ final class OfficeCalcCrmDraftLineRepository
         $key = substr((string)$original['code'], strlen('X:rcp-'.$instance.'-'));
         foreach ($metadata['input']['lines'] as &$inputLine) {
             if (($inputLine['key'] ?? '') !== $key) continue;
+            require_once __DIR__.'/OfficeCalcKnowledgeNorm.php';
+            // A text-only grid edit must not turn a verified formula into an override.
+            // Any actual override is manual: do not leave a verified norm attached
+            // to a quantity or mixed-component snapshot its editor cannot verify.
+            $hasNorm = OfficeCalcKnowledgeNorm::isReference($inputLine['norm_source'] ?? null)
+                || isset($metadata['norm_snapshots'][$key]);
+            if ($hasNorm) {
+                $unchanged = $type === $inputLine['cost_type'] && $unit === (string)$original['unit']
+                    && bccomp($quantity, (string)$original['quantity'], 4) === 0
+                    && bccomp($cost, (string)$original[self::COST_COLUMNS[$type]], 4) === 0
+                    && $priceSource === null;
+                foreach (self::COST_COLUMNS as $column) {
+                    $unchanged = $unchanged && bccomp((string)$costs[$column], (string)$original[$column], 4) === 0;
+                }
+                if ($unchanged) {
+                    $inputLine['description'] = $description;
+                    continue;
+                }
+                $inputLine['norm_source'] = '';
+                unset($metadata['norm_snapshots'][$key]);
+                if (($metadata['norm_snapshots'] ?? []) === []) unset($metadata['norm_snapshots']);
+            }
             if ($type !== $inputLine['cost_type']) {
                 $inputLine['loss_pct'] = '0.0000';
                 $inputLine['package_size'] = '0.0000';
@@ -1156,6 +1267,8 @@ final class OfficeCalcCrmDraftLineRepository
             unset($priorFinancial['reviewed'],$nextFinancial['reviewed'],$priorFinancial['print_visibility'],$nextFinancial['print_visibility']);
             if(!array_key_exists('reviewed',$input)&&$priorFinancial!==$nextFinancial)$properties['reviewed']=false;
             $recipe=self::recipeMetadata($row);
+            if(isset($recipe['glass_origin'])&&($properties['actual_quantity']!==null||$properties['type']!=='normal'))
+                throw new DomainException('Wijzig scope en hoeveelheid via de glasbron.');
             if($properties['actual_quantity']!==null&&is_array($recipe['input']['dwelling_application']??null))
                 throw new DomainException('Leg het afwijkende aantal vast bij de concrete woning in het recept.');
             if($properties['actual_quantity']!==null&&$recipe!==null){
@@ -1206,7 +1319,9 @@ final class OfficeCalcCrmDraftLineRepository
     {
         $details=json_decode((string)($original['source_details']??''),true);
         require_once __DIR__.'/OfficeCalcMeasuredConversion.php';
-        if(!is_array($details)||(!is_array($details['_office_rule_v1']??null)&&!array_key_exists(OfficeCalcMeasuredConversion::KEY,$details)))return;
+        if(!is_array($details)||(!is_array($details['_office_rule_v1']??null)
+            &&!array_key_exists(OfficeCalcMeasuredConversion::KEY,$details)
+            &&!array_key_exists('_office_external_source_v1',$details)))return;
         $q=$this->db->prepare('SELECT source_details FROM calculation_lines WHERE id=? AND version_id=?');$q->execute([$lineId,$version]);
         $current=json_decode((string)$q->fetchColumn(),true)?:[];
         if(is_array($details['_office_rule_v1']??null)){
@@ -1215,6 +1330,9 @@ final class OfficeCalcCrmDraftLineRepository
             $current['_office_rule_v1']=$properties;
         }
         if(array_key_exists(OfficeCalcMeasuredConversion::KEY,$details))$current[OfficeCalcMeasuredConversion::KEY]=$details[OfficeCalcMeasuredConversion::KEY];
+        // Source provenance is immutable even if a normal line edit replaces
+        // material-price details or a note fragment's editable description.
+        if(array_key_exists('_office_external_source_v1',$details))$current['_office_external_source_v1']=$details['_office_external_source_v1'];
         $encoded=json_encode($current,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         if(strlen($encoded)>65000)throw new DomainException('De regel bevat te veel brongegevens.');
         $this->db->prepare('UPDATE calculation_lines SET source_details=? WHERE id=? AND version_id=?')->execute([$encoded,$lineId,$version]);
@@ -1335,6 +1453,22 @@ final class OfficeCalcCrmDraftLineRepository
             $type=array_search($prefix,self::TYPES,true);
             if ($type===false || substr($code,1,1)!==':') continue;
             $ruleProjection=OfficeCalcLineRules::project($row);
+            $sourceDetails=json_decode((string)($row['source_details']??''),true);
+            $externalSource=is_array($sourceDetails)?($sourceDetails['_office_external_source_v1']??null):null;
+            if($externalSource!==null&&(!is_array($externalSource)
+                ||!is_string($externalSource['source_sha256']??null)
+                ||!preg_match('/^[a-f0-9]{64}$/D',$externalSource['source_sha256'])
+                ||!is_int($externalSource['source_ordinal']??null)
+                ||$externalSource['source_ordinal']<1
+                ||!is_string($externalSource['source_code']??null)
+                ||!is_string($externalSource['memo']??null)
+                ||!is_string($externalSource['source_unit']??null)
+                ||!is_string($externalSource['source_quantity']??null)
+                ||!is_string($externalSource['source_price']??null)
+                ||!is_string($externalSource['source_cost_per_unit']??null)
+                ||!is_string($externalSource['source_norm']??null)
+                ||!is_string($externalSource['source_minutes']??null)))
+                throw new DomainException('De oorspronkelijke .calc-herkomst van deze regel is beschadigd.');
             require_once __DIR__.'/OfficeCalcComponentAdjustments.php';
             $results[]=[
                 'component_adjustment'=>OfficeCalcComponentAdjustments::read($row),
@@ -1388,6 +1522,7 @@ final class OfficeCalcCrmDraftLineRepository
                 'quantity_source_ref'=>(string)($row['calc_quantity_source_ref']??''),
                 'activity_ref'=>null,
             ];
+            if($externalSource!==null)$results[array_key_last($results)]['external_source']=$externalSource;
             $index=array_key_last($results);
             $laborTotal=OfficeCalcProjectLaborTotal::summarize([$results[$index]]);
             $results[$index]['effective_labor_hours']=$laborTotal['labor_lines']>0&&$laborTotal['complete']?$laborTotal['hours']:null;

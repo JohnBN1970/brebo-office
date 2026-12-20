@@ -41,6 +41,18 @@ jobs:
           php office-independent/tests/OfficeMaildirAttachmentTest.php
           python3 office-independent/tests/test_mail_import_runtime.py
 
+      - name: Verify fresh inbound mail schema in disposable CI database
+        env:
+          MAIL_SCHEMA_FIXTURE_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_mail_fresh_schema_fixture
+          MAIL_SCHEMA_FIXTURE_USER: ci_mail
+          MAIL_SCHEMA_FIXTURE_PASSWORD: ci-mail-only
+        run: |
+          docker exec -e MYSQL_PWD=ci-root-only "${{ job.services.mariadb.id }}" mariadb -uroot -e "CREATE DATABASE office_mail_fresh_schema_fixture CHARACTER SET utf8mb4; GRANT ALL PRIVILEGES ON office_mail_fresh_schema_fixture.* TO 'ci_mail'@'%';"
+          php -l office-independent/src/Mail/OfficeMailFreshSchema.php
+          php -l office-independent/tests/OfficeMailFreshSchemaMariaDbTest.php
+          php office-independent/tests/OfficeMailFreshSchemaMariaDbTest.php | tee /tmp/office-mail-fresh-fixture-result
+          grep -Fx 'OFFICE_MAIL_FRESH_SCHEMA_MARIADB=PASS' /tmp/office-mail-fresh-fixture-result
+
       - name: Run mailbox password API regression
         run: |
           mkdir -p vendor

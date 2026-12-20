@@ -57,6 +57,29 @@ fixture = """
 <p id="print-fixed-total">190.22345678</p><table><tbody><tr id="print-recipe" data-print-section="s1"><td>Recept</td></tr><tr id="print-line" data-print-section="s1" data-print-recipe="s1-r1" data-print-line="l1"><td>Arbeid</td><td data-print-column="labor">120</td></tr><tr id="print-other" data-print-section="s1"><td>Losse regel</td></tr></tbody></table></div>
 <script>window.unapprovedScriptRan=true</script><output></output><input form="calc-inline-new" type="number" name="component_labor" value="0"><input form="calc-inline-new" type="number" name="component_material" value="0"><input form="calc-inline-new" type="number" name="component_equipment" value="0"><input form="calc-inline-new" type="number" name="component_other" value="0"><input form="calc-inline-new" type="number" name="component_subcontract" value="0"><output id="mixed-preview" form="calc-inline-new" name="component_total"></output>
 """
+
+# Use the actual 21-column PHP contract rather than inventing a second grid schema.
+grid_headers = re.search(r'<div class="grid-toolbar">.*?<thead><tr>(.*?)</tr></thead>', source)[1]
+def fixture_line(key, description, rule, checked, path, recipe=""):
+    metadata = f'<form class="calc-line-properties"><select name="rule_type"><option value="{rule}">{rule}</option></select><span data-rule-actual></span><span data-rule-distribution></span></form>'
+    cells = [key, description, "Materiaal", "2,1250", "m²", "0,0000", "1,0000", "2,1250", "MONT", "52,5000",
+             "€ 10,00", "€ 20,00", "€ 0,00", "€ 0,00", "€ 0,00", "€ 15,00", "€ 30,00",
+             "Eigen prijslijst", "21%", f'<input class="calc-review-toggle" type="checkbox" {checked}>', metadata]
+    return (f'<tr class="calc-collapsible-line" id="view-{key}" data-calc-row="{key}" data-calc-heading-path="{path}" data-calc-recipe-member="{recipe}">'
+            + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
+view_grid = ('<div class="gridlayout"><section><div class="grid-toolbar">Calculatieregels</div><div class="table-scroll"><table id="view-table"><thead><tr>'
+             + grid_headers + '</tr></thead><tbody>'
+             + '<tr class="calc-heading-row" id="view-chapter" data-calc-heading-path=""><th colspan="16"><button data-calc-heading-toggle="20" aria-expanded="true">▾</button><strong>20 Gevels</strong></th><td colspan="5" id="view-total">€ 60,00</td></tr>'
+             + '<tr class="calc-heading-row" id="view-paragraph" data-calc-heading-path="20"><th colspan="16"><button data-calc-heading-toggle="21" aria-expanded="true">▾</button><strong>21 Bétonherstel</strong></th><td colspan="5">€ 60,00</td></tr>'
+             + '<tr class="calc-recipe-grid-row" id="view-recipe" data-calc-heading-path="20 21"><th colspan="16"><button data-calc-recipe-toggle="v-recipe" aria-expanded="true">▾</button><strong>Herstelrecept</strong></th><td>€ 30,00</td><td colspan="4"></td></tr>'
+             + fixture_line("1", "Wapening vrijmaken", "normal", "checked", "20 21", "v-recipe")
+             + fixture_line("2", "Notitie: ondergrond controleren", "note", "", "20 21")
+             + fixture_line("3", "Verdisconteerde toeslag", "distributed", "", "")
+             + '<tr class="calc-inline-row" id="view-new"><td>+</td><td><input id="view-input" value="Ongeslagen invoer"></td><td colspan="19">Nieuwe regel</td></tr>'
+             + '</tbody></table></div></section></div>')
+# Keep existing fixture selectors unambiguous: place the real-grid clone last.
+fixture = fixture.replace('<div id="panel-data"></div>', '') + '<div id="panel-data">' + view_grid + '</div>'
+
 checks = """
 const find = selector => document.querySelector(selector);
 find('#calc-toggle-elements').click();
@@ -166,6 +189,50 @@ for (const theme of ['day','night']) {
     }
 }
 const themeReadable=themeFailures.length===0;
+
+const viewControls=find('.calc-grid-views');
+const viewSelect=viewControls.querySelector('select');
+const viewFilter=viewControls.querySelectorAll('select')[1];
+const viewSearch=viewControls.querySelector('input[type=search]');
+const viewButton=label=>Array.from(viewControls.querySelectorAll('button')).find(b=>b.textContent===label);
+const viewVisible=id=>getComputedStyle(find('#view-'+id)).display!=='none';
+const viewHeader=find('#view-table thead tr');
+const viewColumns=()=>Array.from(viewHeader.cells).filter(c=>getComputedStyle(c).display!=='none').map(c=>c.textContent.trim());
+const viewChange=(value)=>{viewSelect.value=value;viewSelect.dispatchEvent(new Event('change'));};
+const viewType=(value)=>{viewFilter.value=value;viewFilter.dispatchEvent(new Event('change'));};
+const viewFind=(value)=>{viewSearch.value=value;viewSearch.dispatchEvent(new Event('input'));};
+viewChange('labor');
+const laborView=viewColumns().includes('Uren')&&viewColumns().includes('Loon')&&!viewColumns().includes('Materiaal')&&viewColumns().includes('Subtotaal')
+    && find('#view-chapter th').colSpan+find('#view-total').colSpan===viewColumns().length;
+viewChange('review');
+const reviewView=viewColumns().includes('Btw')&&viewColumns().includes('Controle')&&!viewColumns().includes('Norm');
+viewChange('estimate');
+const estimateView=viewColumns().includes('Kosten/eh')&&viewColumns().includes('Actie')&&!viewColumns().includes('Tarief');
+viewChange('costs');
+const costView=viewColumns().includes('Materiaal')&&viewColumns().includes('Materieel')&&!viewColumns().includes('Uren')
+    && find('#view-recipe th').colSpan+find('#view-recipe td:last-child').colSpan+1===viewColumns().length;
+viewButton('Alles inklappen').click();
+const viewFolded=!viewVisible('1')&&!viewVisible('2')&&viewVisible('new');
+viewFind('betonherstel wapening');
+const foundFolded=viewVisible('1')&&viewVisible('chapter')&&viewVisible('paragraph')&&viewVisible('recipe')&&!viewVisible('2')&&!viewVisible('3')&&viewVisible('new')
+    && viewControls.querySelector('[role=status]').textContent.includes('1 van 3');
+viewButton('Filters wissen').click();
+const foldRestored=!viewVisible('1')&&!viewVisible('2');
+viewButton('Alles uitklappen').click();
+viewType('rule:note');
+const noteFilter=viewVisible('2')&&!viewVisible('1')&&!viewVisible('3')&&viewVisible('paragraph')&&!viewVisible('recipe');
+viewType('rule:distributed');
+const distributedFilter=viewVisible('3')&&!viewVisible('chapter')&&!viewVisible('2');
+viewType('unchecked');
+const uncheckedFilter=!viewVisible('1')&&viewVisible('2')&&viewVisible('3');
+viewFind('does-not-exist');
+const zeroFilter=!viewVisible('1')&&!viewVisible('2')&&!viewVisible('3')&&viewVisible('new')&&viewControls.querySelector('[role=status]').textContent.includes('0 van 3');
+viewButton('Filters wissen').click();
+find('#view-input').focus();
+const preservedEntry=viewColumns().length===21&&find('#view-input').value==='Ongeslagen invoer'&&find('#view-total').textContent==='€ 60,00'
+    && find('#view-chapter th').colSpan===16&&find('#view-total').colSpan===5&&find('#view-1 td:nth-child(4)').textContent==='2,1250';
+const gridViewPass=laborView&&reviewView&&estimateView&&costView&&viewFolded&&foundFolded&&foldRestored&&noteFilter&&distributedFilter&&uncheckedFilter&&zeroFilter&&preservedEntry;
+
 for(const [kind,value] of Object.entries({labor:'125',material:'450',equipment:'25',other:'10',subcontract:'5'})){
     const input=find('[name=component_'+kind+']');
     input.value=value;
@@ -178,11 +245,11 @@ for(const [name,value] of Object.entries({quantity:'10',labor_hourly_rate:'50',l
 }
 queueMicrotask(()=>{
 const correctionPreview=find('#mixed-preview').value==='685,00'&&find('[name=labor_hours]').value==='25';
-if (mixedPreview && correctionPreview && collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && inactiveDwellingsExcluded && dwellingZeroPreserved && staleGeometryCleared && sourceWarningVisible && changedDwellingSourceBlocked && normalSourceRestored && oversizedFormBlocked && themeReadable && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
+if (gridViewPass && mixedPreview && correctionPreview && collapsed && expanded && childMatch && groupMatch && noMatch && restored && previousHours && prefillSafe && normalFieldsHidden && actualFieldVisible && distributionFieldVisible && parentFieldHidden && inactiveDwellingsExcluded && dwellingZeroPreserved && staleGeometryCleared && sourceWarningVisible && changedDwellingSourceBlocked && normalSourceRestored && oversizedFormBlocked && themeReadable && !window.unapprovedScriptRan && find('#panel-hours').hidden && !find('#panel-data').hidden
     && ruleDialogOpened && ruleDialogClosed && structureVisible && structureClosed && recipeFolded && parentFolded && childStillFolded && recipeRestored && recipePrintHidden && sectionPrintHidden && linePrintHidden && columnPrintHidden && printTotalUnchanged) {
     find('output').textContent = 'PASS';
 } else {
-    find('output').textContent = JSON.stringify({collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden,inactiveDwellingsExcluded,dwellingZeroPreserved,staleGeometryCleared,sourceWarningVisible,changedDwellingSourceBlocked,normalSourceRestored,oversizedFormBlocked,themeFailures,mixedPreview,correctionPreview});
+    find('output').textContent = JSON.stringify({gridViewPass,laborView,reviewView,estimateView,costView,viewFolded,foundFolded,foldRestored,noteFilter,distributedFilter,uncheckedFilter,zeroFilter,preservedEntry,collapsed,expanded,childMatch,groupMatch,noMatch,restored,previousHours,prefillSafe,normalFieldsHidden,actualFieldVisible,distributionFieldVisible,parentFieldHidden,inactiveDwellingsExcluded,dwellingZeroPreserved,staleGeometryCleared,sourceWarningVisible,changedDwellingSourceBlocked,normalSourceRestored,oversizedFormBlocked,themeFailures,mixedPreview,correctionPreview});
 }
 });
 });
@@ -223,3 +290,5 @@ with tempfile.TemporaryDirectory() as tmp:
 print("CALC_WORKBENCH_BROWSER=PASS")
 print("CALC_WORKBENCH_DAY_NIGHT_CONTRAST=PASS")
 print("CALC_WORKBENCH_DWELLING_AND_DOCUMENT_CONTROLS=PASS")
+
+print("CALC_WORKBENCH_GRID_VIEWS_AND_FILTERS=PASS")

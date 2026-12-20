@@ -16,6 +16,7 @@ foreach($buildingElements as $entries)foreach($entries as $entry)$recipeElements
 $requestedRecipe=is_string($_GET['recipe_id']??null)?$_GET['recipe_id']:'';
 $recipeEditor=null;$recipeEditingGroup=null;
 foreach($recipeGroups as $group)if($group['instance_id']===$requestedRecipe){
+    if(isset($group['glass_origin']))break;
     $recipeEditingGroup=$group;$recipeEditor=$group['input'];
     if(is_array($group['template_origin']??null))$recipeEditor['template_code']=$group['template_origin']['code'];
 }
@@ -98,6 +99,9 @@ echo '<p>Een standaardrecept is een versiebeheerd calculatiesjabloon met regels,
 echo '<p class="calc-context-links"><a href="#calc-standard-recipe-templates">Standaardrecept kiezen</a><a href="/office-test/materialen" target="_blank" rel="noopener">Materialenprijslijst en import</a></p>';
 echo '<section id="calc-standard-recipe-templates" class="panel"><h3>Standaardrecepten in CompanyControl</h3><div class="calc-recipe-template-list">';
 foreach($standardRecipeTemplates as $template){
+    if($template['code']==='glas-vervangen'){
+        echo '<article class="calc-recipe-template"><h4>Glas</h4><p>Overnemen uit de bestaande glasmodule.</p><a class="calc-secondary-button" href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;glass_source=1#calc-glass-source">Glasbron openen</a></article>';continue;
+    }
     echo '<article class="calc-recipe-template"><h4>'.$recipeEscape($template['name']).'</h4><p class="muted">'.$recipeEscape($template['discipline']).' · per '.$recipeEscape($template['unit']).' · sjabloon v'.(int)$template['version'].'</p><p>'.$recipeEscape($template['description']).'</p><a class="calc-secondary-button" href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;recipe_id=new&amp;template_code='.rawurlencode($template['code']).'#calc-recipes">Aan calculatie toevoegen</a></article>';
 }
 echo '</div><p class="muted">Dit zijn meegeleverde startsjablonen. Normen zijn voorlopige aannames; materiaal- en arbeidsprijzen staan bewust op € 0,00 totdat een calculator de juiste actuele waarden invult of een goedgekeurde bron selecteert.</p></section>';
@@ -126,6 +130,7 @@ foreach($recipeGroups as $group){
         echo '<p class="muted">Gebouwbron · bouwdeel #'.(int)$group['source']['id'].' · bronrevisie '.(int)$group['source']['revision'].' · bronhoeveelheid '.$recipeEscape($group['source_quantity']).' '.$recipeEscape($group['source']['unit']).'.</p>';
     else
         echo '<p class="muted">Standaardrecept · nog niet aan een gebouw gekoppeld · basisparameter '.$recipeEscape($group['source_quantity']).' '.$recipeEscape($group['source']['unit']).'.</p>';
+    if(isset($group['glass_origin']))echo '<p class="muted">Bron: glasmodule · technische vrijgave '.$recipeEscape(substr($group['glass_origin']['position']['approval_checksum'],0,12)).' · prijspeildatum '.$recipeEscape($group['glass_origin']['price_date']).'.</p>';
     if(is_array($group['template_origin']??null))echo '<p class="calc-status calc-status-warning">Sjabloon v'.(int)$group['template_origin']['version'].' · voorlopige startnormen · prijzen nog te controleren.</p>';
     if(is_array($group['housing_package_origin']??null)){
         $pack=$group['housing_package_origin'];
@@ -166,7 +171,7 @@ foreach($recipeGroups as $group){
     foreach($group['lines'] as $line){
         echo '<tr><td>'.$recipeEscape($line['description']).(($line['rule_type']??'normal')!=='normal'?'<small class="calc-rule-label">'.$recipeEscape($line['rule_label']??'').'</small>':'').'</td><td>'.$recipeEscape($recipeBasisLabels[$line['basis']]??$line['basis']).' × '.$recipeEscape($line['factor']).'</td><td>'.$recipeEscape($line['required_quantity']??'—').' '.$recipeEscape($line['unit']).'</td><td>'.$recipeEscape($line['purchase_quantity']??'—').' '.$recipeEscape($line['unit']).'</td><td>'.$recipeEscape($line['package_count']??'—').'</td><td>€ '.number_format((float)$line['unit_cost'],4,',','.').'</td><td>€ '.number_format((float)$line['cost_total'],2,',','.').'</td><td>'.($line['manual_quantity']!==null?'Handmatig vastgezet':'Berekend').'</td></tr>';
     }
-    echo '</tbody></table></div><p class="calc-recipe-summary"><strong>'.$recipeEscape($group['labor_hours']).' arbeidsuren</strong><strong>Directe kosten € '.number_format((float)$group['direct_cost'],2,',','.').'</strong><a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;recipe_id='.rawurlencode($group['instance_id']).'#calc-recipes">Recept bewerken en herberekenen</a></p></section></details>';
+    echo '</tbody></table></div><p class="calc-recipe-summary"><strong>'.$recipeEscape($group['labor_hours']).' arbeidsuren</strong><strong>Directe kosten € '.number_format((float)$group['direct_cost'],2,',','.').'</strong>'.(isset($group['glass_origin'])?'<a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;glass_source=1#calc-glass-source">Glasbron en bronrevisie</a>':'<a href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;recipe_id='.rawurlencode($group['instance_id']).'#calc-recipes">Recept bewerken en herberekenen</a>').'</p></section></details>';
 }
 $templateCode='';$templateInfo=null;
 if($recipeEditor!==null){
@@ -278,6 +283,7 @@ if($recipeEditor!==null){
         if($selectedElement>0)require __DIR__.'/office-calc-dwelling-panel.php';
         else echo '<p class="muted">Woningselectie wordt beschikbaar zodra dit recept aan een gebouw en bouwdeel is gekoppeld.</p>';
         echo '<p class="muted">Factor is verbruik per meetbasis; bij arbeid is dit uur per meetbasis. Gebruik de bronhoeveelheid voor m, m², m³, kg, stuks, uren en andere eenheden. Een oppervlaktebron mag rechtstreeks als oppervlakte worden gebruikt. Bereken omtrek of oppervlakte uit maten alleen bij een geheel aantal rechthoekige elementen met breedte en hoogte. Laat een handmatige hoeveelheid leeg om de formule te gebruiken.</p>';
+        echo '<p class="muted">Goedgekeurde normen: open het <a href="/office-test/beheer/ai-kennis?domain=calculation" target="_blank" rel="noopener">kennismodel</a> in een nieuw tabblad. Kopieer de exacte normreferentie naar Normbron / aanname van de receptregel. Gebruik dezelfde meetbasis, factor en eenheid en selecteer de actuele materiaalprijs of tariefcode. Zonder referentie blijft een norm een handmatige aanname.</p>';
         if($materialSource!==null)echo '<div class="calc-recipe-fields"><label>Zoek een gecontroleerd materiaal<input id="calc-recipe-material-query" type="search" value="'.$recipeEscape($materialQuery).'" maxlength="120" placeholder="Artikelcode, leverancier of omschrijving"></label><div><button type="button" id="calc-recipe-material-search" class="calc-secondary-button">Prijslijst zoeken</button><span id="calc-recipe-material-status" role="status"></span></div></div>';
         $editorLines=is_array($recipeEditor['lines']??null)?array_values($recipeEditor['lines']):[];
         $renderRecipeLine=static function(array $line,string $index)use($recipeEscape,$inputField,$typeLabels,$materialRows,$materialSource,$laborRates,$editorLines,$recipeBasisLabels,$libraryCandidate):void{
