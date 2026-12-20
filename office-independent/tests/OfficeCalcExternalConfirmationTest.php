@@ -16,7 +16,8 @@ function exerciseExternalConfirmation(?array $structure=null,?array $realUpload=
         'OFFICE_CALC_CRM_SCHEMA_VERIFIED'=>'enabled','OFFICE_QUOTATIONS_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED'=>'enabled',
         'OFFICE_CALC_DRAFT_COLLABORATION_ENABLED'=>'enabled','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED'=>'enabled',
         'OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED'=>'enabled','OFFICE_CALC_LABOR_SCHEMA_VERIFIED'=>'enabled',
-        'OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED'=>'disabled','OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED'=>'disabled'];
+        'OFFICE_CALC_MARGIN_METHOD_SCHEMA_VERIFIED'=>'disabled','OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED'=>'enabled',
+        'OFFICE_CALC_STRUCTURE_SCHEMA_VERIFIED'=>'enabled'];
     $prior=[];foreach($flags as $key=>$value){$prior[$key]=getenv($key);putenv($key.'='.$value);}
     $ok=static function(bool $value,string $label):void {if(!$value)throw new RuntimeException($label);echo 'EXTERNAL_CONFIRM_PASS='.$label.PHP_EOL;};
     $reject=static function(callable $fn,string $label)use($ok):void{try{$fn();}catch(DomainException $e){$ok(true,$label);return;}$ok(false,$label);};
@@ -41,10 +42,12 @@ CREATE TABLE calculations(id INTEGER PRIMARY KEY,office_project_id INTEGER,offic
 INSERT INTO calculations VALUES(1,NULL,1,'draft','FICTIEF','FICTIEF');
 CREATE TABLE calculation_versions(id INTEGER PRIMARY KEY,calculation_id INTEGER,version_no INTEGER,status TEXT,direct_cost TEXT DEFAULT '0.00000000',sales_price TEXT DEFAULT '0.00');
 INSERT INTO calculation_versions VALUES(1,1,1,'draft','0.00000000','0.00');
-CREATE TABLE calculation_lines(id INTEGER PRIMARY KEY,version_id INTEGER,parent_id INTEGER,sort_order INTEGER,line_type TEXT,code TEXT,description TEXT,unit TEXT,quantity TEXT,labour_unit_cost TEXT,material_unit_cost TEXT,equipment_unit_cost TEXT,subcontracting_unit_cost TEXT,other_unit_cost TEXT,calc_labor_norm TEXT,calc_labor_hours TEXT,calc_labor_hourly_rate TEXT,calc_labor_driver TEXT,source_details TEXT);
+CREATE TABLE calculation_lines(id INTEGER PRIMARY KEY,version_id INTEGER,parent_id INTEGER,sort_order INTEGER,line_type TEXT,code TEXT,description TEXT,unit TEXT,quantity TEXT,labour_unit_cost TEXT,material_unit_cost TEXT,equipment_unit_cost TEXT,subcontracting_unit_cost TEXT,other_unit_cost TEXT,calc_labor_norm TEXT,calc_labor_hours TEXT,calc_labor_hourly_rate TEXT,calc_labor_driver TEXT,source_details TEXT,price_source_type TEXT DEFAULT 'manual',office_source_id TEXT,source_reference TEXT,source_supplier TEXT,source_unit_price TEXT,source_price_date TEXT,source_document_id TEXT);
 CREATE TABLE office_calc_external_version_sources(version_id INTEGER PRIMARY KEY,calculation_id INTEGER,source_sha256 TEXT,source_manifest_sha256 TEXT,modified_at_utc TEXT,modified_origin TEXT,mapping_version TEXT,review_sha256 TEXT,commercial_json TEXT,commercial_sha256 TEXT,reviewed_by INTEGER,confirmed_by INTEGER,confirmed_at TEXT,confirmed_rows_sha256 TEXT,created_at TEXT,UNIQUE(calculation_id,source_sha256));
 CREATE TABLE office_calc_crm_draft_changes(id INTEGER PRIMARY KEY,draft_id INTEGER,actor_id INTEGER,event_kind TEXT,reason TEXT,before_json TEXT,after_json TEXT,content_hash TEXT,created_at TEXT);
 CREATE TABLE office_calc_recipe_commercial_overrides(version_id INTEGER,recipe_instance_id INTEGER,ak_pct TEXT,risk_pct TEXT,profit_pct TEXT);
+CREATE TABLE office_calc_version_headings(id INTEGER PRIMARY KEY AUTOINCREMENT,version_id INTEGER,code_system TEXT,heading_code TEXT,title TEXT,sort_order INTEGER,parent_heading_id INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(version_id,code_system,heading_code));
+CREATE TABLE office_calc_heading_line_links(heading_id INTEGER,calculation_line_id INTEGER PRIMARY KEY);
 CREATE TABLE office_quotations(id INTEGER PRIMARY KEY,relation_id INTEGER,opportunity_id INTEGER,contact_id INTEGER,calculation_id INTEGER,calculation_version INTEGER,quotation_type TEXT,title TEXT,status TEXT,currency TEXT,version INTEGER,created_by INTEGER,amount_ex_vat_cents INTEGER DEFAULT 0,updated_at TEXT,approved_by INTEGER,approved_at TEXT);
 CREATE TABLE office_quotation_versions(quotation_id INTEGER,version INTEGER,snapshot_json TEXT,snapshot_sha256 TEXT,created_by INTEGER,PRIMARY KEY(quotation_id,version));
 CREATE TABLE office_quotation_budget_bindings(quotation_id INTEGER,quotation_version INTEGER,opportunity_id INTEGER,draft_id INTEGER,calculation_version INTEGER,cost_json TEXT,cost_sha256 TEXT,PRIMARY KEY(quotation_id,quotation_version));
@@ -167,11 +170,11 @@ SQL);
                 $structure=['contract'=>'office-calc-access-structure-evidence-v1','records'=>[
                     ['ordinal'=>1,'parent_ordinal'=>null,'kind'=>'group_candidate'],['ordinal'=>2,'parent_ordinal'=>1,'kind'=>'paragraph_candidate'],
                     ['ordinal'=>3,'parent_ordinal'=>2,'kind'=>'priced_leaf'],['ordinal'=>4,'parent_ordinal'=>1,'kind'=>'closure_candidate'],['ordinal'=>5,'parent_ordinal'=>2,'kind'=>'nonfinancial_leaf_candidate'],['ordinal'=>6,'parent_ordinal'=>2,'kind'=>'nonfinancial_leaf_candidate']],
-                    'source_records'=>[array_merge($base,['rectype'=>'8','omschrijving'=>'FICTIEF groep']),array_merge($base,['rectype'=>'4','omschrijving'=>'FICTIEF paragraaf']),
+                    'source_records'=>[array_merge($base,['rectype'=>'8','omschrijving'=>'FICTIEF groep','stuurcode'=>'__OFFICE_NULL_REVIEW__','memotekst'=>'__OFFICE_NULL_REVIEW__']),array_merge($base,['rectype'=>'4','omschrijving'=>'FICTIEF paragraaf']),
                         array_merge($base,['rectype'=>'0','volgnr'=>'1','tabs'=>'0','aantal'=>'2','prijs'=>'3','kosteneh'=>'23','norm'=>'0.5','minuten'=>'30','omschrijving'=>$candidate['pairs'][0]['row']['description'],'eenheid'=>'st']),
                         array_merge($base,['rectype'=>'16']),
-                        array_merge($base,['rectype'=>'0','volgnr'=>'0','tabs'=>'0','omschrijving'=>'FICTIEF tekst A','stuurcode'=>'/','memotekst'=>'FICTIEF memo']),
-                        array_merge($base,['rectype'=>'0','volgnr'=>'2','tabs'=>'0','omschrijving'=>'FICTIEF tekst B','stuurcode'=>chr(92)])],
+                        array_merge($base,['rectype'=>'0','volgnr'=>'0','tabs'=>'0','omschrijving'=>'FICTIEF tekst A','eenheid'=>'bron-eenheid','stuurcode'=>'/','memotekst'=>'FICTIEF memo']),
+                        array_merge($base,['rectype'=>'0','volgnr'=>'2','tabs'=>'0','omschrijving'=>str_repeat('é',1001),'stuurcode'=>chr(92)])],
                     'structure_semantics_verified'=>false,'canonical_import_performed'=>false,'import_approved'=>false];
             }
             $candidate['source_sha256']=$sourceSha;$candidate['source_commercial_evidence']['source_sha256']=$sourceSha;
@@ -227,6 +230,112 @@ SQL);
             $reject(fn()=>OfficeCalcExternalHistoryStore::confirmedWorkbench($db,$activated['draft_id'],2,$right2),'workbench_unauthorized');
             $q2=OfficeCalculationQuotationDraft::create($db,2,$activated['draft_id'],$activated['version_no'],1);
             $ok($q2>0&&(int)$db->query('SELECT COUNT(*) FROM office_calc_crm_drafts WHERE opportunity_id=2')->fetchColumn()===1,'new_deal_existing_quote_path');
+
+            require_once __DIR__.'/../src/Calculation/OfficeCalcExternalRevisionPromoter.php';
+            require_once __DIR__.'/../src/Calculation/OfficeCalcCrmDraftLineRepository.php';
+            $audit2=new OfficeCalcDraftCollaboration($db);
+            $token2=static fn():string=>$audit2->token($audit2->state($activated['draft_id']));
+            $promoter=new \Brebo\Office\Calculation\OfficeCalcExternalRevisionPromoter($db);
+            $sourcePackage=$dir.'/package/source.calc';$sourceBytes=file_get_contents($sourcePackage);
+            file_put_contents($sourcePackage,$sourceBytes.'tampered');
+            $beforePromotionVersions=(int)$db->query('SELECT COUNT(*) FROM calculation_versions')->fetchColumn();
+            $reject(fn()=>$promoter->promote($activated['draft_id'],1,$activated['version_id'],$token2(),$right2,$uploads),
+                'changed_original_calc_package_blocks_native_promotion');
+            $ok((int)$db->query('SELECT COUNT(*) FROM calculation_versions')->fetchColumn()===$beforePromotionVersions
+                &&$audit2->state($activated['draft_id'])['version']['status']==='external_confirmed',
+                'tampered_source_promotion_rolls_back_without_active_version_change');
+            file_put_contents($sourcePackage,$sourceBytes);
+            // The source review has no fractional seconds; the registry has
+            // exactly six. Equivalent UTC precision must not block promotion,
+            // but even a one-microsecond drift in the binding must be rejected.
+            $storedDate=$view['revision']['modified_at_utc'];
+            $dateUpdate=$db->prepare('UPDATE office_calc_external_version_sources SET modified_at_utc=? WHERE version_id=?');
+            $dateUpdate->execute(['2026-01-02T12:00:00.000001Z',$activated['version_id']]);
+            $reject(fn()=>$promoter->promote($activated['draft_id'],1,$activated['version_id'],$token2(),$right2,$uploads),
+                'changed_source_timestamp_blocks_native_promotion');
+            $ok((int)$db->query('SELECT COUNT(*) FROM calculation_versions')->fetchColumn()===$beforePromotionVersions
+                &&$audit2->state($activated['draft_id'])['version']['status']==='external_confirmed',
+                'changed_source_timestamp_rolls_back_without_active_version_change');
+            $dateUpdate->execute([$storedDate,$activated['version_id']]);
+            $promoted=$promoter->promote($activated['draft_id'],1,$activated['version_id'],$token2(),$right2,$uploads);
+            $state2=$audit2->state($activated['draft_id']);
+            $ok($promoted['status']==='native_revision_created'&&$promoted['version_no']>$activated['version_no']
+                &&$state2['version']['status']==='draft'&&(int)$state2['version']['id']===$promoted['version_id'],
+                'selected_external_source_promoted_to_editable_native_revision');
+            $q=$db->prepare('SELECT status,direct_cost,sales_price FROM calculation_versions WHERE id=?');
+            $q->execute([$promoted['version_id']]);$nativeVersion=$q->fetch(PDO::FETCH_ASSOC);
+            $ok($nativeVersion['status']==='draft'&&bccomp($nativeVersion['direct_cost'],'46',8)===0
+                &&$nativeVersion['sales_price']===null,'native_revision_keeps_costs_but_not_source_sale_price');
+            $q=$db->prepare('SELECT COUNT(*) FROM calculation_lines WHERE version_id=?');$q->execute([$promoted['version_id']]);
+            $ok((int)$q->fetchColumn()===5&&$promoted['note_count']===2&&$promoted['note_fragment_count']===4,'native_revision_contains_priced_row_and_two_editable_source_notes');
+            $q=$db->prepare('SELECT COUNT(*) FROM office_calc_version_headings WHERE version_id=?');$q->execute([$promoted['version_id']]);
+            $ok((int)$q->fetchColumn()===2,'native_revision_contains_chapter_and_paragraph');
+            $q=$db->prepare('SELECT title FROM office_calc_version_headings WHERE version_id=? ORDER BY sort_order');$q->execute([$promoted['version_id']]);
+            $titles=$q->fetchAll(PDO::FETCH_COLUMN);
+            $ok(count($titles)===2&&!str_contains(implode(' ',$titles),'__OFFICE_NULL_REVIEW__')
+                &&str_contains($titles[0],'FICTIEF groep'),'native_heading_omits_raw_null_marker');
+            $q=$db->prepare('SELECT COUNT(*) FROM office_calc_heading_line_links WHERE calculation_line_id IN (SELECT id FROM calculation_lines WHERE version_id=?)');
+            $q->execute([$promoted['version_id']]);$ok((int)$q->fetchColumn()===5,'native_revision_links_all_rows_to_paragraph');
+            $nativeRepo=new \Brebo\Office\Calculation\OfficeCalcCrmDraftLineRepository($db);
+            $nativeList=$nativeRepo->list($activated['draft_id'],1,$right2);
+            $notes=array_values(array_filter($nativeList,static fn(array $line):bool=>$line['rule_type']==='note'));
+            $ok(count($nativeList)===5&&count($notes)===4
+                &&($notes[0]['external_source']['memo']??null)==='FICTIEF memo'
+                &&($notes[0]['external_source']['source_code']??null)==='/'
+                &&($notes[0]['external_source']['source_unit']??null)==='bron-eenheid'
+                &&($notes[0]['external_source']['source_quantity']??null)==='0',
+                'native_revision_preserves_note_text_memo_and_source_code');
+            $pieces=array_values(array_filter($notes,static fn(array $line):bool=>($line['external_source']['source_ordinal']??null)===6));
+            $ok(count($pieces)===3
+                &&implode('',array_column($pieces,'description'))===str_repeat('é',1001)
+                &&array_column(array_column($pieces,'external_source'),'source_fragment_index')===[1,2,3]
+                &&array_column(array_column($pieces,'external_source'),'source_fragment_count')===[3,3,3]
+                &&count(array_unique(array_column($pieces,'line_id')))===3
+                &&count(array_filter($pieces,static fn(array $line):bool=>!$line['included']&&$line['direct_total']==='0.00000000'))===3,
+                'long_unicode_source_note_preserved_as_ordered_nonfinancial_fragments');
+            // The normal native edit path may replace price provenance; it
+            // must keep the original .calc binding and nonfinancial rule type.
+            $oldMaterials=getenv('OFFICE_CALC_DRAFT_MATERIALS_ENABLED');
+            putenv('OFFICE_CALC_DRAFT_MATERIALS_ENABLED=enabled');
+            try {
+                $nativeRepo->save($activated['draft_id'],1,$pieces[1]['line_id'],'material','FICTIEF bewerkte notitie',1,0,null,
+                    $right2,$token2(),exactQuantity:'1.0000',exactUnitCost:'0.0000',unit:'tekst');
+            } finally {putenv($oldMaterials===false?'OFFICE_CALC_DRAFT_MATERIALS_ENABLED':'OFFICE_CALC_DRAFT_MATERIALS_ENABLED='.$oldMaterials);}
+            $updated=array_values(array_filter($nativeRepo->list($activated['draft_id'],1,$right2),
+                static fn(array $line):bool=>$line['line_id']===$pieces[1]['line_id']))[0];
+            $ok($updated['description']==='FICTIEF bewerkte notitie'&&$updated['rule_type']==='note'
+                &&$updated['external_source']===$pieces[1]['external_source']
+                &&$updated['direct_total']==='0.00000000'
+                &&bccomp((string)$db->query('SELECT direct_cost FROM calculation_versions WHERE id='.(int)$promoted['version_id'])->fetchColumn(),'46',8)===0,
+                'native_note_is_editable_without_losing_source_or_changing_cost');
+            // Component-only corrections must also be editable after native promotion.
+            $priceLine=array_values(array_filter($nativeList,static fn(array $line):bool=>$line['rule_type']==='normal'))[0];
+            $flags3=['OFFICE_CALC_COMPONENT_ADJUSTMENTS_ENABLED','OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED','OFFICE_CALC_DRAFT_MATERIALS_ENABLED'];
+            $prior3=[];foreach($flags3 as $flag){$prior3[$flag]=getenv($flag);putenv($flag.'=enabled');}
+            try {
+                foreach(['calc_net_quantity','calc_material_loss_percent','calc_extra_labor_hours','calc_quantity_source','calc_quantity_source_ref'] as $col)
+                    $db->exec('ALTER TABLE calculation_lines ADD COLUMN '.$col.' TEXT');
+                $base=['labor'=>'20.0000','material'=>'3.0000','equipment'=>'0.0000','subcontract'=>'0.0000','other'=>'0.0000'];
+                $labor=['driver'=>'norm','input'=>'0.5000','hourly_rate'=>'40.0000','rate_code'=>''];
+                $correction=\Brebo\Office\Calculation\OfficeCalcComponentAdjustments::apply('2.0000',$base,$labor,'10.00','0.5000');
+                $kind=$priceLine['cost_type'];$corrected=$correction['components'][$kind];
+                $nativeRepo->save($activated['draft_id'],1,$priceLine['line_id'],$kind,$priceLine['description'],2,(int)bcmul($corrected,'100',0),null,
+                    $right2,$token2(),exactQuantity:'2.0000',exactUnitCost:$corrected,unit:'st',labor:$correction['labor'],
+                    costComponents:$correction['components'],componentAdjustment:$correction['metadata']);
+                $adjusted=array_values(array_filter($nativeRepo->list($activated['draft_id'],1,$right2),static fn(array $line):bool=>$line['line_id']===$priceLine['line_id']))[0];
+                $ok($adjusted['external_source']===$priceLine['external_source']&&$adjusted['component_adjustment']===$correction['metadata']
+                    &&bccomp($adjusted['direct_total'],'66.60',8)===0,'native_promoted_components_can_be_corrected_without_losing_source');
+                $nativeRepo->save($activated['draft_id'],1,$priceLine['line_id'],$kind,$priceLine['description'],2,(int)bcmul($base[$kind],'100',0),null,
+                    $right2,$token2(),exactQuantity:'2.0000',exactUnitCost:$base[$kind],unit:'st',labor:$labor,
+                    costComponents:$base,componentAdjustment:[]);
+                $reset=array_values(array_filter($nativeRepo->list($activated['draft_id'],1,$right2),static fn(array $line):bool=>$line['line_id']===$priceLine['line_id']))[0];
+                $ok($reset['external_source']===$priceLine['external_source']&&$reset['component_adjustment']===null
+                    &&bccomp($reset['direct_total'],'46',8)===0,'native_promoted_component_correction_can_be_removed_without_losing_source');
+            } finally {foreach($prior3 as $flag=>$old)putenv($old===false?$flag:$flag.'='.$old);}
+            $q=$db->prepare('SELECT calculation_version FROM office_quotation_budget_bindings WHERE quotation_id=?');
+            $q->execute([$q2]);$ok((int)$q->fetchColumn()===$activated['version_no'],'existing_quote_remains_bound_to_original_source_revision');
+            $reject(fn()=>$promoter->promote($activated['draft_id'],1,$activated['version_id'],$token2(),$right2,$uploads),
+                'same_source_revision_cannot_be_promoted_twice');
             $repeat=$import($sale);
             $ok($repeat['status']==='already_registered'&&$repeat['draft_id']===$activated['draft_id'],
                 'repeat_upload_after_quote_is_idempotent');
