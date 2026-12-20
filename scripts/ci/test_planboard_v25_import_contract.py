@@ -56,4 +56,9 @@ assert source.index(policy_load) < source.index(writer_load)
 assert "ORDER BY revision_after DESC" not in source
 assert "ORDER BY revision_after ASC" in source
 assert "$matchingSourceIndex!==count($sourceEvents)-1" in source
+# Preserve both independently verified Excel totals: exact rounded project rows
+# differ from the source-reported aggregate by one cent, not a general tolerance.
+assert "'material_budget'=>'254063953'" in source
+assert "['source_totals']['material_budget']??null)!=='2540639.52'" in source
+assert "PLANBOARD_MATERIAL_ROUNDING_DELTA=0.01" in source
 print("OFFICE_TEST_PLANBOARD_V25_IMPORT_CONTRACT=PASS")

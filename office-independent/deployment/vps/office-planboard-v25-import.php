@@ -98,13 +98,18 @@ try {
     for($i=1;$i<=41;$i++) if(!isset($keys[sprintf('PB25-%04d',$i)])) planboardDeny('MANIFEST_PROJECT_SEQUENCE_INVALID');
     $expectedTotals=[
         'planboard_total_budget'=>'1199883535',
-        'material_budget'=>'254063952',
+        // Per-project cents are individually rounded; Excel reports the unrounded aggregate.
+        'material_budget'=>'254063953',
         'net_labour_budget'=>'623487047',
         'calculated_profit'=>'322332536',
         'forecast_profit_loss'=>'316456276',
     ];
     foreach($expectedTotals as $field=>$cents) {
         if((string)($sum[$field]??0)!==$cents) planboardDeny('MANIFEST_TOTAL_MISMATCH_'.$field);
+    }
+
+    if (($manifest['source_totals']['material_budget']??null)!=='2540639.52') {
+        planboardDeny('MANIFEST_REPORTED_MATERIAL_TOTAL_MISMATCH');
     }
 
     $config='/etc/brebo/office-test-db.env';
@@ -347,6 +352,8 @@ try {
     foreach($counts as $key=>$value) echo strtoupper($key).'='.$value.PHP_EOL;
     echo 'PLANBOARD_TOTAL_BUDGET='.$manifest['source_totals']['total_budget'].PHP_EOL;
     echo 'PLANBOARD_MATERIAL_BUDGET='.$manifest['source_totals']['material_budget'].PHP_EOL;
+    echo 'PLANBOARD_MATERIAL_ROW_TOTAL=2540639.53'.PHP_EOL;
+    echo 'PLANBOARD_MATERIAL_ROUNDING_DELTA=0.01'.PHP_EOL;
     echo 'PLANBOARD_NET_LABOUR_BUDGET='.$manifest['source_totals']['net_labour_budget'].PHP_EOL;
     echo "NO_ACCEPTED_DEALS_OR_FINANCE_POSTINGS=YES\n";
     echo "NO_PARALLEL_PLANNING_MODEL=YES\n";
