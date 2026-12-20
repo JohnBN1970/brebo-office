@@ -2,6 +2,8 @@
 
 # CompanyControl — centrale bouw- en ontwikkelstatus
 
+**20 december 2026 — Calculatie / professionele regelwerkbank, in controle ([PR #2710](https://github.com/JohnBN1970/brebo-office/pull/2710)).** De bestaande native werkbank krijgt vijf kolomprofielen, zoeken binnen regels/hoofdstukken/paragrafen/recepten, filters op de bestaande regeltypes en controlestatus en alles in-/uitklappen. Groepssubtotalen blijven op hun oorspronkelijke logische kolommen; zoeken onthult passende regels zonder de oorspronkelijke inklapstatus te verliezen. Formulierwaarden, bedragen, vierdecimalige precisie, bron/revisie en bestaande rechten blijven ongewijzigd. Lokale JS-/Python-syntax, 21-kolomscontract en AJAX-herbinding PASS, codecommit `89bdbe55b4eecd17bf9fc755812a890143c9d948`. Chromium ontbreekt lokaal; centrale browserregressie, review, integraal slot, Office-test-uitrol en ingelogde acceptatie nog vereist. Geen productie of nieuwe gegevensbron.
+
 **20 december 2026 — Calculatie / historische receptvoorstellen, in controle.** De bestaande receptwerkbank kan een private batch op Office-test aanbieden aan de aangewezen eigenaar van één calculatie. Het bestaande receptformulier vraagt een passend bouwdeel, normbronnen en actuele invoer. Opslag controleert de batchvingerafdruk en bewaart de bronidentiteit op het recept. De 287 concepten uit de VPS-extractie blijven private brondata en moeten voor de ingelogde acceptatie aan de geselecteerde testcalculatie worden gekoppeld. Centrale CI en praktijkacceptatie volgen via de bestaande route.
 
 
