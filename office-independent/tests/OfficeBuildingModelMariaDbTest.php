@@ -90,11 +90,20 @@ check($service->save(1,10,3,$json($updated))===4,'envelope_evidence_revision');
 check($service->latest(10)===['revision'=>4,'model'=>$updated],'envelope_evidence_roundtrip');
 check($db->query('SELECT quantity FROM office_building_elements WHERE id=7')->fetchColumn()==='16.0000','unchanged_quantity_after_envelope');
 
+
+$paneA=['code'=>'GL-A','parent'=>'K01-01','face'=>'front','u'=>80,'v'=>100,'width'=>450,'height'=>1000];
+$paneB=['code'=>'GL-B','parent'=>'K01-01','face'=>'front','u'=>600,'v'=>100,'width'=>450,'height'=>1000];
+$updated['glass_panes']=[$paneA,$paneB];
+$invalidPane=$updated;$invalidPane['glass_panes'][1]['u']=300;
+reject(fn()=>$service->save(1,10,4,$json($invalidPane)),'overlapping_glass_panes');
+check($service->save(1,10,4,$json($updated))===5,'glass_panes_revision');
+check($service->latest(10)===['revision'=>5,'model'=>$updated],'glass_panes_roundtrip');
+check($db->query('SELECT quantity FROM office_building_elements WHERE id=7')->fetchColumn()==='16.0000','unchanged_quantity_after_panes');
 $db->exec("UPDATE office_project_memberships SET permission='read' WHERE project_id=100 AND operator_id=1");
-reject(fn()=>$service->save(1,10,4,$json($updated)),'revoked_manage');
-check($service->latest(10)['revision']===4&&$service->latest(20)['revision']===0,'no_failed_write');
+reject(fn()=>$service->save(1,10,5,$json($updated)),'revoked_manage');
+check($service->latest(10)['revision']===5&&$service->latest(20)['revision']===0,'no_failed_write');
 $render=OfficeBuildingModelView::render(10,$service->latest(10),$service->elements(10),false,true,'');
-check(str_contains($render,'data-manage="0"')&&!str_contains($render,'data-model-save')&&!str_contains($render,'data-detect-openings')&&!str_contains($render,'data-envelope-capture')&&str_contains($render,'data-envelope-source-summary'),'reader_view');
+check(str_contains($render,'data-manage="0"')&&!str_contains($render,'data-model-save')&&!str_contains($render,'data-detect-openings')&&!str_contains($render,'data-envelope-capture')&&str_contains($render,'data-envelope-source-summary')&&str_contains($render,'data-pane-list')&&!str_contains($render,'data-pane-apply'),'reader_view');
 $render=OfficeBuildingModelView::render(10,$service->latest(10),$service->elements(10),true,true,str_repeat('a',64));
-check(str_contains($render,'data-model-save')&&str_contains($render,'data-detect-openings')&&str_contains($render,'data-reference-face')&&str_contains($render,'value="right"')&&str_contains($render,'Kozijn &amp; deur')&&str_contains($render,'data-envelope-capture')&&str_contains($render,'data-envelope-proposal-apply')&&str_contains($render,'data-view="front"')&&str_contains($render,'data-view="back"')&&str_contains($render,'data-view="left"')&&str_contains($render,'data-view="right"')&&str_contains($render,'data-view="top"')&&str_contains($render,'data-view-status'),'manager_view_html');
+check(str_contains($render,'data-model-save')&&str_contains($render,'data-detect-openings')&&str_contains($render,'data-reference-face')&&str_contains($render,'value="right"')&&str_contains($render,'Kozijn &amp; deur')&&str_contains($render,'data-envelope-capture')&&str_contains($render,'data-envelope-proposal-apply')&&str_contains($render,'data-view="front"')&&str_contains($render,'data-view="back"')&&str_contains($render,'data-view="left"')&&str_contains($render,'data-view="right"')&&str_contains($render,'data-view="top"')&&str_contains($render,'data-view-status')&&str_contains($render,'data-pane-apply')&&str_contains($render,'data-pane-context-json'),'manager_view_html');
 echo "BUILDING_MODEL_MARIADB=PASS\n";

@@ -46,4 +46,36 @@ $measured=array_replace($model,['positions'=>[array_replace($position,['measure'
 if(OfficeBuildingModel::normalize($measured,$elements)!==$measured)throw new RuntimeException('Measure evidence lost');
 $observations[0]['value']['unit']='m';
 $reject(array_replace($model,['positions'=>[array_replace($position,['measure'=>$observations])]]));
+
+$paneA=['code'=>'GL-A','parent'=>'K01-01','face'=>'front','u'=>80,'v'=>100,'width'=>450,'height'=>1000];
+$paneB=['code'=>'GL-B','parent'=>'K01-01','face'=>'front','u'=>600,'v'=>100,'width'=>450,'height'=>1000];
+$glassModel=$model+['glass_panes'=>[$paneA,$paneB]];
+if(OfficeBuildingModel::normalize($glassModel,$elements)!==$glassModel)throw new RuntimeException('Glass pane geometry lost');
+foreach ([['code'=>'gl-a'],['code'=>'K01-01'],['u'=>300],['v'=>500],['width'=>0],['u'=>-1],['parent'=>'UNKNOWN'],['face'=>'back']] as $bad)
+    $reject(array_replace($glassModel,['glass_panes'=>[$paneA,array_replace($paneB,$bad)]]));
+$reject(array_replace($glassModel,['positions'=>[array_replace($position,['y'=>10])]]));
+$reject(array_replace($glassModel,['positions'=>[]]));
+$reject(array_replace($glassModel,['glass_panes'=>NULL]));
+require_once dirname(__DIR__,2).'/web/modules/custom/brebo_glass/src/Service/GlassBuildingModelContext.php';
+$context=['schema'=>'brebo.building_model.glass_context.v1','building_id'=>5,'model_revision'=>8,'unit'=>'mm',
+    'envelope'=>$model['envelope'],'parent'=>array_intersect_key($position,array_flip(['position','element_id','element_revision','x','y','z','width','depth','height'])),
+    'pane'=>$paneA,'geometry'=>['x'=>80,'y'=>0,'z'=>600,'width'=>450,'depth'=>0,'height'=>1000],
+    'status'=>'concept_geometry_only','measurement_verified'=>false,'engineering_status'=>'requires_expert_review'];
+$mapping=['native_building_id'=>5,'native_model_revision'=>8,'native_element_id'=>7,'native_element_revision'=>2,'native_parent_position'=>'K01-01','pane_code'=>'GL-A',
+    'legacy_building_nid'=>77,'legacy_project_nid'=>88,'legacy_position_id'=>99,'mapping_reference'=>'FICTIEVE MAPPING'];
+$row=['id'=>99,'building_nid'=>77,'project_nid'=>88,'position_code'=>'GL-A','width_mm'=>440,'height_mm'=>990,'technical_status'=>'approved'];
+$preview=Drupal\brebo_glass\Service\GlassBuildingModelContext::compare(json_encode($context,JSON_THROW_ON_ERROR),$mapping,$row);
+if($preview['approval_allowed']!==false||$preview['measurement_verified']!==false||$preview['recommended_composition']!==null||
+    $preview['model_width_mm']!==450||$preview['registered_order_width_mm']!==440||count($preview['required_assessments'])!==5)
+    throw new RuntimeException('Concept context incorrectly promoted or geometry lost');
+$checkContext=static function(array $c,array $m,array $r):void{
+    try{Drupal\brebo_glass\Service\GlassBuildingModelContext::compare(json_encode($c,JSON_THROW_ON_ERROR),$m,$r);}catch(DomainException){return;}
+    throw new RuntimeException('Invalid glass-model mapping accepted');
+};
+$checkContext($context,array_replace($mapping,['native_model_revision'=>9]),$row);
+$checkContext($context,array_replace($mapping,['legacy_building_nid'=>5]),$row);
+$checkContext($context,$mapping,array_replace($row,['position_code'=>'OTHER']));
+$checkContext(array_replace($context,['measurement_verified'=>true]),$mapping,$row);
+$checkContext(array_replace($context,['geometry'=>array_replace($context['geometry'],['z'=>601])]),$mapping,$row);
+$checkContext(array_replace($context,['pane'=>array_replace($paneA,['width'=>1200])]),$mapping,$row);
 echo "BUILDING_MODEL_GEOMETRY=PASS\n";

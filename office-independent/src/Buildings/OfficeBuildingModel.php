@@ -137,6 +137,36 @@ final class OfficeBuildingModel
         return ['method'=>'orthogonal_image_reference','width_view'=>$a['evidence'],'depth_view'=>$b['evidence']];
     }
 
+    /** Only concept geometry. No product, measurement or approval state is accepted here. */
+    private static function glassPanes(mixed $raw,array $positions,array $envelope): array
+    {
+        if (!is_array($raw)||!array_is_list($raw)||count($raw)>300) throw new DomainException('Ongeldige glasvakken.');
+        $parents=[];$seen=[];$result=[];
+        foreach($positions as $p){$parents[$p['position']]=$p;$seen[strtolower($p['position'])]=true;}
+        foreach($raw as $pane){
+            if (!is_array($pane)||!is_string($pane['code']??null)||!preg_match('/^[A-Za-z0-9_-]{1,64}$/D',$pane['code'])
+                ||isset($seen[strtolower($pane['code'])])||!is_string($pane['parent']??null)||!isset($parents[$pane['parent']]))
+                throw new DomainException('Unieke glasvakcode en gekoppelde bouwdeelpositie vereist.');
+            $parent=$parents[$pane['parent']];$face=$pane['face']??null;
+            $touches=match($face){
+                'front'=>$parent['y']===0,'back'=>$parent['y']+$parent['depth']===$envelope['depth'],
+                'left'=>$parent['x']===0,'right'=>$parent['x']+$parent['width']===$envelope['width'],
+                default=>false
+            };
+            $values=[];
+            foreach(['u','v','width','height'] as $k)$values[$k]=self::millimetres($pane[$k]??null,in_array($k,['width','height'],true));
+            $span=in_array($face,['left','right'],true)?$parent['depth']:$parent['width'];
+            if(!$touches||$values['u']+$values['width']>$span||$values['v']+$values['height']>$parent['height'])
+                throw new DomainException('Glasvak moet binnen gekozen buitenvlak van het gekoppelde bouwdeel liggen.');
+            foreach($result as $q)if($q['parent']===$pane['parent']&&($q['face']!==$face||
+                ($values['u']<$q['u']+$q['width']&&$values['u']+$values['width']>$q['u']&&$values['v']<$q['v']+$q['height']&&$values['v']+$values['height']>$q['v'])))
+                throw new DomainException('Glasvakken binnen hetzelfde kozijn moeten op één gevel liggen en mogen niet overlappen.');
+            $seen[strtolower($pane['code'])]=true;
+            $result[]=['code'=>$pane['code'],'parent'=>$pane['parent'],'face'=>$face]+$values;
+        }
+        return $result;
+    }
+
     public static function normalize(array $input,array $elements): array
     {
         if (($input['unit']??null)!=='mm'||!is_array($input['envelope']??null)||!is_array($input['positions']??null)||!array_is_list($input['positions'])||count($input['positions'])>500)
@@ -167,7 +197,8 @@ final class OfficeBuildingModel
             $positions[]=['position'=>$p['position'],'element_id'=>$id,'element_revision'=>$rev]+$geometry+['measure'=>self::measure($p['measure']??null),'placement_source'=>$source,'source_label'=>$sourceLabel]+$reference;
         }
         $source=array_key_exists('envelope_source',$input)?['envelope_source'=>self::envelopeSource($input['envelope_source'],$envelope)]:[];
-        return ['unit'=>'mm','envelope'=>$envelope,'positions'=>$positions]+$source;
+        $panes=array_key_exists('glass_panes',$input)?['glass_panes'=>self::glassPanes($input['glass_panes'],$positions,$envelope)]:[];
+        return ['unit'=>'mm','envelope'=>$envelope,'positions'=>$positions]+$source+$panes;
     }
 
     public function latest(int $building,bool $lock=false): array
