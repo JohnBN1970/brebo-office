@@ -1079,6 +1079,28 @@ final class OfficeCalcCrmDraftLineRepository
         $key = substr((string)$original['code'], strlen('X:rcp-'.$instance.'-'));
         foreach ($metadata['input']['lines'] as &$inputLine) {
             if (($inputLine['key'] ?? '') !== $key) continue;
+            require_once __DIR__.'/OfficeCalcKnowledgeNorm.php';
+            // A text-only grid edit must not turn a verified formula into an override.
+            // Any actual override is manual: do not leave a verified norm attached
+            // to a quantity or mixed-component snapshot its editor cannot verify.
+            $hasNorm = OfficeCalcKnowledgeNorm::isReference($inputLine['norm_source'] ?? null)
+                || isset($metadata['norm_snapshots'][$key]);
+            if ($hasNorm) {
+                $unchanged = $type === $inputLine['cost_type'] && $unit === (string)$original['unit']
+                    && bccomp($quantity, (string)$original['quantity'], 4) === 0
+                    && bccomp($cost, (string)$original[self::COST_COLUMNS[$type]], 4) === 0
+                    && $priceSource === null;
+                foreach (self::COST_COLUMNS as $column) {
+                    $unchanged = $unchanged && bccomp((string)$costs[$column], (string)$original[$column], 4) === 0;
+                }
+                if ($unchanged) {
+                    $inputLine['description'] = $description;
+                    continue;
+                }
+                $inputLine['norm_source'] = '';
+                unset($metadata['norm_snapshots'][$key]);
+                if (($metadata['norm_snapshots'] ?? []) === []) unset($metadata['norm_snapshots']);
+            }
             if ($type !== $inputLine['cost_type']) {
                 $inputLine['loss_pct'] = '0.0000';
                 $inputLine['package_size'] = '0.0000';

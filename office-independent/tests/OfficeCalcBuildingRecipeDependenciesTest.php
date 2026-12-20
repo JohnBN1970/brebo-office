@@ -176,3 +176,46 @@ $expect(substr_count($repository,'$verifiedNorm === null && !$refreshPrices')===
     &&str_contains($repository,'$normalizedLine[\'cost_components\']!==null'),
     'Knowledge norm requires re-resolution of rates and material price and exact source snapshot');
 echo "CALC_APPROVED_KNOWLEDGE_NORM=PASS\n";
+
+// Exercise the real metadata writer on an ordinary grid edit, including all
+// sibling rows sharing the same recipe snapshot. No production data is used.
+require_once __DIR__.'/../src/Calculation/OfficeCalcCrmDraftLineRepository.php';
+$overrideDb=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$overrideDb->exec('CREATE TABLE calculation_lines (id INTEGER PRIMARY KEY, version_id INTEGER, line_type TEXT, sort_order INTEGER, code TEXT, unit TEXT, quantity TEXT, labour_unit_cost TEXT, material_unit_cost TEXT, equipment_unit_cost TEXT, subcontracting_unit_cost TEXT, other_unit_cost TEXT, source_details TEXT)');
+$overrideSource=['unit'=>'m2','quantity'=>'16','id'=>19,'building_id'=>4,'revision'=>2,'housing_type_id'=>null,'description'=>'Fictieve meetbron'];
+$overrideInput=['recipe_instance_id'=>'verified','recipe_name'=>'Fictief kennisrecept','lines'=>[
+    array_replace($normLine,['key'=>'labor','description'=>'Fictieve arbeid','unit_cost'=>'40']),
+    array_replace($materialLine,['key'=>'material','description'=>'Fictief materiaal','unit_cost'=>'5'])
+]];
+$initial=OfficeCalcBuildingRecipe::calculate($overrideInput,$overrideSource);
+$overrideMetadata=['instance_id'=>'verified','name'=>'Fictief kennisrecept','source'=>$overrideSource,'input'=>$initial['input'],
+    'norm_snapshots'=>['labor'=>['reference'=>$token],'material'=>['reference'=>$materialToken]],'rate_snapshots'=>['labor'=>['code'=>'MONT']]];
+$initialJson=json_encode(['_office_recipe_v1'=>$overrideMetadata],JSON_THROW_ON_ERROR);
+$insert=$overrideDb->prepare("INSERT INTO calculation_lines VALUES(?,1,'item',?,?,?,?,?,?,?,?,?,?)");
+$insert->execute([1,1,'L:rcp-verified-labor','uur','2.0000','40.0000','0.0000','0.0000','0.0000','0.0000',$initialJson]);
+$insert->execute([2,2,'M:rcp-verified-material','kg','34.0000','0.0000','5.0000','0.0000','0.0000','0.0000',$initialJson]);
+$repo=new \Brebo\Office\Calculation\OfficeCalcCrmDraftLineRepository($overrideDb);
+$edit=new ReflectionMethod($repo,'preserveRecipeOverride');
+$readRow=static fn(int $id)=>$overrideDb->query('SELECT * FROM calculation_lines WHERE id='.$id)->fetch(PDO::FETCH_ASSOC);
+$readMetadata=static fn(int $id)=>json_decode($readRow($id)['source_details'],true,512,JSON_THROW_ON_ERROR)['_office_recipe_v1'];
+$overrideCosts=['labour_unit_cost'=>'40.0000','material_unit_cost'=>'0.0000','equipment_unit_cost'=>'0.0000','subcontracting_unit_cost'=>'0.0000','other_unit_cost'=>'0.0000'];
+$edit->invoke($repo,1,$readRow(1),1,'labor','Verbeterde fictieve tekst','2.0000','uur','40.0000',null,$overrideCosts,7);
+$textEdit=$readMetadata(1);
+$expect($textEdit===$readMetadata(2)&&$textEdit['input']['lines'][0]['description']==='Verbeterde fictieve tekst'
+    &&$textEdit['input']['lines'][0]['norm_source']===$token&&$textEdit['input']['lines'][0]['manual_quantity']===''
+    &&$textEdit['input']['lines'][0]['cost_components']===null&&$textEdit['norm_snapshots']===$overrideMetadata['norm_snapshots'],
+    'Text-only ordinary edit retains the verified norm, formula and sibling metadata');
+$edit->invoke($repo,1,$readRow(1),1,'labor','Fictieve afwijking','3.0000','uur','40.0000',null,$overrideCosts,7);
+$manualEdit=$readMetadata(1);
+$expect($manualEdit===$readMetadata(2)&&$manualEdit['input']['lines'][0]['norm_source']===''
+    &&$manualEdit['input']['lines'][0]['manual_quantity']==='3.0000'&&!isset($manualEdit['norm_snapshots']['labor'])
+    &&$manualEdit['norm_snapshots']['material']['reference']===$materialToken
+    &&$manualEdit['input']['lines'][1]['norm_source']===$materialToken,
+    'A manual quantity edit clears only its own verified norm throughout the recipe');
+$reopened=OfficeCalcBuildingRecipe::calculate($manualEdit['input'],$overrideSource,[],$manualEdit['input']);
+$expect($reopened['lines'][0]['hours']==='3.0000'&&$reopened['input']['lines'][0]['norm_source']==='',
+    'Recipe with a detached manual override remains editable and reproducible');
+$probeHash=$manualEdit['snapshot_hash'];unset($manualEdit['snapshot_hash']);
+$expect(hash_equals($probeHash,hash('sha256',json_encode($manualEdit,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE))),
+    'Ordinary edit recomputes the complete recipe snapshot hash');
+echo "CALC_KNOWLEDGE_NORM_GRID_OVERRIDE=PASS\n";
