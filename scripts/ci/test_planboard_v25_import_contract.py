@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Guard the Office-test-only v25 planboard import boundaries."""
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[2]
+source = (root / "office-independent/deployment/vps/office-planboard-v25-import.php").read_text()
+
+required = [
+    "ROOT_OWNED_REVIEWED_INSTALLER_REQUIRED",
+    "CONFIRM-OFFICE-TEST-PLANBOARD-V25",
+    "brebo_office_test",
+    "source_snapshot_date",
+    "source_sha256",
+    "project-planning-events-v1",
+    "office_crm_external_identities",
+    "OfficeNativeProjectWriter::create",
+    "OfficeProjectContractRepository",
+    "OfficeProjectBreakdownWriter",
+    "OfficeProjectPlanningWriter",
+    "OfficeProjectmanagerRepository",
+    "source_actual_progress_percent",
+    "completed_evaluation",
+    "NO_ACCEPTANCE_NO_TRANSFER_NO_FINANCE_POSTINGS=YES",
+    "OVERALL_PLANNING_AUTHORITY=PR_2640",
+]
+for marker in required:
+    assert marker in source, f"Missing planboard import guard: {marker}"
+
+for forbidden in [
+    "INSERT INTO office_crm_direct_project_transfers",
+    "INSERT INTO office_calc_crm_acceptance_transfers",
+    "INSERT INTO office_finance_postings",
+    "INSERT INTO office_finance_invoices",
+    "INSERT INTO office_inzet_actual_labour_costs",
+    "publishBaseline(",
+    "recordProgress(",
+]:
+    assert forbidden not in source, f"Import must not create acceptance, postings or publish actual progress: {forbidden}"
+
+assert "stage!=='prospect'" in source
+assert "status!=='open'" in source
+assert "'draft'" in source
+assert "office_project_plan_events" in source
+assert "PB25-ROOT" in source
+assert "pb25-v25" in source
+print("OFFICE_TEST_PLANBOARD_V25_IMPORT_CONTRACT=PASS")
