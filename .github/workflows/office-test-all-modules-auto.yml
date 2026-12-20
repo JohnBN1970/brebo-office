@@ -968,3 +968,12 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/accounting-acceptance-probe.mjs
+      - name: Close temporary accounting provider read access
+        if: ${{ always() && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --config wrangler.accounting-acceptance.jsonc \
+            --var "MONEYBIRD_ADMINISTRATION_ID:$MONEYBIRD_ADMINISTRATION_ID" \
+            --var "MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED:disabled"
+          echo "ACCOUNTING_ACCEPTANCE_READ_ACCESS_CLOSED=1"
