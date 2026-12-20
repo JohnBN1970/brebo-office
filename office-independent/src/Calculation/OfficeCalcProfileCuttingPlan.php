@@ -5,7 +5,7 @@ namespace Brebo\Office\Calculation;
 
 use DomainException;
 
-final class OfficeCalcSillCuttingPlan
+final class OfficeCalcProfileCuttingPlan
 {
     /** The result is exact when the search completes. Abort on excessive combinations. */
     private const SEARCH_LIMIT = 100000;
@@ -14,7 +14,7 @@ final class OfficeCalcSillCuttingPlan
     {
         if ($pieces === [] || count($pieces) > 1000 || $variants === [] || count($variants) > 30
             || $kerf < 1 || $kerf > 100) {
-            throw new DomainException('Gebruik 1–1.000 vensterbanken, maximaal 30 prijsvarianten en een bekende zaagsnede van 1–100 mm.');
+            throw new DomainException('Gebruik 1–1.000 zaagstukken, maximaal 30 prijsvarianten en een bekende zaagsnede van 1–100 mm.');
         }
 
         $byLength = [];
@@ -46,7 +46,7 @@ final class OfficeCalcSillCuttingPlan
         $visited = 0;
         $best = self::solve($demand, $credits, $lengths, $packing, $kerf, $memo, $visited);
         if ($best === null) {
-            throw new DomainException('Minstens één vensterbank past niet op de beoordeelde handelslengtes.');
+            throw new DomainException('Minstens één zaagstuk past niet op de beoordeelde handelslengtes.');
         }
         $used = array_fill(0, count($packing), 0);
         $sticks = [];
@@ -141,9 +141,8 @@ final class OfficeCalcSillCuttingPlan
             throw new DomainException('Het goedkoopste plan kon binnen de rekenlimiet niet worden bewezen. Verklein de partij of het aantal profielvarianten.');
         }
         if (!isset($demand[$index]) || $room === 0) {
-            if ($room === 0 || $room >= $kerf) {
-                yield [];
-            }
+            // The final kerf may remove an offcut narrower than the blade.
+            yield [];
             return;
         }
 
