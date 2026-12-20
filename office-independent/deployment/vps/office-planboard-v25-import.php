@@ -636,8 +636,14 @@ try {
             if(count($memoRows)>1) throw new RuntimeException('DUPLICATE_PROJECT_SOURCE_MEMO_'.$key);
             if(count($memoRows)===1) {
                 $prior=json_decode((string)$memoRows[0]['payload'],true,512,JSON_THROW_ON_ERROR);
-                if(($prior['source_sha256']??'')!==$manifest['source_sha256']||($prior['source_key']??'')!==$key) {
-                    throw new RuntimeException('PROJECT_SOURCE_MEMO_MISMATCH_'.$key);
+                if(($prior['source_key']??'')!==$key) {
+                    throw new RuntimeException('PROJECT_SOURCE_MEMO_IDENTITY_MISMATCH_'.$key);
+                }
+                $priorJson=json_encode($prior,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+                $nextJson=json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+                if($priorJson!==$nextJson) {
+                    $memoRepo->save($projectId,$operatorId,'memo',$memoKey,
+                        'Planbord v25 – bronstand 24-11-2026',$payload,(int)$memoRows[0]['revision']);
                 }
             } else {
                 $memoRepo->save($projectId,$operatorId,'memo',$memoKey,
