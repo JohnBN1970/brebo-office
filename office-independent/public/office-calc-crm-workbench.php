@@ -1259,9 +1259,12 @@ foreach($gridEntries as $gridEntry) {
     }else{
         $externalSource=$line['external_source']??null;$sourceMarkup='';
         if(is_array($externalSource)){
+            $fragmentIndex=(int)($externalSource['source_fragment_index']??1);
+            $fragmentCount=(int)($externalSource['source_fragment_count']??1);
             $sourceMarkup='<small class="calc-rule-label">Bronregel #'.$h((string)$externalSource['source_ordinal'])
-                .($externalSource['source_code']!==''?' · code '.$h((string)$externalSource['source_code']):'').'</small>';
-            if(($externalSource['memo']??'')!=='')$sourceMarkup.='<small class="calc-rule-label">Memo: '.$h((string)$externalSource['memo']).'</small>';
+                .($externalSource['source_code']!==''?' · code '.$h((string)$externalSource['source_code']):'')
+                .($fragmentCount>1?' · deel '.$fragmentIndex.' van '.$fragmentCount:'').'</small>';
+            if(!in_array(($externalSource['memo']??''),['','__OFFICE_NULL_REVIEW__'],true))$sourceMarkup.='<small class="calc-rule-label">Memo: '.$h((string)$externalSource['memo']).'</small>';
             $rawSource=[];
             foreach(['source_unit'=>'eenheid','source_quantity'=>'aantal','source_price'=>'prijs','source_cost_per_unit'=>'kost/eh','source_norm'=>'norm','source_minutes'=>'minuten'] as $field=>$label){
                 $rawValue=(string)($externalSource[$field]??'');
