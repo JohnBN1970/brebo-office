@@ -184,7 +184,32 @@ $env = array_merge(getenv(), [
 $php = [PHP_BINARY];
 if (is_string(php_ini_loaded_file())) array_push($php,'-c',php_ini_loaded_file());
 $process = proc_open(array_merge($php,['-d','session.save_path='.$temp.'/sessions','-S',$address,$router]),[0=>['file','/dev/null','r'],1=>['file',$temp.'/http.log','w'],2=>['file',$temp.'/http.log','a']],$pipes,null,$env);
-calcCheck(is_resource($process), 'http_server_started');
+calcCheck(is_resource($process), 'http_server_process_started');
+
+// proc_open() returning a process does not mean the PHP built-in server has
+// bound its loopback socket. Wait for the listener before issuing HTTP requests;
+// otherwise a fast CI runner can hit CALC_HTTP_TRANSPORT during startup.
+$serverReady = false;
+$startupDeadline = microtime(true) + 8.0;
+do {
+    $serverState = proc_get_status($process);
+    if (!$serverState['running']) break;
+    $probe = @stream_socket_client('tcp://'.$address, $probeErrno, $probeError, 0.15, STREAM_CLIENT_CONNECT);
+    if (is_resource($probe)) {
+        fclose($probe);
+        $serverReady = true;
+        break;
+    }
+    usleep(50000);
+} while (microtime(true) < $startupDeadline);
+if (!$serverReady) {
+    $serverState = proc_get_status($process);
+    if ($serverState['running']) proc_terminate($process);
+    throw new RuntimeException($serverState['running']
+        ? 'CALC_HTTP_SERVER_START_TIMEOUT'
+        : 'CALC_HTTP_SERVER_EXITED_DURING_START');
+}
+calcCheck(true, 'http_server_ready');
 $cookies = [];
 $send = static function(string $role,string $path,?array $form=null,array $extraHeaders=[]) use ($address,&$cookies): array {
     $header = ['Content-Type: application/x-www-form-urlencoded','Origin: https://'.$address];
