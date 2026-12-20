@@ -1,10 +1,28 @@
 <?php
 declare(strict_types=1);
 
+namespace Brebo\Office\Intake {
+    // Fixture-only namespaced shim: count real hash calls and test expiry
+    // between the cheap precheck and transactional redemption.
+    final class OfficeProductionPasswordResetHashProbe {
+        public static int $calls = 0;
+        public static ?\Closure $beforeHash = null;
+    }
+    function password_hash(string $password, string|int|null $algo, array $options = []): string {
+        OfficeProductionPasswordResetHashProbe::$calls++;
+        if (OfficeProductionPasswordResetHashProbe::$beforeHash !== null) {
+            (OfficeProductionPasswordResetHashProbe::$beforeHash)();
+        }
+        return \password_hash($password, $algo, $options);
+    }
+}
+
+namespace {
 require_once __DIR__.'/../src/Intake/OfficeProductionPasswordReset.php';
 require_once __DIR__.'/../src/Intake/OfficeProductionRecoveryAddress.php';
 
 use Brebo\Office\Intake\OfficeProductionPasswordReset;
+use Brebo\Office\Intake\OfficeProductionPasswordResetHashProbe;
 use Brebo\Office\Intake\OfficeProductionRecoveryAddress;
 
 function check(bool $result, string $label): void {
@@ -81,8 +99,21 @@ check(
 );
 
 check(
+    !$service->redeem(hash('sha256','unknown synthetic recovery token'),'AnotherPassword123!'),
+    'Unknown token rejected'
+);
+check(
+    OfficeProductionPasswordResetHashProbe::$calls === 0,
+    'Unknown or malformed recovery requests do not hash a password'
+);
+
+check(
     $service->redeem($token,'NewPassword456!'),
     'Password reset succeeds'
+);
+check(
+    OfficeProductionPasswordResetHashProbe::$calls === 1,
+    'Valid recovery request hashes exactly once'
 );
 
 $account = $db->query(
@@ -146,4 +177,35 @@ check(
     'Inactive account rejected'
 );
 
+check(
+    OfficeProductionPasswordResetHashProbe::$calls === 1,
+    'Consumed, expired, superseded and inactive tokens do not hash passwords'
+);
+
+// A valid token that becomes invalid while hashing must still be rejected.
+// Use the same isolated disposable fixture, never a production database.
+$db->exec('UPDATE office_operator_accounts SET active=1 WHERE id=1');
+$raceToken = $service->issue(1);
+OfficeProductionPasswordResetHashProbe::$beforeHash = static function () use ($db): void {
+    $db->exec('UPDATE office_production_password_resets SET expires_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 MINUTE)');
+};
+try {
+    check(
+        !$service->redeem($raceToken,'AnotherPassword123!'),
+        'Token expiry between precheck and redemption prevents reset'
+    );
+} finally {
+    OfficeProductionPasswordResetHashProbe::$beforeHash = null;
+}
+check(
+    OfficeProductionPasswordResetHashProbe::$calls === 2,
+    'Fresh token precheck succeeded but final transactional redemption rejected expiry'
+);
+check(
+    password_verify('NewPassword456!', $db->query('SELECT password_hash FROM office_operator_accounts WHERE id=1')->fetchColumn()),
+    'Rejected reset leaves existing password unchanged'
+);
+
 echo "PRODUCTION_PASSWORD_RESET_TEST_PASS\n";
+}
+

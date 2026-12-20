@@ -34,6 +34,16 @@ final class OfficeProductionPasswordReset {
     public function redeem(string $token, string $password): bool {
         if (!preg_match('/^[a-f0-9]{64}$/D', $token) || strlen($password)<12 || strlen($password)>72 || str_contains($password, "\0")) return false;
         $hash = hash('sha256', $token);
+
+        // A cheap indexed lookup rejects missing, expired and inactive tokens
+        // before any expensive password hashing. This is only a precheck:
+        // the transaction below must independently validate and consume the token.
+        $q = $this->db->prepare('SELECT r.operator_id FROM office_production_password_resets r JOIN office_operator_accounts a ON a.id=r.operator_id AND a.active=1 WHERE r.token_hash=? AND r.expires_at>UTC_TIMESTAMP()');
+        $q->execute([$hash]);
+        $candidateId = $q->fetchColumn();
+        $q->closeCursor();
+        if (!$candidateId) return false;
+
         $passwordHash = password_hash($password, PASSWORD_DEFAULT);
         $this->db->beginTransaction();
         try {
