@@ -16,6 +16,8 @@ export interface DocumentRecognitionSubmission {
 export interface DocumentRecognitionSubmissionResult {
   provider: DocumentRecognitionProviderId;
   provider_document_id: string;
+  provider_administration_id: string;
+  provider_attachment_id: string;
   source_sha256: string;
   status: "uploaded_untyped";
   recognition_status: "manual_classification_required";

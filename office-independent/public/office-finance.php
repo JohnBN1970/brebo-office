@@ -489,6 +489,9 @@ try {
     require_once dirname(__DIR__) . '/src/Finance/OfficeInvoiceExtractionProposal.php';
     $data['draft'] = ['id'=>$draftId,'created_at'=>$record['created_at'] ?? '', 'status'=>$record['status'] ?? '', 'mime'=>$mime,'review'=>is_array($record['review'] ?? null) ? $record['review'] : [], 'extraction'=>is_array($record['extraction'] ?? null) ? $record['extraction'] : null, 'proposals'=>is_string($record['extraction']['text'] ?? null) ? \Brebo\Office\Finance\OfficeInvoiceExtractionProposal::fromText($record['extraction']['text']) : []];
     require_once dirname(__DIR__) . '/src/Finance/OfficeInvoiceLineProposal.php';
+    // Provider result is a separately labelled proposal, never a reviewed value.
+    if(is_array($record['moneybird_recognition']??null)&&($record['moneybird_recognition']['source_sha256']??null)===$record['sha256'])
+      $data['draft']['moneybird_recognition']=$record['moneybird_recognition'];
     $data['draft']['source_kind']=($record['source']['kind']??'')==='functional_mail_attachment'?'functional_mail_attachment':'upload';
     $data['draft']['line_proposals'] = is_string($record['extraction']['text'] ?? null)
       ? \Brebo\Office\Finance\OfficeInvoiceLineProposal::fromText($record['extraction']['text']) : [];

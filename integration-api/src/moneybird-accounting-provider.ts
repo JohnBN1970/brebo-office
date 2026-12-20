@@ -4,7 +4,7 @@ import type {
   AccountingTaxRate,
   AccountingPurchaseInvoice,
 } from "./accounting-provider";
-import { listLedgerAccounts, listPurchaseInvoices, listTaxRates } from "./moneybird";
+import { getPurchaseInvoice, listLedgerAccounts, listPurchaseInvoices, listTaxRates } from "./moneybird";
 
 type MoneybirdAccountingEnv = Pick<Env, "MONEYBIRD_ADMINISTRATION_ID" | "MONEYBIRD_ACCESS_TOKEN">;
 
@@ -15,7 +15,15 @@ export class MoneybirdAccountingProvider implements AccountingProvider {
 
   async listPurchaseInvoices(): Promise<AccountingPurchaseInvoice[]> {
     const invoices = await listPurchaseInvoices(this.env as Env);
-    return invoices.map(invoice => ({
+    return invoices.map(invoice => this.normalize(invoice));
+  }
+
+  async getPurchaseInvoice(id: string): Promise<AccountingPurchaseInvoice> {
+    return this.normalize(await getPurchaseInvoice(this.env as Env, id));
+  }
+
+  private normalize(invoice: Awaited<ReturnType<typeof getPurchaseInvoice>>): AccountingPurchaseInvoice {
+    return {
       provider_document_id: invoice.id,
       provider_contact_id: invoice.contact_id,
       supplier_name: invoice.supplier_name,
@@ -76,7 +84,7 @@ export class MoneybirdAccountingProvider implements AccountingProvider {
         content_type: attachment.content_type,
         size: attachment.size,
       })),
-    }));
+    };
   }
 
   async listTaxRates(): Promise<AccountingTaxRate[]> {

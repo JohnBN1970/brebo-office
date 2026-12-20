@@ -74,3 +74,17 @@ It requires exactly one TEST-2026-001 dated 2026-12-19 from the synthetic BREBO 
 A passed result proves only the normalized read of that test invoice. PDF byte identity, administration identity, CC persistence and the full inbound recognition chain remain listed as unverified. The provider reads current-year purchase invoices, so this dated 2026 probe is not a permanent archive-sync test. Restore the isolated read flag to disabled after the authorized evidence run.
 
 No live response or successful deployment is claimed by this document.
+
+
+## Office-test automatic round trip (candidate)
+
+The existing non-root Finance extraction worker now also scans eligible automatically imported functional-mail drafts, under the same live operator and mailbox ACL, source hash and draft lock. No historical manual upload is selected. Set a new UTC activation cutoff and explicitly verified **sandbox** administration before authorizing a test. Keep disabled until the separate Worker publication and sandbox setup are verified.
+
+- Native worker: OFFICE_TEST_FINANCE_MONEYBIRD_ENABLED=enabled, OFFICE_TEST_FINANCE_MONEYBIRD_ADMINISTRATION_ID (sandbox ID), OFFICE_TEST_FINANCE_MONEYBIRD_FROM (UTC ISO timestamp with Z), OFFICE_TEST_FINANCE_MONEYBIRD_SOURCE_SHA256 (one explicitly reviewed synthetic PDF) and existing private OFFICE_INTEGRATION_SHARED_SECRET. A broader source cohort needs a separate activation design; the test cannot forward unrelated business mail. Existing mail/extraction gates and test database ownership remain required.
+- Worker: MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED and MONEYBIRD_DOCUMENT_INTAKE_ENABLED for upload; MONEYBIRD_DOCUMENT_RESULT_ENABLED for result. MONEYBIRD_DOCUMENT_DOWNLOAD_HOST must be the exact verified HTTPS download hostname used by Moneybird for this sandbox. Do not guess it or use a wildcard. Do not forward the bearer token to a redirected host. All new flags default off.
+- Submit includes the expected administration ID; mismatch stops before provider access. Retained upload receipts now contain administration, source, document and attachment identities. Older receipts lacking those identities require reconciliation.
+- GET /v1/document-recognition/documents/{source_sha256}/result uses the existing signed request protocol and retained receipt, not a bulk snapshot or a user-supplied provider ID. An absent classified purchase invoice means waiting, never another upload. Attachment metadata and the SHA-256 of exact downloaded bytes must match. A changed or unverifiable source cannot become a recognized proposal.
+- The worker writes only its separate recognition state and provider proposal into the existing private draft. Uncertain POST outcomes are never automatically repeated; bounded GET polling is safe. Human-entered fields, reviewed lines, native invoice registration and payment remain untouched. Existing extraction is preserved.
+- Moneybird requires classification in its interface; this does not assert automatic typing or OCR after API submission. Test with one newly received synthetic PDF, classify it only if required, compare the return to its original, then close the feature flags. No production release or activation is authorized here.
+
+Official attachment download contract: https://developer.moneybird.com/api/documents-purchase-invoices/ (HTTP 302 temporary URL). The concrete sandbox download hostname and attachment byte stability through classification still require a live controlled acceptance proof.
