@@ -20,6 +20,8 @@ DATA=/var/lib/brebo/office-test-onsite-translation
 MODEL="$DATA/model"
 KEY=/var/lib/brebo/office-test-onsite-translation/secret.key
 UNIT=/etc/systemd/system/brebo-office-test-onsite-translation.service
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SOURCE_ROOT="$(realpath -e -- "$SCRIPT_DIR/../..")"
 SOURCE="$(realpath -e -- "$1")"
 
 ancestor="$(dirname -- "$SOURCE")"
@@ -76,12 +78,12 @@ cp -a --no-preserve=ownership "$SOURCE/." "$MODEL/"
 chown -R root:root "$MODEL"
 chgrp -hR "$GROUP" "$MODEL"
 chmod -R g+rX,go-w,o-rwx "$MODEL"
-install -o root -g root -m 0444 office-independent/local-services/onsite_translation_engine.py "$APP/onsite_translation_engine.py"
-install -o root -g root -m 0444 office-independent/local-services/onsite_translation_preservation.py "$APP/onsite_translation_preservation.py"
+install -o root -g root -m 0444 "$SOURCE_ROOT/local-services/onsite_translation_engine.py" "$APP/onsite_translation_engine.py"
+install -o root -g root -m 0444 "$SOURCE_ROOT/local-services/onsite_translation_preservation.py" "$APP/onsite_translation_preservation.py"
 
 python3 -m venv "$APP/venv"
 "$APP/venv/bin/python" -m pip install --no-input --disable-pip-version-check \
-  ctranslate2==4.6.0 transformers==4.47.1 sentencepiece==0.2.0
+  ctranslate2==4.6.0 transformers==4.47.1 sentencepiece==0.2.0 protobuf==5.29.5
 "$APP/venv/bin/python" -m pip freeze > "$APP/packages.lock"
 chown root:root "$APP/packages.lock"
 chmod 0444 "$APP/packages.lock"
@@ -104,7 +106,7 @@ else
     echo "Existing HMAC key ownership/mode is unsafe"; exit 2;
   }
 fi
-install -o root -g root -m 0644 office-independent/deployment/vps/brebo-office-test-onsite-translation.service "$UNIT"
+install -o root -g root -m 0644 "$SOURCE_ROOT/deployment/vps/brebo-office-test-onsite-translation.service" "$UNIT"
 systemctl daemon-reload
 systemctl start brebo-office-test-onsite-translation.service
 for attempt in {1..60}; do
