@@ -187,18 +187,43 @@ checkGantt(!isset($sourceProject['source_snapshot']['financials']),'source proje
 $sourceWindow=OfficeProjectPortfolioGantt::window(['mode'=>'source','scope'=>'open','filter'=>'kritiek'],$today);
 checkGantt($sourceWindow['today']->format('Y-m-d')===Snapshot::DATE,'historic standline uses source date instead of current date');
 $sourceBoard=OfficeProjectPortfolioGantt::renderCompact([$sourceProject,['id'=>6,'title'=>'Niet uit bron','status'=>'active']],'/office-test',$sourceWindow);
-checkGantt(str_contains($sourceBoard,'Bronplanning v25 · stand per 24-11-2026')&&str_contains($sourceBoard,'geen vastgestelde basisplanning of actuele voortgang'),'source mode explicitly historical and unestablished');
+checkGantt(str_contains($sourceBoard,'Historische stand · 24-11-2026')&&str_contains($sourceBoard,'geen vastgestelde basisplanning of actuele voortgang'),'source mode explicitly historical and unestablished');
 checkGantt(str_contains($sourceBoard,'class="overall-bar overall-darkgreen"')&&str_contains($sourceBoard,'62,5% werkelijk · 50,0% gepland (bron)'),'historical bar and progress percentages visible');
 checkGantt(str_contains($sourceBoard,'Bron &lt;test&gt;')&&!str_contains($sourceBoard,'Bron <test>')&&!str_contains($sourceBoard,'Niet uit bron')&&!str_contains($sourceBoard,'PRIVATE_FINANCIAL_VALUE'),'no unrelated project, unescaped title or finance disclosure');
 checkGantt(!str_contains($sourceBoard,'Projectbewaking:')&&!str_contains($sourceBoard,'Actueel niet als bronlabel'),'historical view never mixes current operating risk');
 checkGantt(!preg_match('/<style\b|\sstyle\s*=/i',$sourceBoard),'source mode uses existing CSS');
+checkGantt(stripos($sourceBoard, 'Bronplanning')===false, 'historical tab avoids obsolete terminology');
+$referenceFixtures = [
+  ['id'=>71,'title'=>'Historisch met datum','status'=>'active',
+   'source_snapshot'=>['start'=>'2026-01-05','end'=>'2026-11-30','actual'=>99.0,'plan'=>50.0,'color'=>'darkgreen']],
+  ['id'=>72,'title'=>'Historisch zonder datum','status'=>'active',
+   'source_snapshot'=>['start'=>null,'end'=>null,'actual'=>10.0,'plan'=>20.0,'color'=>'gray']],
+  ['id'=>73,'title'=>'Actuele WBS-datums','status'=>'active','planned_start'=>'2026-12-01','planned_end'=>'2027-01-05',
+   'source_snapshot'=>['start'=>'2026-01-05','end'=>'2026-11-30','actual'=>99.0,'plan'=>50.0,'color'=>'darkgreen'],
+   'progress_summary'=>['available'=>true,'actual_percent'=>90.0,'planned_percent'=>80.0,'delta_percent_points'=>10.0,
+      'observed_at'=>'2026-12-30 10:00:00','color'=>'darkgreen']],
+  ['id'=>74,'title'=>'Kritieke melding','status'=>'active','planned_start'=>'2026-12-01','planned_end'=>'2027-01-05','critical_note'=>'Fictieve blokkade'],
+  ['id'=>75,'title'=>'Concept voorbij einddatum','status'=>'active','planned_start'=>'2026-01-05','planned_end'=>'2026-11-30',
+   'planning_source'=>'wbs','planning_draft_count'=>1],
+];
+$currentBoard = OfficeProjectPortfolioGantt::renderCompact($referenceFixtures,'/office-test',$fourYearWindow);
+checkGantt(str_contains($currentBoard,'Vandaag · 30-12-2026') && !str_contains($currentBoard,'99,0%'),'current reference date and no historic actual percentage');
+checkGantt(str_contains($currentBoard,'Historische datumreferentie; actuele planning niet vastgesteld'),'historical dates explicitly not approved');
+checkGantt(str_contains($currentBoard,'05-01-2026 / 30-11-2026')&&str_contains($currentBoard,'Niet vastgesteld'),'retain real historic dates without inventing missing pair');
+checkGantt(str_contains($currentBoard,'01-12-2026 / 05-01-2027')&&str_contains($currentBoard,'90,0% werkelijk'),'current WBS dates and progress take precedence');
+checkGantt(substr_count($currentBoard,'class="overall-bar overall-gray"')===2 && substr_count($currentBoard,'class="overall-bar overall-red"')===1,'historic and concept dates neutral; registered critical risk red');
+checkGantt(substr_count($currentBoard,'class="overall-standline"')===5 && substr_count($currentBoard,'class="overall-actual-progress"')===1,'today line for every row and only current verified progress fill');
+checkGantt(stripos($currentBoard,'Bronplanning')===false && str_contains($currentBoard,'Overallplanning'),'current board terminology');
+checkGantt(!str_contains($currentBoard,'>Historische stand</a>') && !str_contains($currentBoard,'mode=source'), 'current planning offers no separate historical tab');
+checkGantt(!str_contains($sourceBoard,'>Historische stand</a>') && str_contains($sourceBoard,'>Overallplanning</a>'), 'historical audit deep link remains read-only and offers return to overallplanning');
+
 checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['source_sha256'=>str_repeat('a',64)]))===null,'unverified workbook hash rejected');
 checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['source_key'=>'PB25-0002']))===null,'another project identity rejected');
 checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['project_name'=>'Other']))===null,'mismatched project title rejected');
 $withoutDates=$sourceProject;
 $withoutDates['source_snapshot']=Snapshot::project($sourceProject,array_replace($sourceMemo,['planned_start_date'=>null,'planned_end_date'=>null]));
 $noDatesBoard=OfficeProjectPortfolioGantt::renderCompact([$withoutDates],'/office-test',$sourceWindow);
-checkGantt(!str_contains($noDatesBoard,'class="overall-bar ')&&str_contains($noDatesBoard,'62,5% werkelijk')&&str_contains($noDatesBoard,'Bron onvolledig'),'missing dates never invented; source percent remains visible');
+checkGantt(!str_contains($noDatesBoard,'class="overall-bar ')&&str_contains($noDatesBoard,'62,5% werkelijk')&&str_contains($noDatesBoard,'Onvolledig'),'missing dates never invented; source percent remains visible');
 checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['source_actual_progress_percent'=>40]))['color']==='purple','source behind is purple');
 checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['source_actual_progress_percent'=>50]))['color']==='green','source on track is green');
 checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['source_actual_progress_percent'=>101]))['color']==='gray','invalid progress remains unknown');
