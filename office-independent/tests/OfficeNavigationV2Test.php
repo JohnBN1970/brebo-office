@@ -337,6 +337,11 @@ if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Relaties</sum
 $projectNav=OfficeNavigation::mainV2('/office-test/projecten');
 if (!str_contains($projectNav,'Arbeid &amp; Inzet')
   || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Projecten</summary>~sU',$projectNav)) throw new RuntimeException('Inzet must belong to Projecten');
+$personnelPage=file_get_contents(dirname(__DIR__).'/public/office-personnel.php');
+if (!str_contains($personnelPage,'href="/office-test/documenten">Documenten openen</a>')
+    || !str_contains($personnelPage,'/office-test/documenten/nieuw?person_id=')) {
+  throw new RuntimeException('Personnel document navigation regression');
+}
 $resourceNav=OfficeNavigation::mainV2('/office-test/personeel/medewerkers');
 if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Resources</summary>~sU',$resourceNav)) throw new RuntimeException('Personnel must belong to Resources');
 if (str_contains($projectNav,'<summary>Personeel</summary>')
