@@ -3,12 +3,20 @@
 import copy
 import importlib.util
 from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 
 spec = importlib.util.spec_from_file_location(
     "policy", Path(__file__).resolve().parents[1] / "deployment/companycontrol_release_policy.py")
 policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deployment"))
+from companycontrol_release_admission import (ReleaseAdmission, TrustedSigner,
+                                              canonical, parse_service_config, strict_json, ROLES)
 
 
 class ReleasePolicyTest(unittest.TestCase):
@@ -121,6 +129,171 @@ class ReleasePolicyTest(unittest.TestCase):
         modified = copy.deepcopy(self.manifest)
         modified["plans"]["rollback"] = "2" * 64
         self.deny("package-or-evidence-changed", manifest=modified)
+
+
+class ReleaseAdmissionTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.keys = tempfile.TemporaryDirectory(prefix="cc-release-fixture-keys-")
+        cls.addClassCleanup(cls.keys.cleanup)
+        cls.signers = {}
+        cls.private_keys = {}
+        for role in ROLES:
+            path = Path(cls.keys.name) / (role + ".pem")
+            subprocess.run(["/usr/bin/openssl", "genpkey", "-algorithm", "ED25519", "-out", str(path)],
+                           check=True, capture_output=True)
+            der = subprocess.run(["/usr/bin/openssl", "pkey", "-in", str(path),
+                                  "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
+            cls.private_keys[role] = path
+            cls.signers[role] = TrustedSigner("fixture-" + role, der)
+
+    def setUp(self):
+        self.state = tempfile.TemporaryDirectory(prefix="cc-release-fixture-state-")
+        self.addCleanup(self.state.cleanup)
+        fixture = ReleasePolicyTest()
+        fixture.setUp()
+        self.now, self.manifest, self.observed = fixture.now, fixture.manifest, fixture.observed
+        self.admission = self.open_gate()
+
+    def open_gate(self, signers=None):
+        return ReleaseAdmission(Path(self.state.name), self.signers if signers is None else signers,
+                                clock=lambda: self.now)
+
+    def signed(self, role, payload, signer_role=None):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "payload"
+            path.write_bytes(canonical(payload))
+            result = subprocess.run(
+                ["/usr/bin/openssl", "pkeyutl", "-sign", "-rawin", "-inkey",
+                 str(self.private_keys[signer_role or role]), "-in", str(path)],
+                check=True, capture_output=True,
+            )
+        return {"payload": payload, "signature": result.stdout.hex()}
+
+    def envelope(self, alternate=False):
+        manifest, observed = copy.deepcopy(self.manifest), copy.deepcopy(self.observed)
+        if alternate:
+            manifest.update(tag="release-fixture-2", candidate="9" * 40)
+            observed.update(active_sandbox=manifest["candidate"], resolved_tag_commit=manifest["candidate"])
+        observed["manifest_sha256"] = policy.digest(manifest)
+        envelope = {"manifest": manifest}
+        envelope["runtime_verifier"] = self.signed("runtime_verifier", {
+            "type": "companycontrol.release-runtime.v1",
+            "actor": self.signers["runtime_verifier"].actor,
+            "observations": observed,
+        })
+        for role, confirm in (("requester", "RELEASE-PRODUCTION"),
+                              ("independent_approver", "INDEPENDENT-APPROVAL")):
+            envelope[role] = self.signed(role, {
+                "type": "companycontrol.release-approval.v1", "role": role,
+                "actor": self.signers[role].actor, "manifest_sha256": policy.digest(manifest),
+                "approved_at": self.now - 60, "confirmation": confirm,
+            })
+        return envelope
+
+    def assert_blocked(self, result, reason):
+        self.assertEqual(result["result"], "blocked")
+        self.assertEqual(result["reason"], reason)
+        self.assertIs(result["request_enqueued"], False)
+        self.assertIs(result["publication_allowed"], False)
+        self.assertEqual(result["actions_executed"], 0)
+
+    def row_count(self):
+        with sqlite3.connect(Path(self.state.name) / "release-admission.sqlite3") as db:
+            return db.execute("SELECT COUNT(*) FROM release_requests").fetchone()[0]
+
+    def test_signed_request_is_durable_and_not_a_release(self):
+        envelope = self.envelope()
+        result = self.admission.submit(envelope)
+        self.assertEqual(result["result"], "queued")
+        self.assertIs(result["request_enqueued"], True)
+        self.assertIs(result["publication_allowed"], False)
+        self.assertEqual(result["actions_executed"], 0)
+        self.assertEqual(self.row_count(), 1)
+        self.assert_blocked(self.open_gate().submit(envelope), "duplicate-release-request")
+        self.assert_blocked(self.open_gate().submit(self.envelope(alternate=True)), "release-slot-unavailable")
+        self.assertEqual(self.row_count(), 1)
+
+    def test_tampering_and_missing_or_wrong_signature(self):
+        envelope = self.envelope()
+        envelope["manifest"]["plans"]["rollback"] = "2" * 64
+        self.assert_blocked(self.admission.submit(envelope), "package-or-evidence-changed")
+        envelope = self.envelope()
+        envelope["requester"]["payload"]["actor"] = "wrong"
+        self.assert_blocked(self.admission.submit(envelope), "signature-or-role-invalid")
+        envelope = self.envelope()
+        envelope["independent_approver"] = self.signed(
+            "independent_approver", envelope["independent_approver"]["payload"], "requester")
+        self.assert_blocked(self.admission.submit(envelope), "signature-or-role-invalid")
+        envelope = self.envelope()
+        envelope.pop("runtime_verifier")
+        self.assert_blocked(self.admission.submit(envelope), "signature-or-role-invalid")
+        self.assertEqual(self.row_count(), 0)
+
+    def test_signed_but_wrong_confirmation_and_stale_runtime(self):
+        envelope = self.envelope()
+        payload = envelope["requester"]["payload"] | {"confirmation": "YES"}
+        envelope["requester"] = self.signed("requester", payload)
+        self.assert_blocked(self.admission.submit(envelope), "signature-or-role-invalid")
+        envelope = self.envelope()
+        self.now += 301
+        self.assert_blocked(self.admission.submit(envelope), "runtime-evidence-stale")
+        self.assertEqual(self.row_count(), 0)
+
+    def test_real_signature_does_not_override_policy(self):
+        envelope = self.envelope()
+        payload = envelope["runtime_verifier"]["payload"]
+        payload["observations"]["gates"]["protected_release_boundary"] = False
+        envelope["runtime_verifier"] = self.signed("runtime_verifier", payload)
+        self.assert_blocked(self.admission.submit(envelope), "required-evidence-missing")
+        self.assertEqual(self.row_count(), 0)
+
+    def test_same_key_or_actor_cannot_approve_independently(self):
+        same_key = self.signers | {"independent_approver": TrustedSigner(
+            "another-actor", self.signers["requester"].public_key_der)}
+        with self.assertRaises(ValueError):
+            self.open_gate(same_key)
+        same_actor = self.signers | {"independent_approver": TrustedSigner(
+            self.signers["requester"].actor.upper(), self.signers["independent_approver"].public_key_der)}
+        with self.assertRaises(ValueError):
+            self.open_gate(same_actor)
+
+    def test_service_configuration_binds_uid_and_rejects_duplicate_fields(self):
+        config = {"type": "companycontrol.release-admission-config.v1", "service_uid": 1234,
+                  "signers": {r: {"actor": self.signers[r].actor,
+                                  "public_key_der_hex": self.signers[r].public_key_der.hex()}
+                              for r in ROLES}}
+        self.assertEqual(parse_service_config(canonical(config), 1234), self.signers)
+        with self.assertRaises(ValueError):
+            parse_service_config(canonical(config), 1235)
+        with self.assertRaises(ValueError):
+            parse_service_config(canonical(config | {"service_uid": 0}), 0)
+        with self.assertRaises(ValueError):
+            strict_json(b'{"actor":"one","actor":"two"}')
+        with self.assertRaises(ValueError):
+            parse_service_config(canonical(config | {"signers": {}}), 1234)
+
+    def test_concurrent_distinct_requests_only_one_admitted(self):
+        gate2 = self.open_gate()
+        envelope1, envelope2 = self.envelope(), self.envelope(alternate=True)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(self.admission.submit, envelope1)
+            second = pool.submit(gate2.submit, envelope2)
+            results = [first.result(), second.result()]
+        self.assertEqual(sorted(r["result"] for r in results), ["blocked", "queued"])
+        self.assert_blocked(next(r for r in results if r["result"] == "blocked"), "release-slot-unavailable")
+        self.assertEqual(self.row_count(), 1)
+
+    def test_unsafe_ledger_and_directory_are_rejected(self):
+        ledger = Path(self.state.name) / "release-admission.sqlite3"
+        ledger.chmod(0o644)
+        with self.assertRaises(ValueError):
+            self.open_gate()
+        ledger.chmod(0o600)
+        Path(self.state.name).chmod(0o755)
+        with self.assertRaises(ValueError):
+            self.open_gate()
+        Path(self.state.name).chmod(0o700)
 
 
 if __name__ == "__main__":
