@@ -182,11 +182,24 @@ class ReleaseAdmission:
                     envelope TEXT NOT NULL
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS release_executions (
+                    manifest_sha256 TEXT PRIMARY KEY REFERENCES release_requests(manifest_sha256),
+                    run_id TEXT NOT NULL UNIQUE,
+                    proof_sha256 TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('running','succeeded','blocked-recovery-required')),
+                    phase TEXT NOT NULL,
+                    started_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )
+            """)
 
     def _connect(self):
         # A separate connection for each transaction enables process/thread
         # serialization via SQLite; no in-memory-only lock or timeout takeover.
-        return sqlite3.connect(str(self._ledger), timeout=5, isolation_level=None)
+        db = sqlite3.connect(str(self._ledger), timeout=5, isolation_level=None)
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
 
     def _authenticate(self, envelope):
         if not isinstance(envelope, dict) or set(envelope) != {"manifest", *ROLES}:
@@ -242,7 +255,11 @@ class ReleaseAdmission:
                 ).fetchone():
                     db.rollback()
                     return denied("duplicate-release-request")
-                if db.execute("SELECT 1 FROM release_requests LIMIT 1").fetchone():
+                if db.execute("""
+                    SELECT 1 FROM release_requests r
+                    LEFT JOIN release_executions e ON r.manifest_sha256=e.manifest_sha256
+                    WHERE e.state IS NULL OR e.state<>'succeeded' LIMIT 1
+                """).fetchone():
                     db.rollback()
                     return denied("release-slot-unavailable")
                 db.execute("""
