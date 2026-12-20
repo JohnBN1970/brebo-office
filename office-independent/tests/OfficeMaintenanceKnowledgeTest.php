@@ -105,6 +105,16 @@ $db->exec("UPDATE office_ai_knowledge_revisions SET status='approved',approved_b
 $approvedEvidence=array_values(array_filter($service->catalogue(1,1,10,'construction'),static fn(array $row):bool=>$row['id']===$priceDraftId));
 $check(count($approvedEvidence)===1 && isset($approvedEvidence[0]['price_evidence']) && !isset($approvedEvidence[0]['suggestion']),
     'Approved price evidence remains historical and is not an MJOP suggestion after the article price is superseded.');
+// The global validator must preserve ordinary legacy knowledge in every authorized scope.
+$sourceValidator=new \Brebo\Office\Documents\OfficeAiKnowledgeSourceValidator($db,$db);
+$ordinary=['content'=>'Fictieve bron','source_reference'=>'CI bron','content_sha256'=>hash('sha256','Fictieve bron')];
+foreach(['company'=>'brebo','deal'=>'20','project'=>'10'] as $scopeType=>$scopeId){
+    $check($sourceValidator('1',$scopeType,$scopeId,'construction',$ordinary),'Ordinary authorized knowledge preserved for '.$scopeType);
+}
+$check($sourceValidator('1','project','10','construction',$priceDraft),'Exact reviewed historical price is readable via explicitly injected catalog.');
+$check(!$sourceValidator('1','company','brebo','construction',$priceDraft),'Reserved price evidence cannot cross to company scope.');
+$check(!$sourceValidator('1','deal','20','construction',$priceDraft),'Reserved price evidence cannot cross to deal scope.');
+$check(!$sourceValidator('1','project','10','construction',array_replace($priceDraft,['content_sha256'=>str_repeat('0',64)])),'Invalid evidence hash rejected.');
 $approvedEvidenceToken=$priceDraftId.':1:'.$approvedEvidence[0]['sha256'];
 $selectedEvidence=$service->workspace(1,1,['knowledge_project'=>'10','knowledge_domain'=>'construction','knowledge_source'=>$approvedEvidenceToken]);
 $check(($selectedEvidence['selected']['id']??null)===$priceDraftId,
