@@ -1192,7 +1192,9 @@ final class OfficeCalcCrmDraftLineRepository
     {
         $details=json_decode((string)($original['source_details']??''),true);
         require_once __DIR__.'/OfficeCalcMeasuredConversion.php';
-        if(!is_array($details)||(!is_array($details['_office_rule_v1']??null)&&!array_key_exists(OfficeCalcMeasuredConversion::KEY,$details)))return;
+        if(!is_array($details)||(!is_array($details['_office_rule_v1']??null)
+            &&!array_key_exists(OfficeCalcMeasuredConversion::KEY,$details)
+            &&!array_key_exists('_office_external_source_v1',$details)))return;
         $q=$this->db->prepare('SELECT source_details FROM calculation_lines WHERE id=? AND version_id=?');$q->execute([$lineId,$version]);
         $current=json_decode((string)$q->fetchColumn(),true)?:[];
         if(is_array($details['_office_rule_v1']??null)){
@@ -1201,6 +1203,9 @@ final class OfficeCalcCrmDraftLineRepository
             $current['_office_rule_v1']=$properties;
         }
         if(array_key_exists(OfficeCalcMeasuredConversion::KEY,$details))$current[OfficeCalcMeasuredConversion::KEY]=$details[OfficeCalcMeasuredConversion::KEY];
+        // Source provenance is immutable even if a normal line edit replaces
+        // material-price details or a note fragment's editable description.
+        if(array_key_exists('_office_external_source_v1',$details))$current['_office_external_source_v1']=$details['_office_external_source_v1'];
         $encoded=json_encode($current,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         if(strlen($encoded)>65000)throw new DomainException('De regel bevat te veel brongegevens.');
         $this->db->prepare('UPDATE calculation_lines SET source_details=? WHERE id=? AND version_id=?')->execute([$encoded,$lineId,$version]);
