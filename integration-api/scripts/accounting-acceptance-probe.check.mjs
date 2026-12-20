@@ -87,7 +87,15 @@ test("redacts network errors and rejects unusable responses", async () => {
   await assert.rejects(runAcceptance({ secret, baseUrl, fetchImpl: async () => { throw new Error(secret); } }),
     error => error.code === "network_or_timeout" && !error.message.includes(secret));
   await assert.rejects(runAcceptance({ secret, baseUrl, fetchImpl: async () => new Response("private response", { status: 401 }) }),
-    error => error.code === "snapshot_http_401" && !error.message.includes("private response"));
+    error => error.code === "snapshot_http_401_unavailable" && !error.message.includes("private response"));
+  await assert.rejects(runAcceptance({ secret, baseUrl, fetchImpl: async () => Response.json({
+    status: "error", error: { code: "accounting_provider_not_configured", message: "private details" },
+  }, { status: 503 }) }), error => error.code === "snapshot_http_503_accounting_provider_not_configured"
+    && !error.message.includes("private details"));
+  await assert.rejects(runAcceptance({ secret, baseUrl, fetchImpl: async () => Response.json({
+    status: "error", error: { code: "SECRET_VALUE_SHOULD_NOT_ESCAPE", message: "private details" },
+  }, { status: 503 }) }), error => error.code === "snapshot_http_503_unavailable"
+    && !error.message.includes("SECRET_VALUE_SHOULD_NOT_ESCAPE"));
   await assert.rejects(runAcceptance({ secret, baseUrl, fetchImpl: async () => Response.json(fixture()) }),
     error => error.code === "no_store_missing");
   await assert.rejects(runAcceptance({ secret, baseUrl, fetchImpl: async () => Response.json(fixture(),
