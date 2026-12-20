@@ -1717,8 +1717,11 @@ $projectWeekHtml .= '</section>';
 $projectLabourWeekHtml='';
 $projectLabourFinanceHtml='';
 if ($simpleWorkspace && in_array($activeTab,['overzicht','arbeid-inzet'],true)) {
+  // The shared KPI include also loads the finance distribution reader used by the overview.
   require_once dirname(__DIR__).'/src/Dashboard/OfficeMainKpiView.php';
-  $selectedLabourWeek=$activeTab==='arbeid-inzet'?$labourMonday:$labourNow;
+}
+if ($simpleWorkspace && $activeTab==='arbeid-inzet') {
+  $selectedLabourWeek=$labourMonday;
   try {
     $projectLabourWeekHtml=\Brebo\Office\Dashboard\OfficeMainKpiView::labour(
       \Brebo\Office\Dashboard\OfficeLabourWeeks::read($db,(string)$operator->operatorId,(int)$projectId,$selectedLabourWeek,1),
@@ -2558,7 +2561,6 @@ if ($simpleWorkspace && $activeTab==='overzicht') {
     .$metric('Verwacht resultaat',$moneyValue($result),'Prognose eindresultaat')
     .$metric($actual!==null?'Werkelijke kosten':'Geboekte kosten',$moneyValue($actual??$visibleCostTotal),$actual!==null?'Gereconcilieerde kosten excl. btw':'Zichtbare bronboekingen excl. btw; geen volledige kostenreconciliatie')
     .$metric('Gefactureerd',$moneyValue($salesNet),'Verzonden verkoopfacturen excl. btw')
-    .$metric('Inkoopverplichtingen',$moneyValue($financeVisible?($workBudgetProcurement['awarded_cents']??null):null),'Verstrekte inkoopopdrachten; geen geboekte kosten')
     .$metric('Activiteiten afgerond',$planningStatus===null?'—':$planningStatus['counts']['done'].' / '.$planningStatus['active'],'WBS-planningsstatus; geen fysiek percentage').'</div>';
   $registered=$workBudgetView['labor_evidence']['duration_seconds']??null;
   if ($registered===null && isset($inzetOverview) && is_array($inzetOverview)) {
@@ -2660,13 +2662,16 @@ if ($simpleWorkspace && $activeTab==='overzicht') {
       $projectAllocationHtml='<section class="project-panel">'.\Brebo\Office\Dashboard\OfficeMainKpiView::allocation($allocation).'</section>';
     }catch(Throwable $ignored){}
   }
-  $dashboardHtml=$projectLabourWeekHtml.$dashboardPlanHtml.$communicationHtml.$dashboardView::layout(
-    $metrics,$chartContent,
+  $dashboardDetails=$dashboardView::details(
+    $dashboardPlanHtml.$communicationHtml.$chartContent.$projectAllocationHtml
+  );
+  $dashboardHtml=$dashboardView::layout(
+    $metrics,$dashboardDetails,
     '<p>'.$escape($activityCount>0 ? $activityCount.' WBS-planningsactiviteiten' : $overviewPlanLabel).'</p><p><a href="'.$escape($projectUrl.'&tab=planning').'">Planning openen</a> · <a href="'.$escape($projectUrl.'&tab=uitvoering').'">Uitvoering</a></p>',
     $attentionBlock.'<p><a href="'.$escape($projectUrl.'&tab=werkvoorbereiding').'">Kickstart en controles openen</a></p>',
     $projectBuildingContext,
     $overviewTeamHtml.'<p><a href="'.$escape($projectUrl.'&tab=arbeid-inzet').'">Arbeid openen</a></p>'
-  ).$projectAllocationHtml;
+  );
   $projectBuildingContext='';
 }
 
