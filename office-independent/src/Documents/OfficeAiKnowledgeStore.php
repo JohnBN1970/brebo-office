@@ -197,6 +197,12 @@ final class OfficeAiKnowledgeStore
     public function catalogue(string $actor, string $type, string $scope, string $domain,
         int $offset = 0): array
     {
+        return $this->cataloguePage($actor,$type,$scope,$domain,$offset)['rows'];
+    }
+
+    /** Preserve raw-page navigation without exposing filtered source rows or content. */
+    public function cataloguePage(string $actor,string $type,string $scope,string $domain,int $offset=0):array
+    {
         $this->access($actor, $type, $scope, 'read');
         if (!preg_match('/^[a-z0-9_-]{1,64}$/D', $domain) || $offset < 0 || $offset > 100000) {
             throw new RuntimeException('knowledge_invalid_input');
@@ -207,13 +213,14 @@ final class OfficeAiKnowledgeStore
             WHERE k.scope_type=? AND k.scope_id=? AND k.domain_code=?
             AND NOT EXISTS (SELECT 1 FROM office_ai_knowledge_revisions n
                 WHERE n.knowledge_id=k.knowledge_id AND n.revision>k.revision)
-            ORDER BY k.knowledge_id LIMIT 100 OFFSET ".$offset);
-        $q->execute([$type,$scope,$domain]);$rows=[];
-        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+            ORDER BY k.knowledge_id LIMIT 101 OFFSET ".$offset);
+        $q->execute([$type,$scope,$domain]);$raw=$q->fetchAll(PDO::FETCH_ASSOC);$rows=[];
+        $hasMore=count($raw)>100&&$offset<=99900;
+        foreach(array_slice($raw,0,100) as $row){
             if(!$this->sourceReadable($actor,$type,$scope,$row))continue;
             unset($row['content'],$row['content_sha256']);$rows[]=$row;
         }
-        return $rows;
+        return ['rows'=>$rows,'has_more'=>$hasMore];
     }
 
     public function history(string $actor, string $type, string $scope, string $id): array

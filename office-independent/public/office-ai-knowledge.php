@@ -118,9 +118,10 @@ try {
     $q->execute([$actor]);$projects=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $p) if($access($actor,'project',(string)$p['id'],'read')) $projects[]=$p;
     if(!$projects){http_response_code(403);exit('Geen toegankelijke projectkennis.');}
-    $rows=[];$history=[];$panel='';
+    $rows=[];$history=[];$panel='';$hasMore=false;
     if($project!==''){
-        $rows=$store->catalogue($actor,'project',$project,$domain,(int)$offset);
+        $page=$store->cataloguePage($actor,'project',$project,$domain,(int)$offset);
+        $rows=$page['rows'];$hasMore=$page['has_more'];
         if($id!==''){
             $history=$store->history($actor,'project',$project,$id);
             if(!$history||$history[0]['domain_code']!==$domain){http_response_code(404);exit('Kennisbron niet gevonden.');}
@@ -167,7 +168,7 @@ try {
         if(!$rows)echo '<p>Geen kennisregels op deze pagina.</p>';
         $pageQuery=['project_id'=>$project,'domain'=>$domain,'status'=>$status];
         if((int)$offset>0)echo '<p><a href="'.$e($path.'?'.http_build_query($pageQuery+['offset'=>max(0,(int)$offset-100)])).'">Vorige 100 regels</a></p>';
-        if(count($rows)===100&&(int)$offset<100000)echo '<p><a href="'.$e($path.'?'.http_build_query($pageQuery+['offset'=>(int)$offset+100])).'">Volgende 100 regels</a></p>';
+        if($hasMore)echo '<p><a href="'.$e($path.'?'.http_build_query($pageQuery+['offset'=>(int)$offset+100])).'">Volgende 100 regels</a></p>';
         if(($_GET['approved']??null)==='1'&&$history&&$history[0]['status']==='approved')echo '<p role="status">Revisie is goedgekeurd.</p>';
         if(($_GET['withdrawn']??null)==='1'&&$history&&$history[0]['status']==='withdrawn')echo '<p role="status">Revisie is ingetrokken.</p>';
         if(($_GET['revised']??null)==='1'&&$history&&$history[0]['status']==='draft')echo '<p role="status">Nieuwe conceptrevisie opgeslagen; goedkeuring is nog nodig.</p>';

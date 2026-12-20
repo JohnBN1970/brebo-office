@@ -213,6 +213,30 @@ $selectionRejected=false;
 try{$sharedStore->approvedSelected('12','project','901','construction',[$calcEvidenceId]);}
 catch(RuntimeException $error){$selectionRejected=$error->getMessage()==='knowledge_selection_unavailable';}
 $expect($selectionRejected,'AI knowledge context cannot select revoked Calc evidence.');
+// The first raw catalogue page contains revoked evidence; valid later entries must remain reachable.
+$hiddenId=str_repeat('0',32);
+$db->prepare("INSERT INTO office_ai_knowledge_revisions SELECT ?,revision,scope_type,scope_id,domain_code,title,content,source_reference,content_sha256,authored_by,authored_at,status,approved_by,approved_at FROM office_ai_knowledge_revisions WHERE knowledge_id=?")->execute([$hiddenId,$calcEvidenceId]);
+$genericIds=[];
+$genericInsert=$db->prepare("INSERT INTO office_ai_knowledge_revisions (knowledge_id,revision,scope_type,scope_id,domain_code,title,content,source_reference,content_sha256,authored_by,authored_at,status,approved_by,approved_at) VALUES (?,1,'project','901','construction','CI knowledge',?,'CI source',?,'8','2026-12-19','approved','9','2026-12-19')");
+for($i=1;$i<=100;$i++){
+    $genericId=str_repeat('a',24).sprintf('%08x',$i);$genericIds[]=$genericId;
+    $genericContent='CI pagination '.$i;$genericInsert->execute([$genericId,$genericContent,hash('sha256',$genericContent)]);
+}
+$pageOne=$sharedStore->cataloguePage('12','project','901','construction',0);
+$pageTwo=$sharedStore->cataloguePage('12','project','901','construction',100);
+$expect(count($pageOne['rows'])<100&&$pageOne['has_more']===true,
+    'Filtered first page still advertises later raw catalogue entries.');
+$visibleIds=array_column(array_merge($pageOne['rows'],$pageTwo['rows']),'knowledge_id');sort($visibleIds);sort($genericIds);
+$expect($visibleIds===$genericIds&&$pageTwo['has_more']===false,
+    'Both pages together expose all valid entries exactly once and never revoked evidence.');
+$denyAll=new \Brebo\Office\Documents\OfficeAiKnowledgeStore($db,Closure::fromCallable($sharedAccess),static fn()=>false);
+$emptyPage=$denyAll->cataloguePage('12','project','901','construction',0);
+$expect($emptyPage['rows']===[]&&$emptyPage['has_more']===true,
+    'A fully filtered page preserves forward navigation without exposing hidden rows.');
+$expect($sharedStore->catalogue('12','project','901','construction')===$pageOne['rows'],
+    'Existing list-only callers preserve their catalogue contract.');
+$deleteGeneric=$db->prepare('DELETE FROM office_ai_knowledge_revisions WHERE knowledge_id=?');
+foreach([...$genericIds,$hiddenId] as $deleteId)$deleteGeneric->execute([$deleteId]);
 $db->prepare('INSERT INTO office_calc_crm_acceptance_transfers VALUES(?,?,?,?)')->execute(array_values($transfer));
 
 
