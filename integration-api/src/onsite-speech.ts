@@ -38,6 +38,18 @@ const providerSchema = z.object({
   languages: z.array(z.object({code:z.string().max(64)})).max(32).optional(),
 });
 
+// Digits alone cannot distinguish "23:35" from "23 35", or "20%" from "20".
+// Bind each symbol to its number, including Turkish prefix percentages.
+function speechNumberFormats(text: string): string[] {
+  return Array.from(text.matchAll(/\\p{N}+(?:[.,]\\p{N}+)*/gu), match => {
+    const before = text.slice(0, match.index);
+    const after = text.slice(match.index + match[0].length);
+    if (/^\\s*:\\s*\\p{N}/u.test(after)) return "clock";
+    if (/^\\s*%/u.test(after) || /%$/u.test(before)) return "percent";
+    return "";
+  });
+}
+
 export async function speechPreview(input: Pick<SpeechRequest, "target_language"> & {source_language_hint?: string | undefined; contract?: string}, audio: Uint8Array<ArrayBuffer>, env: Env) {
   const form = new FormData();
   form.set("file", new Blob([audio.buffer], {type:"audio/wav"}), "sample.wav");
@@ -55,7 +67,7 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
     form.append("keywords[]", word);
   }
   // Preserve the spoken language and technical quantities; a profile preference is not evidence of the recording language.
-  form.set("prompt", "Transcribe verbatim in the language actually spoken, including language switches. Preserve spoken numbers, dimensions, units and construction terminology. Window frame vocabulary where audible: kozijn, rama okienna, віконна рама, okenní rám, tocul ferestrei, pencere kasası. Write unambiguous measurements in digits without thousands separators. Keep unclear quantities in words. Use the original script, including Ukrainian Cyrillic when spoken. Do not translate, correct measurements, or invent missing words.");
+  form.set("prompt", "Transcribe verbatim in the language actually spoken, including language switches. Preserve spoken numbers, dimensions, units and construction terminology. Window frame vocabulary where audible: kozijn, rama okienna, віконна рама, okenní rám, tocul ferestrei, pencere kasası. Write unambiguous measurements in digits without thousands separators. Write clearly spoken clock times as HH:MM and percentages with the % symbol. Keep unclear quantities in words. Use the original script, including Ukrainian Cyrillic when spoken. Do not translate, correct measurements, or invent missing words.");
   const controller = new AbortController();
   const configured = Number(env.OPENAI_TIMEOUT_MS);
   const timeout = setTimeout(()=>controller.abort(), Number.isFinite(configured)&&configured>0 ? Math.min(configured,60000):30000);
@@ -100,7 +112,8 @@ export async function speechPreview(input: Pick<SpeechRequest, "target_language"
         : text;
       const checked = previewLanguage({...translation.data, text:comparison}, independentResult);
       result = checked.status === "translated" &&
-        (needsReview(text) || needsReview(checked.translated_text ?? ""))
+        (needsReview(text) || needsReview(checked.translated_text ?? "") ||
+          JSON.stringify(speechNumberFormats(comparison)) !== JSON.stringify(speechNumberFormats(checked.translated_text ?? "")))
         ? {...checked, status:"uncertain", translated_text:null, warning:"Check spoken dimensions and terminology against the recording."}
         : checked;
       if (parsed.data.languages===undefined && result.detected_language!==null)
