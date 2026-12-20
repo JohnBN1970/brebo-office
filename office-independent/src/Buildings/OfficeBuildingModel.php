@@ -120,7 +120,12 @@ final class OfficeBuildingModel
             $source=$p['placement_source']??'manual';
             $sourceLabel=$p['source_label']??'';
             if (!in_array($source,['manual','drawing_trace','image_proposal'],true)||!is_string($sourceLabel)||strlen($sourceLabel)>160||($source!=='manual'&&trim($sourceLabel)==='')) throw new DomainException('Bronverwijzing ontbreekt of is ongeldig.');
-            $positions[]=['position'=>$p['position'],'element_id'=>$id,'element_revision'=>$rev]+$geometry+['measure'=>self::measure($p['measure']??null),'placement_source'=>$source,'source_label'=>$sourceLabel];
+            $reference=[];
+            if (array_key_exists('source_face',$p)) {
+                if (!in_array($p['source_face'],['front','back','left','right'],true)||trim($sourceLabel)==='') throw new DomainException('Ongeldige brongevel.');
+                $reference=['source_face'=>$p['source_face']];
+            }
+            $positions[]=['position'=>$p['position'],'element_id'=>$id,'element_revision'=>$rev]+$geometry+['measure'=>self::measure($p['measure']??null),'placement_source'=>$source,'source_label'=>$sourceLabel]+$reference;
         }
         return ['unit'=>'mm','envelope'=>$envelope,'positions'=>$positions];
     }
