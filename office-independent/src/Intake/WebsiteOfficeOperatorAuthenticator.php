@@ -9,8 +9,18 @@ final class WebsiteOfficeOperatorAuthenticator {
 
   public function __construct(private readonly PDO $db) {}
   public function authenticate(string $username,string $password): ?string {
+    if (!$this->db->inTransaction()) {
+      throw new \LogicException('Login authentication requires an active transaction');
+    }
     if($username===''||$password==='')return null;
-    $q=$this->db->prepare('SELECT id,password_hash FROM office_operator_accounts WHERE username=? AND active=1 LIMIT 1');
+    // The production database row lock is held by the caller through session issuance.
+    // SQLite is used by the single-connection component fixture only.
+    $driver=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME);
+    if ($driver !== 'mysql' && $driver !== 'sqlite') {
+      throw new \LogicException('Unsupported login database driver');
+    }
+    $lock=$driver==='mysql' ? ' FOR UPDATE' : '';
+    $q=$this->db->prepare('SELECT id,password_hash FROM office_operator_accounts WHERE username=? AND active=1 LIMIT 1'.$lock);
     $q->execute([$username]);$account=$q->fetch(PDO::FETCH_ASSOC);
     $hasStoredPasswordHash=is_array($account)
       && is_string($account['password_hash']??null)

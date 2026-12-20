@@ -380,6 +380,39 @@ $emailBudget = 'password-reset-email:fixture@example.invalid';
 check($firstThrottle->reserveAttempt($emailBudget,$now),'Separate fixture recovery address budget committed');
 echo "RECOVERY_ADMISSION_RESERVATION_FIXTURE_PASS\n";
 
+// The MariaDB account lock must remain held through the session issue transaction.
+// Disposable account only; the independent connection verifies lock ownership.
+require_once __DIR__.'/../src/Intake/WebsiteOfficeOperatorAuthenticator.php';
+require_once __DIR__.'/../src/Intake/WebsiteOfficeCrmSessionIssuer.php';
+require_once __DIR__.'/../src/Intake/WebsiteOfficeLoginController.php';
+$login = new \Brebo\Office\Intake\WebsiteOfficeLoginController(
+    new \Brebo\Office\Intake\WebsiteOfficeOperatorAuthenticator($db),
+    new \Brebo\Office\Intake\WebsiteOfficeCrmSessionIssuer($db)
+);
+$resetToken = $service->issue(1);
+$db->beginTransaction();
+$issued = $login->login('fixture','NewPassword456!',$now);
+check(is_string($issued),'Fixture login issues session within account transaction');
+$other->beginTransaction();
+$accountLocked = false;
+try {
+    $other->query('SELECT id FROM office_operator_accounts WHERE id=1 FOR UPDATE')->fetchColumn();
+} catch (PDOException $error) {
+    $accountLocked = (int)($error->errorInfo[1] ?? 0) === 1205;
+} finally {
+    if ($other->inTransaction()) $other->rollBack();
+}
+check($accountLocked,'Login retains exclusive account lock until session issuance commits');
+$db->commit();
+check($service->redeem($resetToken,'FixtureRotated789!'),'Fixture credential rotation succeeds');
+check((int)$db->query('SELECT COUNT(*) FROM office_operator_sessions WHERE operator_id=1')->fetchColumn()===0,
+    'Credential rotation removes previously committed sessions');
+$db->beginTransaction();
+check($login->login('fixture','NewPassword456!',$now)===null,'Previous fixture password rejected after rotation');
+check(is_string($login->login('fixture','FixtureRotated789!',$now)),'Rotated fixture password accepted');
+$db->commit();
+echo "LOGIN_ACCOUNT_SERIALIZATION_FIXTURE_PASS\n";
+
 echo "PRODUCTION_PASSWORD_RESET_TEST_PASS\n";
 }
 

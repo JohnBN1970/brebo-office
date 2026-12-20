@@ -24,8 +24,14 @@ if(in_array('sqlite',PDO::getAvailableDrivers(),true)){
   $auth=new \Brebo\Office\Intake\WebsiteOfficeOperatorAuthenticator($db);
   $issuer=new \Brebo\Office\Intake\WebsiteOfficeCrmSessionIssuer($db);
   $controller=new \Brebo\Office\Intake\WebsiteOfficeLoginController($auth,$issuer);
+  $withoutTransaction=false;
+  try { $controller->login('test-user',$password,time()); }
+  catch (\LogicException) { $withoutTransaction=true; }
+  if(!$withoutTransaction)throw new RuntimeException('Login accepted without transaction');
+  $db->beginTransaction();
   if($controller->login('test-user','wrong',time())!==null)throw new RuntimeException('Invalid password accepted');
   $session=$controller->login('test-user',$password,time());
+  $db->commit();
   if(!is_string($session)||strlen($session)!==64)throw new RuntimeException('Session not issued');
   $q=$db->prepare('SELECT COUNT(*) FROM office_operator_sessions WHERE token_hash=?');
   $q->execute([hash('sha256',$session)]);

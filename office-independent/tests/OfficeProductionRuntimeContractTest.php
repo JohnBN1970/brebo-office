@@ -154,6 +154,10 @@ try {
         && str_contains($authenticator, '$verified=password_verify($password,$stored);')
         && strpos($authenticator, '$verified=password_verify') < strpos($authenticator, 'if(!is_array($account)||!$hasStoredPasswordHash||!$verified)'),
         'Unknown, missing-hash and known login attempts verify once; missing hashes are never accepted');
+    verify(str_contains($authenticator, 'inTransaction()')
+        && str_contains($authenticator, "' FOR UPDATE'")
+        && strpos($authenticator, 'inTransaction()') < strpos($authenticator, '$q=$this->db->prepare'),
+        'Login requires transaction ownership and locks the MariaDB account before verification');
 
     $recovery = file_get_contents(__DIR__.'/../public/office-password-reset.php');
     verify(is_string($recovery)
