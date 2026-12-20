@@ -381,18 +381,15 @@ try {
             $activityQuery=$db->prepare('SELECT id FROM office_project_plan_activities WHERE project_id=? AND code=?');
             $activityQuery->execute([$pid,$key]);
             $activityId=(int)$activityQuery->fetchColumn();
-            $eventQuery=$db->prepare("SELECT after_json FROM office_project_plan_events WHERE project_id=? AND activity_id=? AND event_type='source_progress_imported'");
+            $eventQuery=$db->prepare("SELECT after_json FROM office_project_plan_events WHERE project_id=? AND activity_id=? AND event_type='source_progress_imported' ORDER BY revision_after");
             $eventQuery->execute([$pid,$activityId]);
             $eventRows=$eventQuery->fetchAll(PDO::FETCH_COLUMN);
-            if(count($eventRows)!==1) $missing[]=$key.':source_progress';
-            else {
-                $event=json_decode((string)$eventRows[0],true,512,JSON_THROW_ON_ERROR);
-                if(($event['source_key']??'')!==$key
-                    ||($event['source_sha256']??'')!==$manifest['source_sha256']
-                    ||($event['source_snapshot_date']??'')!==$manifest['source_snapshot_date']
-                    ||(float)($event['progress_percent']??-1)!==(float)$project['source_actual_progress_percent']) {
-                    $missing[]=$key.':source_progress_mismatch';
-                }
+            $event=$eventRows===[]?[]:json_decode((string)$eventRows[count($eventRows)-1],true,512,JSON_THROW_ON_ERROR);
+            if(($event['source_key']??'')!==$key
+                ||($event['source_sha256']??'')!==$manifest['source_sha256']
+                ||($event['source_snapshot_date']??'')!==$manifest['source_snapshot_date']
+                ||(float)($event['progress_percent']??-1)!==(float)$project['source_actual_progress_percent']) {
+                $missing[]=$key.':source_progress_mismatch';
             }
             $memoQuery=$db->prepare("SELECT payload FROM office_projectmanager_records WHERE project_id=? AND record_type='memo' AND record_key='pb25-v25' AND archived_at IS NULL");
             $memoQuery->execute([$pid]);
@@ -579,14 +576,19 @@ try {
                 );
                 $eventQuery->execute([$projectId,(int)$activity['id']]);
                 $sourceEvents=$eventQuery->fetchAll(PDO::FETCH_COLUMN);
-                if(count($sourceEvents)>1) throw new RuntimeException('DUPLICATE_SOURCE_PROGRESS_EVENTS_'.$key);
-                if(count($sourceEvents)===1) {
-                    $sourceState=json_decode((string)$sourceEvents[0],true,512,JSON_THROW_ON_ERROR);
-                    if(($sourceState['source_key']??'')!==$key
-                        ||($sourceState['source_sha256']??'')!==$manifest['source_sha256']
-                        ||($sourceState['source_snapshot_date']??'')!==$manifest['source_snapshot_date']
-                        ||(float)($sourceState['progress_percent']??-1)!==$actualPercent) {
-                        throw new RuntimeException('SOURCE_PROGRESS_EVENT_MISMATCH_'.$key);
+                $matchingSourceIndex=null;
+                $latestSourceState=null;
+                foreach($sourceEvents as $index=>$sourceEventJson) {
+                    $sourceState=json_decode((string)$sourceEventJson,true,512,JSON_THROW_ON_ERROR);
+                    $latestSourceState=$sourceState;
+                    if(($sourceState['source_sha256']??'')===$manifest['source_sha256']) $matchingSourceIndex=$index;
+                }
+                if($matchingSourceIndex!==null) {
+                    if($matchingSourceIndex!==count($sourceEvents)-1
+                        ||($latestSourceState['source_key']??'')!==$key
+                        ||($latestSourceState['source_snapshot_date']??'')!==$manifest['source_snapshot_date']
+                        ||(float)($latestSourceState['progress_percent']??-1)!==$actualPercent) {
+                        throw new RuntimeException('SOURCE_PROGRESS_REVISION_CONFLICT_'.$key);
                     }
                 } else {
                     $planningWriter->recordSourceProgress(
