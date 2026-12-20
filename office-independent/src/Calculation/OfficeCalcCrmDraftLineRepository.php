@@ -176,7 +176,7 @@ final class OfficeCalcCrmDraftLineRepository
                         ||trim((string)($existingRow['calc_quantity_source_ref']??''))!==''
                         ||($existingRow['calc_material_loss_percent']??null)!==null||($existingRow['calc_extra_labor_hours']??null)!==null
                         ||(string)$existingRow['unit']!==$unit||OfficeCalcLineRules::metadata($existingRow)['type']!=='normal'
-                        ||(is_array($oldDetails)&&array_diff(array_keys($oldDetails),[OfficeCalcComponentAdjustments::KEY,OfficeCalcLineRules::KEY])!==[])
+                        ||(is_array($oldDetails)&&array_diff(array_keys($oldDetails),[OfficeCalcComponentAdjustments::KEY,OfficeCalcLineRules::KEY,'_office_external_source_v1'])!==[])
                     )))
                     throw new DomainException('Componentcorrecties zijn alleen beschikbaar op normale handmatige regels zonder gekoppelde bron.');
                 if(is_array($existingRow)&&getenv('OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED')==='enabled'){

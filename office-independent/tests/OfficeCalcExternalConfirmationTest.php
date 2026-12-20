@@ -308,6 +308,30 @@ SQL);
                 &&$updated['direct_total']==='0.00000000'
                 &&bccomp((string)$db->query('SELECT direct_cost FROM calculation_versions WHERE id='.(int)$promoted['version_id'])->fetchColumn(),'46',8)===0,
                 'native_note_is_editable_without_losing_source_or_changing_cost');
+            // Component-only corrections must also be editable after native promotion.
+            $priceLine=array_values(array_filter($nativeList,static fn(array $line):bool=>$line['rule_type']==='normal'))[0];
+            $flags3=['OFFICE_CALC_COMPONENT_ADJUSTMENTS_ENABLED','OFFICE_CALC_QUANTITY_ADJUSTMENTS_SCHEMA_VERIFIED','OFFICE_CALC_DRAFT_MATERIALS_ENABLED'];
+            $prior3=[];foreach($flags3 as $flag){$prior3[$flag]=getenv($flag);putenv($flag.'=enabled');}
+            try {
+                foreach(['calc_net_quantity','calc_material_loss_percent','calc_extra_labor_hours','calc_quantity_source','calc_quantity_source_ref'] as $col)
+                    $db->exec('ALTER TABLE calculation_lines ADD COLUMN '.$col.' TEXT');
+                $base=['labor'=>'20.0000','material'=>'3.0000','equipment'=>'0.0000','subcontract'=>'0.0000','other'=>'0.0000'];
+                $labor=['driver'=>'norm','input'=>'0.5000','hourly_rate'=>'40.0000','rate_code'=>''];
+                $correction=\Brebo\Office\Calculation\OfficeCalcComponentAdjustments::apply('2.0000',$base,$labor,'10.00','0.5000');
+                $kind=$priceLine['cost_type'];$corrected=$correction['components'][$kind];
+                $nativeRepo->save($activated['draft_id'],1,$priceLine['line_id'],$kind,$priceLine['description'],2,(int)bcmul($corrected,'100',0),null,
+                    $right2,$token2(),exactQuantity:'2.0000',exactUnitCost:$corrected,unit:'st',labor:$correction['labor'],
+                    costComponents:$correction['components'],componentAdjustment:$correction['metadata']);
+                $adjusted=array_values(array_filter($nativeRepo->list($activated['draft_id'],1,$right2),static fn(array $line):bool=>$line['line_id']===$priceLine['line_id']))[0];
+                $ok($adjusted['external_source']===$priceLine['external_source']&&$adjusted['component_adjustment']===$correction['metadata']
+                    &&bccomp($adjusted['direct_total'],'66.60',8)===0,'native_promoted_components_can_be_corrected_without_losing_source');
+                $nativeRepo->save($activated['draft_id'],1,$priceLine['line_id'],$kind,$priceLine['description'],2,(int)bcmul($base[$kind],'100',0),null,
+                    $right2,$token2(),exactQuantity:'2.0000',exactUnitCost:$base[$kind],unit:'st',labor:$labor,
+                    costComponents:$base,componentAdjustment:[]);
+                $reset=array_values(array_filter($nativeRepo->list($activated['draft_id'],1,$right2),static fn(array $line):bool=>$line['line_id']===$priceLine['line_id']))[0];
+                $ok($reset['external_source']===$priceLine['external_source']&&$reset['component_adjustment']===null
+                    &&bccomp($reset['direct_total'],'46',8)===0,'native_promoted_component_correction_can_be_removed_without_losing_source');
+            } finally {foreach($prior3 as $flag=>$old)putenv($old===false?$flag:$flag.'='.$old);}
             $q=$db->prepare('SELECT calculation_version FROM office_quotation_budget_bindings WHERE quotation_id=?');
             $q->execute([$q2]);$ok((int)$q->fetchColumn()===$activated['version_no'],'existing_quote_remains_bound_to_original_source_revision');
             $reject(fn()=>$promoter->promote($activated['draft_id'],1,$activated['version_id'],$token2(),$right2,$uploads),
