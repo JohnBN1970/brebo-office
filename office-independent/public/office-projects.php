@@ -770,7 +770,8 @@ if ($kanbanView) {
         }
       } catch (Throwable $unavailable) { $capacity = null; }
     }
-    echo \Brebo\Office\Project\OfficeProjectPortfolioGantt::renderCompact($projects, $base, $window, $capacity, $demo, $liveClockNonce);
+    echo \Brebo\Office\Project\OfficeProjectPortfolioGantt::renderCompact($projects, $base, $window, $capacity, $demo, $liveClockNonce,
+      getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') === 'enabled');
     if (!$demo && getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
       require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
       echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
