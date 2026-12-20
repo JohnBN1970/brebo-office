@@ -108,7 +108,15 @@ export async function runAcceptance({ secret, baseUrl, fetchImpl = fetch } = {})
         "X-BREBO-Timestamp": timestamp, "X-BREBO-Signature": "v1=" + signature },
     });
   } catch { throw new AcceptanceError("network_or_timeout"); }
-  requireCheck(response.status === 200, "snapshot_http_" + response.status);
+  if (response.status !== 200) {
+    let providerCode = "unavailable";
+    try {
+      const failure = await response.clone().json();
+      const candidate = failure?.error?.code;
+      if (typeof candidate === "string" && /^[a-z0-9_]{1,64}$/.test(candidate)) providerCode = candidate;
+    } catch { /* never emit raw provider response bodies */ }
+    throw new AcceptanceError("snapshot_http_" + response.status + "_" + providerCode);
+  }
   const cache = response.headers.get("Cache-Control") ?? "";
   requireCheck(cache.split(",").map(value => value.trim()).includes("no-store"), "no_store_missing");
   let snapshot;
