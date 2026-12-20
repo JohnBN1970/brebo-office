@@ -45,6 +45,43 @@
     if(Math.abs(a.height-b.height)>tolerance)throw Error('De afgeleide hoogten verschillen te veel: '+a.height+' / '+b.height+' mm (maximaal '+tolerance+' mm verschil).');
     return {envelope:{width:a.span,depth:b.span,height:Math.round((a.height+b.height)/2)},source:{method:'orthogonal_image_reference',width_view:a.evidence,depth_view:b.evidence},heights:[a.height,b.height],tolerance};
   };
+  // Separate glass-vak geometry from product specifications and engineering approval.
+  const paneFields=['u','v','width','height'];
+  const paneCode=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(v);
+  const paneGeometry=(pane,parent,env)=>{
+    if(!parent||!validFace(pane.face)||!visibleInView(parent,env,pane.face)
+      ||!paneFields.every(k=>mm(pane[k],k==='width'||k==='height'))
+      ||pane.u+pane.width>(sideFace(pane.face)?parent.depth:parent.width)||pane.v+pane.height>parent.height)
+      throw Error('Glasvak moet volledig binnen het gekozen buitenvlak van het gekoppelde bouwdeel liggen.');
+    const {face,u,v,width,height}=pane,z=parent.z+v;
+    if(face==='front')return {x:parent.x+u,y:0,z,width,depth:0,height};
+    if(face==='back')return {x:parent.x+parent.width-u-width,y:env.depth,z,width,depth:0,height};
+    if(face==='right')return {x:env.width,y:parent.y+u,z,width:0,depth:width,height};
+    return {x:0,y:parent.y+parent.depth-u-width,z,width:0,depth:width,height};
+  };
+  const normalizePanes=(raw,positions,env)=>{
+    if(!Array.isArray(raw)||raw.length>300)throw Error('Ongeldige glasvakken (maximaal 300).');
+    const parents=new Map(positions.map(p=>[p.position,p])),seen=new Set(positions.map(p=>p.position.toLowerCase())),result=[];
+    for(const pane of raw){
+      if(!pane||!paneCode(pane.code)||seen.has(pane.code.toLowerCase())||!paneCode(pane.parent))throw Error('Unieke glasvakcode en gekoppelde bouwdeelpositie vereist.');
+      const parent=parents.get(pane.parent);
+      paneGeometry(pane,parent,env);
+      if(result.some(q=>q.parent===pane.parent&&(q.face!==pane.face||(pane.u<q.u+q.width&&pane.u+pane.width>q.u&&pane.v<q.v+q.height&&pane.v+pane.height>q.v))))
+        throw Error('Glasvakken binnen hetzelfde kozijn moeten op één gevel liggen en mogen niet overlappen.');
+      seen.add(pane.code.toLowerCase());
+      result.push({code:pane.code,parent:pane.parent,face:pane.face,...Object.fromEntries(paneFields.map(k=>[k,pane[k]]))});
+    }
+    return result;
+  };
+  const glassContext=(m,elements,building,revision,code)=>{
+    if(!Number.isSafeInteger(building)||building<1||!Number.isSafeInteger(revision)||revision<1)throw Error('Sla de gebouwmodelrevisie eerst op.');
+    const checked=normalize(m,elements),pane=checked.glass_panes?.find(p=>p.code===code),parent=checked.positions.find(p=>p.position===pane?.parent);
+    if(!pane||!parent)throw Error('Glasvak ontbreekt.');
+    return {schema:'brebo.building_model.glass_context.v1',building_id:building,model_revision:revision,unit:'mm',
+      envelope:checked.envelope,parent:{position:parent.position,element_id:parent.element_id,element_revision:parent.element_revision,...Object.fromEntries(geometry.map(k=>[k,parent[k]]))},
+      pane,geometry:paneGeometry(pane,parent,checked.envelope),status:'concept_geometry_only',
+      measurement_verified:false,engineering_status:'requires_expert_review'};
+  };
   const normalize = (m,elements) => {
     if (!m || m.unit !== 'mm' || !m.envelope || !sizes.every(k=>mm(m.envelope[k],true)) || !Array.isArray(m.positions) || m.positions.length > 500) throw Error('Vul de gebouwmaten in.');
     const seen = new Set();
@@ -68,12 +105,14 @@
       if(!sizes.every(k=>envelope[k]===proposal.envelope[k]))throw Error('De gebouwmaten komen niet overeen met de beeldbronnen.');
       source={envelope_source:proposal.source};
     }
-    return {unit:'mm',envelope,positions,...source};
+    const panes=Object.hasOwn(m,'glass_panes')?{glass_panes:normalizePanes(m.glass_panes,positions,envelope)}:{};
+    return {unit:'mm',envelope,positions,...source,...panes};
   };
   // Validate the changed position independently. Other stale positions stay visible
   // and repairable, but full-model normalization is still required for export/save.
   const applyPosition = (model,next,selected,elements) => {
-    const checked=normalize({...model,positions:[next]},elements).positions[0];
+    const single={...model,positions:[next]};delete single.glass_panes;
+    const checked=normalize(single,elements).positions[0];
     const index=model.positions.findIndex(p=>p.position===selected);
     const positions=model.positions.slice();
     if (positions.some((p,i)=>i!==index&&p.position.toLowerCase()===checked.position.toLowerCase())) throw Error('Positiecode ontbreekt of is dubbel.');
@@ -82,6 +121,7 @@
       if (positions.length>=500) throw Error('Maximaal 500 posities per concept.');
       positions.push(checked);
     }
+    if(Object.hasOwn(model,'glass_panes'))normalizePanes(model.glass_panes,positions,model.envelope);
     return {...model,positions};
   };
   // Orthographic camera: uniform scale keeps all model dimensions proportional.
@@ -299,12 +339,13 @@
   };
   const corners = (p) => Array.from({length:8},(_,i)=>[p.x+((i&1)?p.width:0),p.y+((i&2)?p.depth:0),p.z+((i&4)?p.height:0)]);
   const edges = Array.from({length:8},(_,i)=>[1,2,4].filter(b=>!(i&b)).map(b=>[i,i|b])).flat();
-  if (typeof module !== 'undefined') module.exports={normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions,facadeProjection,facadeGeometry,facadeDetection,envelopeView,envelopeProposal,visibleInView};
+  if (typeof module !== 'undefined') module.exports={normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions,facadeProjection,facadeGeometry,facadeDetection,envelopeView,envelopeProposal,visibleInView,normalizePanes,paneGeometry,glassContext};
   if (typeof document === 'undefined') return;
   const root = document.querySelector('[data-building-model]');
   if (!root) return;
   const el = key => root.querySelector('[data-'+key+']');
   const modelElements = new Map(JSON.parse(root.dataset.elements).map(e=>[e.id,e]));
+  const savedModel=JSON.parse(root.dataset.model);
   let model = JSON.parse(root.dataset.model), selected = null, measure = null, placementSource='manual', sourceFace=undefined, measureReadSequence=0;
   let calibration=null, calibratedFace=null, traceMode=null, traceFirst=null, referenceLabel='', referenceSequence=0, detections=[];
   let yaw = -.65, pitch = .55, zoom = 1, drag = null, view='iso', placing=false;
@@ -355,6 +396,15 @@
       const at = project([p.x+p.width/2,p.y+p.depth/2,p.z+p.height/2]);
       ctx.fillStyle=color;ctx.font='bold 14px system-ui';ctx.textAlign='center';ctx.fillText(p.position, ...at);
     }
+    for(const pane of model.glass_panes??[]){
+      if(fixed&&(view==='side'?'left':view)!==pane.face)continue;
+      const parent=model.positions.find(p=>p.position===pane.parent);
+      let g;try{g=paneGeometry(pane,parent,env);}catch{continue;}
+      const color=theme.getPropertyValue('--office-purple').trim()||'#7955cf';
+      if(fixed){ctx.strokeStyle=color;ctx.lineWidth=2;ctx.strokeRect(...rectangle(g));}else box(g,color,2);
+      const at=project([g.x+g.width/2,g.y+g.depth/2,g.z+g.height/2]);
+      ctx.fillStyle=color;ctx.font='12px system-ui';ctx.textAlign='center';ctx.fillText(pane.code,...at);
+    }
   }
   function choose(p) {
     armPlacement(false);
@@ -384,12 +434,47 @@
       b.type='button';b.textContent=p.position+' · '+(e?.code??'Bouwdeel niet beschikbaar');b.setAttribute('aria-pressed',String(selected===p.position));
       b.addEventListener('click',()=>choose(p));item.append(b,document.createTextNode(' — '+p.width+' × '+p.depth+' × '+p.height+' mm; XYZ '+[p.x,p.y,p.z].join(' / ')+(e?.revision!==p.element_revision?' · bron gewijzigd':'')+(p.measure?' · Measure-concept':'')+(p.placement_source==='image_proposal'?' · Beeldvoorstel':'')+(validFace(p.source_face)?' · '+faces[p.source_face]:'') ));
       if (root.dataset.manage==='1') {
-        const remove=document.createElement('button');remove.type='button';remove.textContent='Verwijder';remove.addEventListener('click',()=>{model.positions=model.positions.filter(q=>q.position!==p.position);choose(null);notice('Positie verwijderd uit concept.');});item.append(' ',remove);
+        const remove=document.createElement('button');remove.type='button';remove.textContent='Verwijder';remove.addEventListener('click',()=>{if(model.glass_panes?.some(q=>q.parent===p.position)){notice('Verwijder eerst de gekoppelde glasvakken.');return;}model.positions=model.positions.filter(q=>q.position!==p.position);choose(null);notice('Positie verwijderd uit concept.');});item.append(' ',remove);
       }
       list.append(item);
     }
     if (!model.positions.length) list.textContent='Nog geen bouwdeelposities.';
+    refreshPanes();
     if (el('save-button')) {try {normalize(model,modelElements);el('save-button').disabled=false;}catch{el('save-button').disabled=true;}}
+  }
+  function refreshPanes(){
+    const list=el('pane-list');if(!list)return;
+    const context=el('pane-context-json');if(context)context.value='';
+    if(el('pane-parent'))el('pane-parent').textContent=selected?'Gekozen bouwdeelpositie: '+selected:'Selecteer eerst een bouwdeelpositie.';
+    list.replaceChildren();
+    for(const pane of model.glass_panes??[]){
+      const row=document.createElement('p'),pick=document.createElement('button');
+      pick.type='button';pick.textContent=pane.code+' · '+pane.parent+' · '+faces[pane.face];
+      pick.addEventListener('click',()=>{
+        choose(model.positions.find(p=>p.position===pane.parent));
+        if(root.dataset.manage==='1'){
+          if(el('pane-details'))el('pane-details').open=true;
+          el('pane-code').value=pane.code;el('pane-face').value=pane.face;setInputs('data-pane-field',paneFields,pane);
+        }
+      });
+      row.append(pick,document.createTextNode(' — '+pane.width+' × '+pane.height+' mm · technische beoordeling vereist'));
+      if(root.dataset.manage==='1'){
+        const remove=document.createElement('button');remove.type='button';remove.textContent='Verwijder glasvak';
+        remove.addEventListener('click',()=>{model={...model,glass_panes:model.glass_panes.filter(q=>q.code!==pane.code)};refresh();notice('Glasvak verwijderd uit concept.');});
+        const transfer=document.createElement('button');transfer.type='button';transfer.textContent='Glascontext tonen';
+        transfer.addEventListener('click',()=>{
+          try{
+            if(JSON.stringify(normalize(savedModel,modelElements))!==JSON.stringify(normalize(model,modelElements)))throw Error('Bewaar eerst de gewijzigde conceptrevisie en herlaad.');
+            context.value=JSON.stringify(glassContext(model,modelElements,Number(root.dataset.building),Number(root.dataset.revision),pane.code),null,2);
+            if(el('pane-details'))el('pane-details').open=true;
+            notice('Uitsluitend conceptgeometrie voor gecontroleerde overdracht aan de glasmodule; geen meet- of technische vrijgave.');
+          }catch(e){if(context)context.value='';notice(e.message);}
+        });
+        row.append(' ',remove,' ',transfer);
+      }
+      list.append(row);
+    }
+    if(!model.glass_panes?.length)list.textContent='Nog geen glasvakken geregistreerd.';
   }
   root.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>{
     armPlacement(false);view=b.dataset.view;
@@ -506,6 +591,16 @@
     }));
     showProposal();
     el('position-apply').addEventListener('click',attempt(()=>commitPosition(readPosition())));
+    el('pane-apply')?.addEventListener('click',attempt(()=>{
+      if(!selected)throw Error('Selecteer eerst een bouwdeelpositie.');
+      const pane={code:el('pane-code').value.trim(),parent:selected,face:el('pane-face').value,...readInputs('data-pane-field',paneFields)};
+      const panes=[...(model.glass_panes??[])],index=panes.findIndex(q=>q.code===pane.code);
+      if(index>=0){
+        if(panes[index].parent!==selected)throw Error('Glasvakcode hoort bij een andere bouwdeelpositie.');
+        panes[index]=pane;
+      }else panes.push(pane);
+      model=normalize({...model,glass_panes:panes},modelElements);refresh();notice('Glasvak in concept bijgewerkt; nog geen technische vrijgave.');
+    }));
     el('place-graphic').addEventListener('click',attempt(()=>{
       if(placing){armPlacement(false);notice('Grafisch plaatsen geannuleerd.');return;}
       if(!fixedView(view))throw Error('Kies eerst een vast gevel- of bovenaanzicht.');

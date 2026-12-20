@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions,facadeProjection,facadeGeometry,facadeDetection,envelopeView,envelopeProposal,visibleInView}=require('../resources/office-building-model.js');
+const {normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions,facadeProjection,facadeGeometry,facadeDetection,envelopeView,envelopeProposal,visibleInView,normalizePanes,paneGeometry,glassContext}=require('../resources/office-building-model.js');
 const elements=new Map([[7,{revision:2}]]);
 const p={position:'K01-01',element_id:7,element_revision:2,x:0,y:0,z:500,width:1200,depth:80,height:1300,measure:null,placement_source:'manual',source_label:''};
 const model={unit:'mm',envelope:{width:10000,depth:5000,height:3000},positions:[p]};
@@ -82,6 +82,34 @@ assert.equal(exteriorPositions.filter(q=>visibleInView(q,env,'iso')).length,6);
 assert.equal(exteriorPositions.filter(q=>visibleInView(q,env,'free')).length,6);
 assert.equal(visibleInView({...p,x:0,y:0},env,'front'),true);
 assert.equal(visibleInView({...p,x:0,y:0},env,'left'),true);
+const facadeParent=exteriorPositions[0];
+const glassPanes=[
+  {code:'GL-A',parent:'FRONT',face:'front',u:80,v:100,width:450,height:1000},
+  {code:'GL-B',parent:'FRONT',face:'front',u:600,v:100,width:450,height:1000}
+];
+const glassModel={...model,positions:[facadeParent],glass_panes:glassPanes};
+assert.deepEqual(normalize(glassModel,elements),glassModel);
+assert.deepEqual(paneGeometry(glassPanes[0],facadeParent,env),{x:2080,y:0,z:600,width:450,depth:0,height:1000});
+const sidePane={...glassPanes[0],u:10,v:100,width:40,height:1000};
+for(const [face,parent,expected] of [
+  ['back',exteriorPositions[1],{x:4150,y:5000,z:600,width:40,depth:0,height:1000}],
+  ['left',exteriorPositions[2],{x:0,y:2030,z:600,width:0,depth:40,height:1000}],
+  ['right',exteriorPositions[3],{x:10000,y:2010,z:600,width:0,depth:40,height:1000}]
+])assert.deepEqual(paneGeometry({...sidePane,face,parent:parent.position},parent,env),expected);
+for(const bad of [{code:'gl-a'},{code:'FRONT'},{u:300},{v:500},{width:0},{u:-1},{parent:'MISSING'},{face:'back'}])
+  assert.throws(()=>normalize({...glassModel,glass_panes:[glassPanes[0],{...glassPanes[1],...bad}]},elements));
+assert.throws(()=>applyPosition(glassModel,{...facadeParent,position:'RENAMED'},'FRONT',elements));
+assert.throws(()=>applyPosition(glassModel,{...facadeParent,y:200},'FRONT',elements));
+assert.throws(()=>applyPosition(glassModel,{...facadeParent,width:700},'FRONT',elements));
+assert.deepEqual(applyPosition(glassModel,{...facadeParent,x:3000},'FRONT',elements).glass_panes,glassPanes);
+const glassContextFixture=glassContext(glassModel,elements,5,8,'GL-A');
+assert.deepEqual(glassContextFixture.pane,glassPanes[0]);
+assert.equal(glassContextFixture.model_revision,8);assert.equal(glassContextFixture.building_id,5);
+assert.equal(glassContextFixture.measurement_verified,false);assert.equal(glassContextFixture.engineering_status,'requires_expert_review');
+assert.equal(glassContextFixture.status,'concept_geometry_only');
+assert.throws(()=>glassContext(glassModel,elements,5,0,'GL-A'));
+assert.throws(()=>glassContext(glassModel,elements,5,8,'MISSING'));
+
 
 const apiObservations=m.map(({uncertaintyMm,...obs})=>({...obs,uncertainty_mm:uncertaintyMm}));
 assert.deepEqual(measureProposal({observations:apiObservations}),m);
@@ -209,21 +237,22 @@ const node=()=>{
     append(...children){this.children.push(...children);},
     replaceChildren(){this.children=[];}};
 };
-async function interactionTest(manage,surface=false){
-  const names=['model-canvas','model-notice','position-list','save-button','position','element','source-label','measure','measure-status','envelope-apply','position-apply','position-new','place-graphic','measure-apply','measure-clear','measure-file','model-export','model-import','reference-file','reference-image','reference-face','trace-status','trace-calibrate','trace-opening','model-save','model-json','detect-openings','detection-panel','detection-preview','detection-list','detection-element','detection-prefix','detection-depth','detection-label','detection-apply','detection-status','envelope-source-summary','envelope-view-status','envelope-proposal-status','envelope-reference-axis','envelope-reference-mm','envelope-capture','envelope-proposal-apply','envelope-proposal-clear','view-status'];
+async function interactionTest(manage,surface=false,glass=false){
+  const names=['model-canvas','model-notice','position-list','save-button','position','element','source-label','measure','measure-status','envelope-apply','position-apply','position-new','place-graphic','measure-apply','measure-clear','measure-file','model-export','model-import','reference-file','reference-image','reference-face','trace-status','trace-calibrate','trace-opening','model-save','model-json','detect-openings','detection-panel','detection-preview','detection-list','detection-element','detection-prefix','detection-depth','detection-label','detection-apply','detection-status','envelope-source-summary','envelope-view-status','envelope-proposal-status','envelope-reference-axis','envelope-reference-mm','envelope-capture','envelope-proposal-apply','envelope-proposal-clear','view-status','pane-list','pane-parent','pane-code','pane-face','pane-apply','pane-context-json'];
   const fields=Object.fromEntries(names.map(k=>[k,node()]));
   const geometryFields=Object.fromEntries(['x','y','z','width','depth','height'].map(k=>[k,node()]));
   const envelopeFields=Object.fromEntries(['width','depth','height'].map(k=>[k,node()]));
+  const paneInput=Object.fromEntries(['u','v','width','height'].map(k=>[k,node()]));
   const buttons=Object.fromEntries(['iso','front','right','back','left','side','top'].map(k=>[k,Object.assign(node(),{dataset:{view:k}})]));
   const canvas=fields['model-canvas'],drawCalls=[];
   const context=Object.fromEntries(['clearRect','fillText','fillRect','strokeRect','beginPath','moveTo','lineTo','stroke'].map(k=>[k,(...args)=>{if(k==='clearRect')drawCalls.length=0;drawCalls.push([k,...args]);}]));
   Object.assign(canvas,{width:960,height:600,setPointerCapture(){},getBoundingClientRect:()=>({left:10,top:20,width:480,height:300}),getContext:()=>context});
   Object.assign(fields['reference-image'],{hidden:false,complete:true,naturalWidth:iw,naturalHeight:ih,getBoundingClientRect:()=>({left:0,top:0,width:iw,height:ih})});
   Object.assign(fields['detection-preview'],{width:iw,height:ih,getContext:()=>({...Object.fromEntries(['drawImage','strokeRect','fillRect','fillText'].map(k=>[k,()=>{}])),getImageData:()=>({data:picture()})})});
-  const root={dataset:{model:JSON.stringify({...model,positions:surface?exteriorPositions:[measured]}),elements:JSON.stringify([{id:7,revision:2,code:'K01'}]),manage:manage?'1':'0'},
+  const root={dataset:{model:JSON.stringify(glass?glassModel:{...model,positions:surface?exteriorPositions:[measured]}),building:'5',revision:'8',elements:JSON.stringify([{id:7,revision:2,code:'K01'}]),manage:manage?'1':'0'},
     querySelector(selector){
-      const field=selector.match(/^\[data-(geometry|envelope)="([^"]+)"\]$/);
-      if(field)return (field[1]==='geometry'?geometryFields:envelopeFields)[field[2]];
+      const field=selector.match(/^\[data-(geometry|envelope|pane-field)="([^"]+)"\]$/);
+      if(field)return (field[1]==='geometry'?geometryFields:field[1]==='envelope'?envelopeFields:paneInput)[field[2]];
       const name=selector.slice(6,-1);
       if(!manage&&['place-graphic','save-button'].includes(name))return null;
       return fields[name]??null;
@@ -237,6 +266,35 @@ async function interactionTest(manage,surface=false){
   fields['reference-face'].value='front';
   class LocalReader{readAsDataURL(){this.result='data:image/png;base64,fixture';this.onload();}}
   vm.runInNewContext(source,{document:{querySelector:()=>root,createElement:node,createTextNode:text=>text},getComputedStyle:()=>({color:'#fff',getPropertyValue:()=> '#e7e7e7'}),TextEncoder,FileReader:LocalReader});
+  if(glass){
+    const labels=()=>drawCalls.filter(c=>c[0]==='fillText').map(c=>c[1]);
+    assert.deepEqual(labels(),['FRONT','GL-A','GL-B']);
+    await buttons.front.dispatch('click');assert.deepEqual(labels(),['FRONT','GL-A','GL-B']);
+    await buttons.back.dispatch('click');assert.deepEqual(labels(),[]);
+    assert.equal(fields['pane-list'].children.length,2);
+    if(!manage){assert.equal(fields['pane-list'].children[0].children.length,2);return;}
+    const pick=()=>fields['pane-list'].children[0].children[0];
+    const transfer=()=>fields['pane-list'].children[0].children.at(-1);
+    await transfer().dispatch('click');
+    assert.deepEqual(JSON.parse(fields['pane-context-json'].value),glassContextFixture);
+    await pick().dispatch('click');
+    assert.equal(fields['pane-code'].value,'GL-A');
+    assert.equal(paneInput.width.value,450);
+    paneInput.width.value=700;await fields['pane-apply'].dispatch('click');
+    assert.match(fields['model-notice'].textContent,/overlappen/);
+    paneInput.width.value=400;await fields['pane-apply'].dispatch('click');
+    assert.match(fields['model-notice'].textContent,/concept bijgewerkt/);
+    await transfer().dispatch('click');
+    assert.match(fields['model-notice'].textContent,/Bewaar eerst/);
+    assert.equal(fields['pane-context-json'].value,'');
+    await fields['position-list'].children[0].children.at(-1).dispatch('click');
+    assert.match(fields['model-notice'].textContent,/Verwijder eerst/);
+    let stopped=false;await fields['model-save'].dispatch('submit',{preventDefault(){stopped=true;}});
+    const snapshot=JSON.parse(fields['model-json'].value);
+    assert.equal(stopped,false);assert.deepEqual(snapshot.positions,glassModel.positions);
+    assert.equal(snapshot.glass_panes[0].width,400);assert.equal(snapshot.glass_panes.length,2);
+    return;
+  }
   if(surface){
     const labels=()=>drawCalls.filter(c=>c[0]==='fillText').map(c=>c[1]);
     assert.deepEqual(labels(),exteriorPositions.map(p=>p.position));
@@ -425,5 +483,5 @@ async function interactionTest(manage,surface=false){
   assert.deepEqual(JSON.parse(fields['model-json'].value).positions,oldSnapshot.positions);
   assert.equal(prevented,false);
 }
-Promise.all([interactionTest(true),interactionTest(false),interactionTest(false,true),interactionTest(true,true)]).then(()=>console.log('BUILDING_MODEL_INTERACTION=PASS')).catch(err=>{console.error(err);process.exitCode=1;});
+Promise.all([interactionTest(true),interactionTest(false),interactionTest(false,true),interactionTest(true,true),interactionTest(true,false,true),interactionTest(false,false,true)]).then(()=>console.log('BUILDING_MODEL_INTERACTION=PASS')).catch(err=>{console.error(err);process.exitCode=1;});
 console.log('BUILDING_MODEL_JS=PASS');
