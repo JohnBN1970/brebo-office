@@ -143,8 +143,15 @@ final class OfficeMailFreshSchema
                         return 'CORE_COLUMN_MISMATCH';
                     if($m[2]==='ENUM' && (!preg_match('/^\(([^)]+)\)/',$m[3],$values)
                         ||$actual['column_type']!=='enum('.$values[1].')')) return 'CORE_COLUMN_MISMATCH';
-                    if(str_contains($m[3],'CHARACTER SET ascii') &&
-                        ($actual['charset']!=='ascii'||$actual['collation']!=='ascii_bin')) return 'CORE_COLUMN_MISMATCH';
+                    if(in_array($m[2],['VARCHAR','CHAR','MEDIUMTEXT','ENUM'],true)) {
+                        // Canonical table DDL inherits utf8mb4 except the explicit ASCII digest columns.
+                        if(str_contains($m[3],'CHARACTER SET ascii')) {
+                            if($actual['charset']!=='ascii'||$actual['collation']!=='ascii_bin')
+                                return 'CORE_COLUMN_MISMATCH';
+                        } elseif($actual['charset']!=='utf8mb4') {
+                            return 'CORE_COLUMN_MISMATCH';
+                        }
+                    }
                 }
                 if(preg_match('/^  (PRIMARY KEY|UNIQUE KEY [a-z0-9_]+) \(([^)]+)\)/D',$line,$m)) {
                     $expected=array_map('trim',explode(',',$m[2]));

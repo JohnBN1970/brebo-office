@@ -51,6 +51,18 @@ $db->exec("ALTER TABLE office_mail_mailboxes MODIFY updated_at DATETIME NOT NULL
 $assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_COLUMN_DEFAULT_MISMATCH','Missing timestamp update accepted');
 $db->exec("ALTER TABLE office_mail_mailboxes MODIFY updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP");
 $assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_SCHEMA_VERIFIED','Restored canonical defaults rejected');
+$db->exec("ALTER TABLE office_mail_messages MODIFY body_text MEDIUMTEXT CHARACTER SET ascii DEFAULT NULL");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_COLUMN_MISMATCH','Narrow body text charset accepted');
+$db->exec("ALTER TABLE office_mail_messages MODIFY body_text MEDIUMTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_SCHEMA_VERIFIED','Restored body text charset rejected');
+$db->exec("ALTER TABLE office_mail_messages MODIFY sender VARCHAR(320) CHARACTER SET ascii NOT NULL DEFAULT ''");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_COLUMN_MISMATCH','Narrow sender charset accepted');
+$db->exec("ALTER TABLE office_mail_messages MODIFY sender VARCHAR(320) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT ''");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_SCHEMA_VERIFIED','Restored sender charset rejected');
+$db->exec("ALTER TABLE office_mail_messages MODIFY classification_status ENUM('unprocessed','pending_review','approved','rejected') CHARACTER SET ascii NOT NULL DEFAULT 'unprocessed'");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_COLUMN_MISMATCH','Narrow classification charset accepted');
+$db->exec("ALTER TABLE office_mail_messages MODIFY classification_status ENUM('unprocessed','pending_review','approved','rejected') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'unprocessed'");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_SCHEMA_VERIFIED','Restored classification charset rejected');
 $db->exec("ALTER TABLE office_mail_mailbox_access MODIFY operator_id VARCHAR(127) NOT NULL");
 $assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_COLUMN_MISMATCH','Operator identity drift accepted');
 $db->exec("ALTER TABLE office_mail_mailbox_access MODIFY operator_id VARCHAR(128) NOT NULL");
