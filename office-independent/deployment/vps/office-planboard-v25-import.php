@@ -238,7 +238,7 @@ try {
             );
             $q->execute();
             $row=$q->fetch(PDO::FETCH_ASSOC);
-            $linked=(new \\Brebo\\Office\\Crm\\OfficeCrmProjectHandoff($db))->projectId(11);
+            $linked=(new \Brebo\Office\Crm\OfficeCrmProjectHandoff($db))->projectId(11);
             if(!$row||$linked!==7||$row['title']!=='Loevesteinlaan glas vervangen'
                 ||$row['stage']!=='won'||!in_array($row['status'],['closed','won'],true)
                 ||$row['contract_status']!=='accepted'||(string)$row['contract_amount']!=='970000.00') {
