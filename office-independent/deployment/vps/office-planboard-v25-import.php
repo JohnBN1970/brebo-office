@@ -46,6 +46,39 @@ if (!is_string($release)
     planboardDeny('ACTIVE_RELEASE_IDENTITY_MISMATCH');
 }
 
+// Root must never include PHP from the deploy-writable active release.
+// A privileged operator stages the exact reviewed Git commit separately;
+// the active release is only an identity check, never an executable source.
+$trustedRoot='/root/office-test-planboard-v25-source';
+$trustedCommit=$trustedRoot.'/'.$expectedSha;
+$trustedSource=$trustedCommit.'/office-independent';
+foreach (['/root',$trustedRoot,$trustedCommit,$trustedSource,$trustedSource.'/src'] as $directory) {
+    clearstatcache(true,$directory);
+    if (!is_dir($directory) || is_link($directory) || realpath($directory)!==$directory
+        || fileowner($directory)!==0 || (fileperms($directory)&0022)!==0) {
+        planboardDeny('ROOT_PRIVATE_REVIEWED_SOURCE_REQUIRED');
+    }
+}
+if ((fileperms($trustedRoot)&0077)!==0 || (fileperms($trustedCommit)&0077)!==0) {
+    planboardDeny('ROOT_PRIVATE_REVIEWED_SOURCE_REQUIRED');
+}
+$sourceMarker=$trustedCommit.'/.office-source-sha';
+if (!is_file($sourceMarker) || is_link($sourceMarker) || fileowner($sourceMarker)!==0
+    || (fileperms($sourceMarker)&0022)!==0
+    || trim((string)@file_get_contents($sourceMarker))!==$expectedSha
+    || !hash_equals(hash_file('sha256',$trustedScript), (string)@hash_file('sha256',$trustedCommit.'/office-independent/deployment/vps/office-planboard-v25-import.php'))) {
+    planboardDeny('REVIEWED_SOURCE_IDENTITY_MISMATCH');
+}
+foreach (new RecursiveIteratorIterator(
+    new RecursiveDirectoryIterator($trustedSource.'/src',FilesystemIterator::SKIP_DOTS),
+    RecursiveIteratorIterator::SELF_FIRST
+) as $entry) {
+    if ($entry->isLink() || $entry->getOwner()!==0 || ($entry->getPerms()&0022)!==0
+        || (!$entry->isDir() && !$entry->isFile())) {
+        planboardDeny('ROOT_PRIVATE_SOURCE_TREE_UNSAFE');
+    }
+}
+
 try {
     foreach ([$manifestPath,$workbookPath] as $sourceFile) {
         clearstatcache(true,$sourceFile);
@@ -166,14 +199,14 @@ try {
     $operator->execute([$operatorId]);
     if((int)$operator->fetchColumn()!==$operatorId) planboardDeny('AUTHORIZED_IMPORT_OPERATOR_REQUIRED');
 
-    require_once $release.'/src/Crm/OfficeCrmOpportunityRepository.php';
-    require_once $release.'/src/Crm/OfficeCrmProjectHandoff.php';
-    require_once $release.'/src/Project/OfficeNativeProjectWriter.php';
-    require_once $release.'/src/Project/OfficeProjectContractRepository.php';
-    require_once $release.'/src/Project/OfficeProjectBreakdownWriter.php';
-    require_once $release.'/src/Project/OfficeProjectPlanningPolicy.php';
-    require_once $release.'/src/Project/OfficeProjectPlanningWriter.php';
-    require_once $release.'/src/Project/OfficeProjectmanagerRepository.php';
+    require_once $trustedSource.'/src/Crm/OfficeCrmOpportunityRepository.php';
+    require_once $trustedSource.'/src/Crm/OfficeCrmProjectHandoff.php';
+    require_once $trustedSource.'/src/Project/OfficeNativeProjectWriter.php';
+    require_once $trustedSource.'/src/Project/OfficeProjectContractRepository.php';
+    require_once $trustedSource.'/src/Project/OfficeProjectBreakdownWriter.php';
+    require_once $trustedSource.'/src/Project/OfficeProjectPlanningPolicy.php';
+    require_once $trustedSource.'/src/Project/OfficeProjectPlanningWriter.php';
+    require_once $trustedSource.'/src/Project/OfficeProjectmanagerRepository.php';
 
     $lockName='office_test_planboard_v25_import';
     $counts=['existing_project'=>0,'new_project'=>0,'existing_customer'=>0,'new_customer'=>0,

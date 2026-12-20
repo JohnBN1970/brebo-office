@@ -48,8 +48,8 @@ assert "office_project_plan_events" in source
 assert "PB25-ROOT" in source
 assert "pb25-v25" in source
 # CLI must explicitly load the planning policy before the writer; no autoloader.
-policy_load = "require_once $release.'/src/Project/OfficeProjectPlanningPolicy.php';"
-writer_load = "require_once $release.'/src/Project/OfficeProjectPlanningWriter.php';"
+policy_load = "require_once $trustedSource.'/src/Project/OfficeProjectPlanningPolicy.php';"
+writer_load = "require_once $trustedSource.'/src/Project/OfficeProjectPlanningWriter.php';"
 assert source.count(policy_load) == 1
 assert source.index(policy_load) < source.index(writer_load)
 # Replay and verification both take the final event in revision order.
@@ -73,4 +73,18 @@ for marker in (
     "$memoData['source_snapshot_date']",
 ):
     assert marker in qbuild_verify, f"Qbuild verification missing active source-memo guard: {marker}"
+# Root execution may never load PHP from the deploy-owned runtime release.
+for marker in (
+    "$trustedRoot='/root/office-test-planboard-v25-source'",
+    "ROOT_PRIVATE_REVIEWED_SOURCE_REQUIRED",
+    "REVIEWED_SOURCE_IDENTITY_MISMATCH",
+    "ROOT_PRIVATE_SOURCE_TREE_UNSAFE",
+    "$entry->isLink()",
+    "$entry->getOwner()!==0",
+    "$entry->getPerms()&0022",
+):
+    assert marker in source, f"Missing root-private source guard: {marker}"
+assert "require_once $release." not in source
+assert source.count("require_once $trustedSource.") == 8
+assert source.index("ROOT_PRIVATE_SOURCE_TREE_UNSAFE") < source.index("require_once $trustedSource.")
 print("OFFICE_TEST_PLANBOARD_V25_IMPORT_CONTRACT=PASS")
