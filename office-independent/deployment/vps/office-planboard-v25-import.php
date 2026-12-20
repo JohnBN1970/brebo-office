@@ -370,9 +370,19 @@ try {
             $entry=$planned[$key]??null;
             if(!$entry) {$missing[]=$key;continue;}
             if($key==='PB25-0009') {
-                $q=$db->prepare("SELECT COUNT(*) FROM office_projectmanager_records WHERE project_id=7 AND record_type='memo' AND record_key='pb25-v25'");
+                $q=$db->prepare("SELECT payload FROM office_projectmanager_records WHERE project_id=7 AND record_type='memo' AND record_key='pb25-v25' AND archived_at IS NULL ORDER BY id");
                 $q->execute();
-                if((int)$q->fetchColumn()!==1) $missing[]=$key.':memo';
+                $memoRows=$q->fetchAll(PDO::FETCH_ASSOC);
+                if(count($memoRows)!==1) {
+                    $missing[]=$key.':active_memo';
+                    continue;
+                }
+                $memoData=json_decode((string)$memoRows[0]['payload'],true,512,JSON_THROW_ON_ERROR);
+                if(($memoData['source_sha256']??'')!==$manifest['source_sha256']
+                    ||($memoData['source_key']??'')!==$key
+                    ||($memoData['source_snapshot_date']??'')!==$manifest['source_snapshot_date']) {
+                    $missing[]=$key.':memo_mismatch';
+                }
                 continue;
             }
             $pid=(int)($entry['project_id']??0);
