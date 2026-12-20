@@ -121,6 +121,13 @@ try {
     verify(is_string($router) && strpos($router, 'OfficeProductionRuntime::allowedMethods($path)') !== false
         && strpos($router, '$methods = OfficeProductionRuntime::allowedMethods($path);') < strpos($router, 'require $handler;'),
         'Router checks method policy before dispatch');
+    $authenticator = file_get_contents(__DIR__.'/../src/Intake/WebsiteOfficeOperatorAuthenticator.php');
+    verify(is_string($authenticator)
+        && str_contains($authenticator, 'DUMMY_PASSWORD_HASH')
+        && str_contains($authenticator, '$verified=password_verify($password,$stored);')
+        && strpos($authenticator, '$verified=password_verify') < strpos($authenticator, 'if(!is_array($account)||!$verified)'),
+        'Unknown and known login attempts perform the same password verification');
+
     $recovery = file_get_contents(__DIR__.'/../public/office-password-reset.php');
     verify(is_string($recovery)
         && str_contains($recovery,'OFFICE_PRODUCTION_RECOVERY_QUEUE_VERIFIED')

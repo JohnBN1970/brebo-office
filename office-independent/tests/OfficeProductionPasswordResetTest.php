@@ -261,10 +261,17 @@ check($queue->enqueue('fixture@example.invalid') &&
     'Live duplicate does not extend expiry');
 check($worker->processOne()==='DELIVERED' && count($sent)===3, 'Live duplicate still delivered exactly once');
 
-// Cap the disposable queue without any account lookup; test cleanup is fixture only.
-$insert = $db->prepare('INSERT INTO office_production_recovery_requests VALUES (?,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 10 MINUTE))');
-for ($i=0;$i<512;$i++) $insert->execute([hash('sha256','synthetic-capacity-'.$i)]);
-check(!$queue->enqueue('fixture@example.invalid'), 'Bounded queue rejects excess work');
+// Anonymous work cannot consume the 128 slots reserved for verified operators.
+$insert = $db->prepare(
+    'INSERT INTO office_production_recovery_requests
+        (address_hash,verified_address,requested_at,expires_at)
+     VALUES (?,0,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 10 MINUTE))'
+);
+for ($i=0;$i<384;$i++) $insert->execute([hash('sha256','synthetic-capacity-'.$i)]);
+check(!$queue->enqueue('another-unknown@example.invalid'), 'Unverified recovery pool is bounded');
+check($queue->enqueue('fixture@example.invalid'), 'Verified operator retains reserved recovery capacity');
+check((int)$db->query('SELECT COUNT(*) FROM office_production_recovery_requests WHERE verified_address=1')->fetchColumn()===1,
+    'Reserved admission remains generic but is classified atomically');
 $db->exec('DELETE FROM office_production_recovery_requests');
 echo "PRODUCTION_RECOVERY_QUEUE_FIXTURE_PASS\n";
 

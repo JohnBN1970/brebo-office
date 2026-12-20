@@ -15,6 +15,7 @@ final class OfficeProductionRecoveryQueue
 {
     private const LOCK = 'office_prod_recovery_queue_v1';
     private const MAX_PENDING = 512;
+    private const MAX_UNVERIFIED_PENDING = 384; // reserve 128 slots for verified operators
 
     public function __construct(private readonly PDO $db)
     {
@@ -32,26 +33,42 @@ final class OfficeProductionRecoveryQueue
             return false;
         }
         $digest = hash('sha256', $email);
-        // Serialize the small bounded queue's capacity check and insert.
-        // Admission never queries the account/recovery-address tables.
+        // Resolve every valid address through the same indexed lookup. Both
+        // classes remain queued and receive the same generic HTTP response;
+        // the flag exists only to reserve capacity for verified operators.
+        $verifiedQuery = $this->db->prepare(
+            'SELECT 1 FROM office_operator_recovery_addresses
+             WHERE email=? AND verified_at IS NOT NULL LIMIT 1'
+        );
+        $verifiedQuery->execute([$email]);
+        $verified = $verifiedQuery->fetchColumn() !== false;
+        $verifiedQuery->closeCursor();
+
+        // Serialize cleanup, both capacity counts and insert.
         if ((int)$this->db->query("SELECT GET_LOCK('".self::LOCK."',1)")->fetchColumn() !== 1) {
             return false;
         }
         try {
-            // Remove expired jobs under the same admission lock, before
-            // capacity and deduplication. A fresh request must not be silently
-            // absorbed into an expired duplicate while the worker is delayed.
             $this->db->exec('DELETE FROM office_production_recovery_requests WHERE expires_at<=UTC_TIMESTAMP()');
-            if ((int)$this->db->query('SELECT COUNT(*) FROM office_production_recovery_requests')->fetchColumn() >= self::MAX_PENDING) {
+            $counts = $this->db->query(
+                'SELECT COUNT(*) AS total,
+                        COALESCE(SUM(verified_address=0),0) AS unverified
+                 FROM office_production_recovery_requests'
+            )->fetch(PDO::FETCH_ASSOC);
+            $total = (int)($counts['total'] ?? self::MAX_PENDING);
+            $unverified = (int)($counts['unverified'] ?? self::MAX_UNVERIFIED_PENDING);
+            if ($total >= self::MAX_PENDING || (!$verified && $unverified >= self::MAX_UNVERIFIED_PENDING)) {
                 return false;
             }
             $q = $this->db->prepare(
                 'INSERT INTO office_production_recovery_requests
-                    (address_hash,requested_at,expires_at)
-                 VALUES (?,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(), INTERVAL 10 MINUTE))
-                 ON DUPLICATE KEY UPDATE address_hash=address_hash'
+                    (address_hash,verified_address,requested_at,expires_at)
+                 VALUES (?,?,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(), INTERVAL 10 MINUTE))
+                 ON DUPLICATE KEY UPDATE
+                    verified_address=GREATEST(verified_address,VALUES(verified_address)),
+                    address_hash=address_hash'
             );
-            $q->execute([$digest]);
+            $q->execute([$digest, $verified ? 1 : 0]);
             return true;
         } finally {
             $this->db->query("SELECT RELEASE_LOCK('".self::LOCK."')")->closeCursor();
