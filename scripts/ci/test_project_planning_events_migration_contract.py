@@ -20,5 +20,8 @@ for marker in required:
     assert marker in source, f"Missing migration guard: {marker}"
 for forbidden in ["production", "office_projects SET", "office_crm_relations SET", "office_crm_opportunities SET"]:
     assert forbidden not in source, f"Unexpected write scope: {forbidden}"
+# A previous release lookup must not survive a concurrent symlink switch.
+for blocker in ("RELEASE_CHANGED_DURING_OPERATION", "RELEASE_CHANGED_BEFORE_DDL"):
+    assert "clearstatcache(true);\n        if (realpath($root.'/current') !== $release) planningEventsDeny('" + blocker + "');" in source
 assert "OFFICE_PROJECT_PLANNING_ENABLED" not in source
 print("OFFICE_TEST_PROJECT_PLANNING_EVENTS_MIGRATION_CONTRACT=PASS")

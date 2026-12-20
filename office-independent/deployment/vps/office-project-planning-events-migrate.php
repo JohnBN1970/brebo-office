@@ -224,6 +224,7 @@ try {
         planningEventsDeny('MIGRATION_LOCK_UNAVAILABLE');
     }
     try {
+        clearstatcache(true);
         if (realpath($root.'/current') !== $release) planningEventsDeny('RELEASE_CHANGED_DURING_OPERATION');
         $recheck = $db->query(
             "SELECT COUNT(*) FROM information_schema.TABLES
@@ -273,6 +274,7 @@ try {
             @unlink($temporary);
         }
 
+        clearstatcache(true);
         if (realpath($root.'/current') !== $release) planningEventsDeny('RELEASE_CHANGED_BEFORE_DDL');
         $db->exec($ddl);
         $verifyTable($db);
