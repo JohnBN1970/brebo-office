@@ -73,6 +73,87 @@ final class OfficeMailFreshSchema
         return $count===0 ? 'FRESH' : ($count===count(self::TABLES) ? 'EXISTING_REQUIRES_VERIFY' : 'PARTIAL_BLOCKED');
     }
 
+    /**
+     * Read-only verification of the eight inbound core tables after installation.
+     * This is not a production release/permission/transport check. Extra fields
+     * used by optional modules are allowed; core shape drift is blocked.
+     */
+    public static function verifyExistingCore(PDO $db): string
+    {
+        if (self::preflight($db)!=='EXISTING_REQUIRES_VERIFY') return 'CORE_SCHEMA_NOT_COMPLETE';
+        $names=implode(',',array_fill(0,count(self::TABLES),'?'));
+        $read=static function(string $sql) use ($db):array {
+            $q=$db->prepare($sql);
+            $q->execute(self::TABLES);
+            return $q->fetchAll(PDO::FETCH_ASSOC);
+        };
+        $tables=$read("SELECT TABLE_NAME AS table_name,TABLE_TYPE AS table_type,ENGINE AS engine
+            FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($names)");
+        if(count($tables)!==count(self::TABLES)) return 'CORE_SCHEMA_NOT_COMPLETE';
+        foreach($tables as $table) {
+            if($table['table_type']!=='BASE TABLE'||strtolower((string)$table['engine'])!=='innodb')
+                return 'CORE_TABLE_TYPE_MISMATCH';
+        }
+        $columns=[];
+        foreach($read("SELECT TABLE_NAME AS table_name,COLUMN_NAME AS column_name,DATA_TYPE AS data_type,
+            COLUMN_TYPE AS column_type,IS_NULLABLE AS nullable,CHARACTER_MAXIMUM_LENGTH AS char_length,
+            COLUMN_DEFAULT AS default_value,CHARACTER_SET_NAME AS charset,COLLATION_NAME AS collation
+            FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($names)") as $row)
+            $columns[$row['table_name']][$row['column_name']]=$row;
+        $indexes=[];
+        foreach($read("SELECT TABLE_NAME AS table_name,INDEX_NAME AS index_name,COLUMN_NAME AS column_name,
+            NON_UNIQUE AS non_unique,SUB_PART AS sub_part
+            FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($names)
+            ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX") as $row) {
+            if((int)$row['non_unique']===0)
+                $indexes[$row['table_name']][$row['index_name']][]=$row['sub_part']===null?$row['column_name']:null;
+        }
+        $foreign=[];
+        foreach($read("SELECT TABLE_NAME AS table_name,COLUMN_NAME AS column_name,
+            REFERENCED_TABLE_NAME AS target_table,REFERENCED_COLUMN_NAME AS target_column,
+            REFERENCED_TABLE_SCHEMA AS target_schema,DATABASE() AS source_schema
+            FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE()
+                AND REFERENCED_TABLE_NAME IS NOT NULL AND TABLE_NAME IN ($names)") as $row) {
+            if($row['target_schema']===$row['source_schema'])
+                $foreign[$row['table_name']][$row['column_name']][]=$row['target_table'].'.'.$row['target_column'];
+        }
+        foreach(self::statements() as $i=>$sql) {
+            $table=self::TABLES[$i];
+            // The input is the checksum-pinned canonical plan, not caller SQL.
+            foreach(explode("\n",$sql) as $line) {
+                if(preg_match('/^  ([a-z_][a-z0-9_]*) (BIGINT|VARCHAR|CHAR|TINYINT|DATETIME|MEDIUMTEXT|ENUM)(?=\(| |,|$)(.*)$/D',$line,$m)) {
+                    $actual=$columns[$table][$m[1]]??null;
+                    if(!is_array($actual)||$actual['data_type']!==strtolower($m[2])
+                        ||$actual['nullable']!==(str_contains($m[3],'NOT NULL')?'NO':'YES'))
+                        return 'CORE_COLUMN_MISMATCH';
+                    if(in_array($m[2],['VARCHAR','CHAR'],true)) {
+                        if(!preg_match('/^\((\d+)\)/',$m[3],$length)
+                            ||(int)$actual['char_length']!==(int)$length[1]) return 'CORE_COLUMN_MISMATCH';
+                    }
+                    if($m[2]==='BIGINT' && (str_contains($m[3],'UNSIGNED')!==str_contains($actual['column_type'],'unsigned')))
+                        return 'CORE_COLUMN_MISMATCH';
+                    if($m[2]==='ENUM' && (!preg_match('/^\(([^)]+)\)/',$m[3],$values)
+                        ||$actual['column_type']!=='enum('.$values[1].')')) return 'CORE_COLUMN_MISMATCH';
+                    if(str_contains($m[3],'CHARACTER SET ascii') &&
+                        ($actual['charset']!=='ascii'||$actual['collation']!=='ascii_bin')) return 'CORE_COLUMN_MISMATCH';
+                }
+                if(preg_match('/^  (PRIMARY KEY|UNIQUE KEY [a-z0-9_]+) \(([^)]+)\)/D',$line,$m)) {
+                    $expected=array_map('trim',explode(',',$m[2]));
+                    $key=$m[1]==='PRIMARY KEY'?'PRIMARY':substr($m[1],strlen('UNIQUE KEY '));
+                    if(($indexes[$table][$key]??null)!==$expected) return 'CORE_UNIQUE_KEY_MISMATCH';
+                }
+            }
+            if(preg_match_all('/FOREIGN KEY \(([a-z0-9_]+)\)\s+REFERENCES ([a-z0-9_]+) \(([a-z0-9_]+)\)/',$sql,$matches,PREG_SET_ORDER)) {
+                foreach($matches as $m) {
+                    if(($foreign[$table][$m[1]]??null)!==[$m[2].'.'.$m[3]]) return 'CORE_FOREIGN_KEY_MISMATCH';
+                }
+            }
+        }
+        if((string)($columns['office_mail_mailboxes']['active']['default_value']??'')!=='0')
+            return 'CORE_ACTIVATION_DEFAULT_MISMATCH';
+        return 'CORE_SCHEMA_VERIFIED';
+    }
+
     /** Stable content checksum for release review, independent of DB state. */
     public static function checksum(): string
     {
