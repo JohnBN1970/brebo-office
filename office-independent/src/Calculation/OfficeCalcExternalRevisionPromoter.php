@@ -8,6 +8,7 @@ use PDO;
 use Throwable;
 
 require_once __DIR__.'/OfficeCalcVersionSelection.php';
+require_once __DIR__.'/OfficeCalcExternalRevisionPlan.php';
 require_once __DIR__.'/OfficeCalcExternalImportPreflight.php';
 require_once __DIR__.'/OfficeCalcDraftCollaboration.php';
 require_once __DIR__.'/OfficeCalcCrmDraftAccess.php';
@@ -286,9 +287,20 @@ final class OfficeCalcExternalRevisionPromoter
                 &&($review['reviewed_by']??null)===$actor&&($review['source_retained']??null)===true
                 &&($review['identity_confirmed']??null)===true
                 &&($review['source_manifest_sha256']??null)===$source['source_manifest_sha256']
-                &&($review['revision']['modified_at_utc']??null)===$source['modified_at_utc']
-                &&($review['revision']['modified_origin']??null)===$source['modified_origin'],
+                &&is_array($review['revision']??null),
                 'De oorspronkelijke, hashgebonden bronreview is niet beschikbaar.');
+            // The archive retains the exact original UTC notation; the source
+            // registry stores the canonical six-decimal representation. Reuse
+            // the same strict chronology parser rather than compare raw text or
+            // accept a tolerance, changed timestamp, origin or source identity.
+            $chronology=OfficeCalcExternalRevisionPlan::plan($native,[],[$review['revision']]);
+            $revision=$chronology['proposals'][0]??null;
+            $this->require($chronology['status']==='chronology_proposed'
+                &&count($chronology['proposals'])===1&&is_array($revision)
+                &&$revision['source_sha256']===$source['source_sha256']
+                &&$revision['modified_at_utc']===$source['modified_at_utc']
+                &&$revision['modified_origin']===$source['modified_origin'],
+                'De oorspronkelijke bronrevisiedatum of bronidentiteit wijkt af.');
             $dealRevision=$review['deal_revision']??(int)$identity['crm_revision'];
             $this->require(is_int($dealRevision)&&$dealRevision>0,
                 'De oorspronkelijke Deal-revisie van de bronupload ontbreekt.');
