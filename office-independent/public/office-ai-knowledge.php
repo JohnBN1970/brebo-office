@@ -50,6 +50,47 @@ try {
     $store=new OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
     $secret=getenv('OFFICE_CL204_CSRF_SECRET');
     $withdrawError='';$retryReason='';$revisionError='';$retryFields=[];$actualsPanel='';
+    $normPanel='';
+    if($project!==''&&$domain==='calculation'){
+        require_once $src.'Calculation/OfficeCalcKnowledgeNorm.php';
+        $canCreateNorm=$id===''&&is_string($secret)&&strlen($secret)>=32&&$access($actor,'project',$project,'create');
+        if($method==='POST'&&($_POST['action']??null)==='create_calc_norm_draft'){
+            if(!$canCreateNorm||!is_string($_POST['csrf']??null)
+                ||!hash_equals(\Brebo\Office\Calculation\OfficeCalcKnowledgeNorm::createToken($operator->sessionId,$secret,$project),$_POST['csrf'])
+                ||($_POST['norm_confirm']??null)!=='yes'){
+                http_response_code(403);exit('Kennisnormconcept niet toegestaan.');
+            }
+            $title=$_POST['norm_title']??null;$evidence=$_POST['norm_evidence']??null;
+            if(!is_string($title)||trim($title)===''||strlen($title)>255||!is_string($evidence)||trim($evidence)===''||strlen($evidence)>1000){
+                http_response_code(400);exit('Vul de normomschrijving en een controleerbare bronverwijzing in.');
+            }
+            try{
+                $content=\Brebo\Office\Calculation\OfficeCalcKnowledgeNorm::content([
+                    'cost_type'=>$_POST['norm_cost_type']??null,'basis_unit'=>$_POST['norm_basis_unit']??null,
+                    'unit'=>$_POST['norm_unit']??null,'factor'=>$_POST['norm_factor']??null
+                ]);
+                $newId=$store->create($actor,'project',$project,'calculation',trim($title),$content,trim($evidence));
+            }catch(DomainException $error){http_response_code(400);exit('Controleer de norm, meetbasis en verbruikseenheid.');}
+            header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'domain'=>'calculation','knowledge_id'=>$newId]),true,303);exit;
+        }
+        if($method==='GET'){
+            $escapeNorm=static fn(string $v):string=>htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+            if($canCreateNorm){
+                $normCsrf=\Brebo\Office\Calculation\OfficeCalcKnowledgeNorm::createToken($operator->sessionId,$secret,$project);
+                $units='<option value="">Kies eenheid</option>';
+                foreach(['st','m','m2','m²','m3','m³','kg','uur','dag','l','set'] as $unit)$units.='<option value="'.$escapeNorm($unit).'">'.$escapeNorm($unit).'</option>';
+                $normPanel='<details><summary>Calculatienorm als kennisconcept vastleggen</summary><p>Leg uitsluitend een onderbouwde verbruiksfactor of arbeidsnorm per bronmeeteenheid vast. Dit is nog geen goedgekeurde norm en bevat geen prijs.</p><form method="post" class="office-dossier-form"><input type="hidden" name="action" value="create_calc_norm_draft"><input type="hidden" name="csrf" value="'.$escapeNorm($normCsrf).'"><label>Omschrijving<input name="norm_title" maxlength="255" required></label><label>Controleerbare bron en revisie<input name="norm_evidence" maxlength="1000" required></label><label>Kostensoort<select name="norm_cost_type"><option value="labor">Arbeid</option><option value="material">Materiaal</option></select></label><label>Bronmeeteenheid<select name="norm_basis_unit" required>'.$units.'</select></label><label>Verbruikseenheid (arbeid: uur)<select name="norm_unit" required>'.$units.'</select></label><label>Factor per bronmeeteenheid<input name="norm_factor" inputmode="decimal" maxlength="13" required></label><label><input type="checkbox" name="norm_confirm" value="yes" required> Ik geef deze onderbouwde invoer ter beoordeling vrij, niet als direct uitvoerbare norm.</label><button type="submit">Opslaan als kennisconcept</button></form></details>';
+            }
+            if($id!==''){
+                try{
+                    $row=$store->approvedSelected($actor,'project',$project,'calculation',[$id])[0];
+                    $reference=\Brebo\Office\Calculation\OfficeCalcKnowledgeNorm::reference($project,$row);
+                    $norm=\Brebo\Office\Calculation\OfficeCalcKnowledgeNorm::parse($row['content']);
+                    $normPanel='<section><h2>Goedgekeurde calculatienorm</h2><p>'.$escapeNorm($norm['factor'].' '.$norm['unit'].' per '.$norm['basis_unit']).' · revisie '.$escapeNorm((string)$row['revision']).'</p><label>Exacte normreferentie voor het recept<input readonly value="'.$escapeNorm($reference).'"></label><p>Kopieer de referentie in Normbron / aanname op de receptregel; kies Bronhoeveelheid, dezelfde factor en eenheid en een actuele catalogusprijs of arbeidstarief. Wijzigingen in deze kennisbron vereisen opnieuw selecteren.</p></section>';
+                }catch(DomainException|RuntimeException){/* Ordinary knowledge or unapproved item is not a usable norm. */}
+            }
+        }
+    }
     $actualsRequested=($_GET['actuals']??null)==='1';
     if($actualsRequested&&$project!==''&&$domain==='calculation'&&$id===''){
         require_once $src.'WorkingBudget/ProjectActualsKnowledge.php';
@@ -163,6 +204,7 @@ try {
     echo '</select></label><button type="submit">Kennis openen</button></form>';
     if($project!==''){
         echo $actualsPanel;
+        echo $normPanel;
         echo OfficeAiKnowledgeView::render($rows,$domain,$project,$status,true);
         if(!$rows)echo '<p>Geen kennisregels op deze pagina.</p>';
         $pageQuery=['project_id'=>$project,'domain'=>$domain,'status'=>$status];
