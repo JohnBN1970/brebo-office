@@ -47,6 +47,27 @@ final class OfficeCalcApprovedReferenceReader
             && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled';
     }
 
+    /** A project membership permits only its exact accepted, issued and hash-bound source. */
+    private function acceptedProjectSource(): string
+    {
+        $revision=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+            ? "(t.accepted_revision COLLATE BINARY = ('quotation-' || b.quotation_id || '-v' || b.quotation_version || '-' || b.cost_sha256))"
+            : "(BINARY t.accepted_revision = BINARY CONCAT('quotation-',b.quotation_id,'-v',b.quotation_version,'-',b.cost_sha256))";
+        $basis='';
+        $multi=getenv('OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED')==='enabled';
+        $basisVerified=getenv('OFFICE_DEAL_ACCEPTED_QUOTATION_BASIS_SCHEMA_VERIFIED')==='enabled';
+        if($multi&&!$basisVerified)return '0=1';
+        if($basisVerified){
+            $basis=' AND EXISTS (SELECT 1 FROM office_deal_accepted_quotation_basis ab
+                WHERE ab.transfer_id=t.id AND ab.quotation_id=b.quotation_id AND ab.quotation_version=b.quotation_version
+                    AND ab.calculation_id=d.calculation_id AND ab.calculation_version=b.calculation_version)';
+        }
+        return 'n.quotation_id IS NOT NULL AND n.calculation_version=b.calculation_version AND s.calculation_id=d.calculation_id
+            AND EXISTS (SELECT 1 FROM office_calc_crm_acceptance_transfers t
+                WHERE t.office_project_id=d.project_id AND t.crm_opportunity_id=d.opportunity_id AND t.calculation_id=d.calculation_id
+                    AND '.$revision.$basis.')';
+    }
+
     /** SQL filters permissions before even a source title enters the selection list. */
     private function sourceQuery(int $actor, int $draft): array
     {
@@ -55,8 +76,7 @@ final class OfficeCalcApprovedReferenceReader
         $parameters = [$actor,$draft,$actor,$actor];
         if (self::projectsAvailable()) {
             $acl .= ' OR (d.project_id IS NOT NULL AND (c.office_project_id IS NULL OR c.office_project_id=d.project_id)
-                AND EXISTS (SELECT 1 FROM office_calc_crm_acceptance_transfers t
-                    WHERE t.office_project_id=d.project_id AND t.crm_opportunity_id=d.opportunity_id AND t.calculation_id=d.calculation_id)
+                AND ('.$this->acceptedProjectSource().')
                 AND EXISTS (SELECT 1 FROM office_projects p JOIN office_project_memberships m ON m.project_id=p.id
                     WHERE p.id=d.project_id AND m.operator_id=? AND m.permission IN (\'read\',\'manage\')))';
             $parameters[]=$actor;
@@ -79,13 +99,46 @@ final class OfficeCalcApprovedReferenceReader
         return [$sql,$parameters];
     }
 
+    /** Project-scoped source query for maintenance knowledge; no target draft or CRM edit permission is required. */
+    private function projectSourceQuery(int $actor,int $project):array
+    {
+        if(!self::available()||!self::projectsAvailable()||!(new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db))->canRead($actor,$project))
+            throw new DomainException('Goedgekeurde calculatiebronnen zijn niet toegankelijk voor dit project.');
+        $sql=' FROM office_quotation_budget_bindings b
+            JOIN office_quotation_versions v ON v.quotation_id=b.quotation_id AND v.version=b.quotation_version
+            JOIN office_quotations q ON q.id=b.quotation_id AND q.opportunity_id=b.opportunity_id
+            JOIN office_calc_crm_drafts d ON d.id=b.draft_id AND d.opportunity_id=b.opportunity_id
+            JOIN office_crm_opportunities o ON o.id=d.opportunity_id
+            JOIN calculations c ON c.office_calculation_id=d.calculation_id
+            JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.version_no=b.calculation_version
+            JOIN office_operator_accounts a ON a.id=? AND a.active=1
+            LEFT JOIN office_order_quotation_numbers n ON n.quotation_id=v.quotation_id AND n.quotation_version=v.version
+            LEFT JOIN office_order_number_series s ON s.id=n.series_id
+            WHERE d.project_id=? AND (c.office_project_id IS NULL OR c.office_project_id=d.project_id)
+                AND ('.$this->acceptedProjectSource().')
+                AND EXISTS (SELECT 1 FROM office_projects p JOIN office_project_memberships m ON m.project_id=p.id
+                    WHERE p.id=d.project_id AND m.operator_id=? AND m.permission IN (\'read\',\'manage\'))
+                AND ((q.version=v.version AND q.status IN (\'approved\',\'sent\',\'accepted\')
+                    AND q.approved_by IS NOT NULL AND q.approved_at IS NOT NULL
+                    AND q.approved_by<>q.created_by AND q.approved_by<>v.created_by)
+                    OR n.quotation_id IS NOT NULL)';
+        return [$sql,[$actor,$project,$actor]];
+    }
+
+    private function assertProjectRead(int $actor,int $project):void
+    {
+        if($actor<1||$project<1||!self::available()||!self::projectsAvailable()
+            ||!(new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db))->canRead($actor,$project))
+            throw new DomainException('Goedgekeurde calculatiebronnen zijn niet toegankelijk voor dit project.');
+    }
+
     private const COLUMNS = 'b.quotation_id,b.quotation_version,b.opportunity_id,b.draft_id,b.calculation_version,b.cost_json,b.cost_sha256,
         v.snapshot_json,v.snapshot_sha256,v.created_by AS version_creator,q.created_by AS quotation_creator,
         q.version AS current_version,q.status AS current_status,q.approved_by,q.approved_at,
         q.calculation_id AS header_calculation,q.calculation_version AS header_calculation_version,
         d.project_id,d.calculation_id AS office_calculation_id,c.id AS native_id,cv.id AS native_version_id,
         n.series_id,n.offer_revision,n.calculation_version AS registered_calculation_version,n.snapshot_sha256 AS registered_sha256,
-        s.calculation_id AS registered_calculation_id';
+        s.calculation_id AS registered_calculation_id,o.currency AS opportunity_currency';
 
     public function options(int $draft, int $actor, callable $rights, int $page=1, string $search=''): array
     {
@@ -189,6 +242,90 @@ final class OfficeCalcApprovedReferenceReader
             'evidence'=>$event===null?'Bestaande bronregels komen exact overeen met de vastgelegde offertebron.':'Vastgelegde calculatieregistratie #'.$event['id'].' komt exact overeen met de offertebron.',
             'source_hash'=>$cost['source_hash'],'snapshot_sha256'=>$row['snapshot_sha256'],'currency'=>$snapshot['currency']]];
         return $point;
+    }
+
+    /** Search exact approved/issued quotation versions already transferred to this project. */
+    public function projectOptions(int $project,int $actor,int $page=1,string $search=''):array
+    {
+        $this->assertProjectRead($actor,$project);
+        if($page<1||$page>100000||mb_strlen($search)>120)throw new DomainException('Ongeldige projectbronselectie.');
+        [$sql,$parameters]=$this->projectSourceQuery($actor,$project);$search=trim($search);
+        if($search!==''){
+            $sql.=' AND (o.title LIKE ? ESCAPE \'!\' OR q.title LIKE ? ESCAPE \'!\' OR b.quotation_id=? OR (n.series_id=? AND n.offer_revision=?))';
+            $term='%'.str_replace(['!','%','_'],['!!','!%','!_'],$search).'%';
+            $number=preg_match('/^O-([0-9]{6,18})-([0-9]{2,9})$/D',$search,$match)===1;
+            array_push($parameters,$term,$term,ctype_digit($search)?$search:'0',$number?(int)$match[1]:0,$number?(int)$match[2]:0);
+        }
+        $q=$this->db->prepare('SELECT COUNT(*)'.$sql);$q->execute($parameters);
+        $count=(int)$q->fetchColumn();$pages=max(1,(int)ceil($count/self::PAGE_SIZE));$page=min($page,$pages);
+        $q=$this->db->prepare('SELECT '.self::COLUMNS.$sql.' ORDER BY b.quotation_id DESC,b.quotation_version DESC LIMIT '.self::PAGE_SIZE.' OFFSET '.(($page-1)*self::PAGE_SIZE));
+        $q->execute($parameters);$options=[];
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+            $option=$this->option($row);
+            try{
+                [$snapshot,$cost]=$this->verifyBinding($row);
+                $option['label'].=' · '.(string)($snapshot['title']??'');
+                $option['unavailable']=!is_string($cost['source_hash']??null)||!preg_match('/^[a-f0-9]{64}$/D',$cost['source_hash']);
+                if($option['unavailable'])$option['label'].=' · historische bronhash ontbreekt';
+            }catch(DomainException){
+                $option['unavailable']=true;$option['label'].=' · broncontrole niet geslaagd';
+            }
+            $options[]=$option;
+        }
+        return ['options'=>$options,'page'=>$page,'pages'=>$pages,'count'=>$count,'search'=>$search];
+    }
+
+    /** Read an exact project-approved quotation source without requiring a target calculation draft. */
+    public function readForProject(int $project,int $actor,string $selector):array
+    {
+        $this->assertProjectRead($actor,$project);
+        if(!preg_match('/^approved:([1-9][0-9]{0,17}):([1-9][0-9]{0,8})$/D',$selector,$match))
+            throw new DomainException('Kies een geldige goedgekeurde projectreferentie.');
+        $owned=!$this->db->inTransaction();
+        if($owned)$this->db->beginTransaction();
+        try{
+            [$sql,$parameters]=$this->projectSourceQuery($actor,$project);
+            $q=$this->db->prepare('SELECT '.self::COLUMNS.$sql.' AND b.quotation_id=? AND b.quotation_version=?');
+            $q->execute([...$parameters,$match[1],$match[2]]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            if(count($rows)!==1)throw new DomainException('Deze offerteversie is niet toegankelijk binnen dit project.');
+            $row=$rows[0];[$snapshot,$cost]=$this->verifyBinding($row);
+            if(!is_string($cost['source_hash']??null)||!preg_match('/^[a-f0-9]{64}$/D',$cost['source_hash']))
+                throw new DomainException('Deze offerte bevat geen controleerbare bronhash voor hoeveelheden, normen en prijzen.');
+            if(!is_string($snapshot['currency']??null)||!preg_match('/^[A-Z]{3}$/D',$snapshot['currency'])
+                ||$snapshot['currency']!==$row['opportunity_currency'])
+                throw new DomainException('De valuta van de goedgekeurde offertebron is niet consistent.');
+            $direct=self::decimal($snapshot['direct_cost_ex_vat']??null);
+            [$lines,$event]=$this->sourceLines($row,$cost['source_hash'],$direct);
+            $sum='0.00000000';$expected=[];
+            foreach($lines as $line){
+                $projection=OfficeCalcLineRules::project($line);$sum=bcadd($sum,$projection['direct_total'],8);
+                if(!$projection['included']||bccomp($projection['effective_quantity'],'0',4)===0)continue;
+                foreach($projection['unit_costs'] as $kind=>$unit){
+                    if(bccomp($unit,'0',4)===0)continue;
+                    $expected[]=['line_id'=>(string)$line['id'].'-'.$kind,'quantity_decimal'=>$projection['effective_quantity'],
+                        'cost_type'=>$kind,'unit_cost_decimal'=>$unit,'description'=>(string)$line['description']];
+                }
+            }
+            if(bccomp($sum,$direct,8)!==0||$expected!==($cost['lines']??null))
+                throw new DomainException('De exacte bronregels en de vastgelegde kostengrondslag komen niet overeen.');
+            $point=$this->option($row);$point['label'].=' · '.(string)($snapshot['title']??'');
+            $point+=['state'=>['calculation'=>['id'=>(int)$row['native_id']],
+                'version'=>['id'=>(int)$row['native_version_id'],'calculation_id'=>(int)$row['native_id'],
+                    'version_no'=>(int)$row['calculation_version'],'direct_cost'=>$direct],
+                'lines'=>$lines],
+                'verified'=>true,'reference'=>[
+                    'draft_id'=>(int)$row['draft_id'],'opportunity_id'=>(int)$row['opportunity_id'],
+                    'quotation_id'=>(int)$row['quotation_id'],'quotation_version'=>(int)$row['quotation_version'],
+                    'project_id'=>(int)$row['project_id'],
+                    'approval'=>$row['series_id']!==null?'Eerder goedgekeurd; exacte offerteversie uitgegeven':'Goedgekeurde actuele offerteversie',
+                    'evidence'=>$event===null?'Bestaande bronregels komen exact overeen met de vastgelegde offertebron.':'Vastgelegde calculatieregistratie #'.$event['id'].' komt exact overeen met de offertebron.',
+                    'source_hash'=>$cost['source_hash'],'snapshot_sha256'=>$row['snapshot_sha256'],'currency'=>$snapshot['currency']]];
+            if($owned)$this->db->commit();
+            return $point;
+        }catch(\Throwable $error){
+            if($owned&&$this->db->inTransaction())$this->db->rollBack();
+            throw $error;
+        }
     }
 
     private function verifyBinding(array $row): array

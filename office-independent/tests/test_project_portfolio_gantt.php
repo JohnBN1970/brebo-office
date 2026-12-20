@@ -172,3 +172,58 @@ $pastProgressEndpoint=OfficeProjectPortfolioGantt::renderCompact([
 checkGantt(!str_contains($pastProgressEndpoint,'class="overall-actual-progress"'),
   'progress endpoint before visible window must not be redrawn across the visible fragment');
 echo "OVERALL_PLANNING_RENDER_TEST_OK\n";
+
+require_once dirname(__DIR__).'/src/Project/OfficeProjectPortfolioSourceSnapshot.php';
+use Brebo\Office\Project\OfficeProjectPortfolioSourceSnapshot as Snapshot;
+$sourceProject=['id'=>8,'code'=>'PB25-0001','title'=>'Bron <test>','status'=>'completed','critical_note'=>'Actueel niet als bronlabel'];
+$sourceMemo=['source_key'=>'PB25-0001','source_snapshot_date'=>Snapshot::DATE,'source_sha256'=>Snapshot::HASH,
+ 'source_system'=>'BREBO_Planbord_Compleet_Definitief-v25','import_classification'=>'FICTITIOUS_OFFICE_TEST_SOURCE_SNAPSHOT',
+ 'project_name'=>'Bron <test>','planned_start_date'=>'2026-01-01','planned_end_date'=>'2026-12-31',
+ 'source_actual_progress_percent'=>62.5,'source_plan_progress_percent'=>50.0,'source_status'=>'Op schema',
+ 'financials'=>['planboard_total_budget'=>'PRIVATE_FINANCIAL_VALUE']];
+$sourceProject['source_snapshot']=Snapshot::project($sourceProject,$sourceMemo);
+checkGantt($sourceProject['source_snapshot']['color']==='darkgreen','source comparator uses both original source percentages');
+checkGantt(!isset($sourceProject['source_snapshot']['financials']),'source projection excludes finances');
+$sourceWindow=OfficeProjectPortfolioGantt::window(['mode'=>'source','scope'=>'open','filter'=>'kritiek'],$today);
+checkGantt($sourceWindow['today']->format('Y-m-d')===Snapshot::DATE,'historic standline uses source date instead of current date');
+$sourceBoard=OfficeProjectPortfolioGantt::renderCompact([$sourceProject,['id'=>6,'title'=>'Niet uit bron','status'=>'active']],'/office-test',$sourceWindow);
+checkGantt(str_contains($sourceBoard,'Bronplanning v25 · stand per 24-11-2026')&&str_contains($sourceBoard,'geen vastgestelde basisplanning of actuele voortgang'),'source mode explicitly historical and unestablished');
+checkGantt(str_contains($sourceBoard,'class="overall-bar overall-darkgreen"')&&str_contains($sourceBoard,'62,5% werkelijk · 50,0% gepland (bron)'),'historical bar and progress percentages visible');
+checkGantt(str_contains($sourceBoard,'Bron &lt;test&gt;')&&!str_contains($sourceBoard,'Bron <test>')&&!str_contains($sourceBoard,'Niet uit bron')&&!str_contains($sourceBoard,'PRIVATE_FINANCIAL_VALUE'),'no unrelated project, unescaped title or finance disclosure');
+checkGantt(!str_contains($sourceBoard,'Projectbewaking:')&&!str_contains($sourceBoard,'Actueel niet als bronlabel'),'historical view never mixes current operating risk');
+checkGantt(!preg_match('/<style\b|\sstyle\s*=/i',$sourceBoard),'source mode uses existing CSS');
+checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['source_sha256'=>str_repeat('a',64)]))===null,'unverified workbook hash rejected');
+checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['source_key'=>'PB25-0002']))===null,'another project identity rejected');
+checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['project_name'=>'Other']))===null,'mismatched project title rejected');
+$withoutDates=$sourceProject;
+$withoutDates['source_snapshot']=Snapshot::project($sourceProject,array_replace($sourceMemo,['planned_start_date'=>null,'planned_end_date'=>null]));
+$noDatesBoard=OfficeProjectPortfolioGantt::renderCompact([$withoutDates],'/office-test',$sourceWindow);
+checkGantt(!str_contains($noDatesBoard,'class="overall-bar ')&&str_contains($noDatesBoard,'62,5% werkelijk')&&str_contains($noDatesBoard,'Bron onvolledig'),'missing dates never invented; source percent remains visible');
+checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['source_actual_progress_percent'=>40]))['color']==='purple','source behind is purple');
+checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['source_actual_progress_percent'=>50]))['color']==='green','source on track is green');
+checkGantt(Snapshot::project($sourceProject,array_replace($sourceMemo,['source_actual_progress_percent'=>101]))['color']==='gray','invalid progress remains unknown');
+$qbuild=['id'=>7,'code'=>'CRM-DIRECT-11','title'=>'Loevesteinlaan glas vervangen'];
+checkGantt(Snapshot::project($qbuild,array_replace($sourceMemo,['source_key'=>'PB25-0009','project_name'=>'Loevestein / Qbuild']))!==null,'existing project source memo included with explicit identity');
+checkGantt(Snapshot::project(array_replace($qbuild,['id'=>77]),array_replace($sourceMemo,['source_key'=>'PB25-0009','project_name'=>'Loevestein / Qbuild']))===null,'Qbuild reuse cannot point to another project');
+// Regression of the read-only projection using the same query on in-memory PDO.
+$db=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$db->exec('CREATE TABLE office_projectmanager_records (id INTEGER PRIMARY KEY,project_id INTEGER,record_type TEXT,record_key TEXT,archived_at TEXT,payload TEXT)');
+$insert=$db->prepare('INSERT INTO office_projectmanager_records(project_id,record_type,record_key,archived_at,payload) VALUES(?,?,?,?,?)');
+$insert->execute([8,'memo','pb25-v25',null,json_encode($sourceMemo)]);
+$insert->execute([7,'memo','pb25-v25',null,json_encode(array_replace($sourceMemo,['source_key'=>'PB25-0009','project_name'=>'Loevestein / Qbuild']))]);
+$insert->execute([8,'memo','pb25-v25','2026-12-01',json_encode($sourceMemo)]);
+$read=Snapshot::read($db,[$sourceProject]);
+checkGantt($read===[],'unverified synthetic memo never presented as imported history');
+checkGantt(!Snapshot::verified($sourceMemo),'source label alone is not import evidence');
+checkGantt(Snapshot::fingerprint(['b'=>[1.0,1.25,null],'a'=>'Test / é'])==='3435d58cff9a30514465aec69bd2dc9ad176a5133dac4d6db505cf2b776c5bd5','canonical source digest contract');
+checkGantt(Snapshot::fingerprint(['a'=>'Test / é','b'=>[1,1.25,null]])===Snapshot::fingerprint(['b'=>[1.0,1.25,null],'a'=>'Test / é']),'storage order and integer spelling independent');
+require_once dirname(__DIR__).'/src/Project/OfficeProjectmanagerRepository.php';
+$reservedRepo=new \Brebo\Office\Project\OfficeProjectmanagerRepository($db);
+foreach (['pb25-v25','PB25-V25'] as $reservedKey) {
+  try { $reservedRepo->save(8,1,'memo',$reservedKey,'Bron',$sourceMemo,0); checkGantt(false,'reserved historical key unexpectedly writable'); }
+  catch (DomainException $e) { checkGantt($e->getMessage()==='Historische bronregistratie is alleen-lezen.','generic writes to reserved historical record denied'); }
+}
+
+$insert->execute([8,'memo','pb25-v25',null,json_encode($sourceMemo)]);
+checkGantt(Snapshot::read($db,[$sourceProject])===[],'ambiguous active memo fails closed');
+echo "PLANBOARD_V25_SOURCE_VIEW_TEST_OK\n";

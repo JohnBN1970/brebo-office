@@ -1,8 +1,11 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../src/Calculation/OfficeCalcDraftComparison.php';
+require_once __DIR__.'/../src/Calculation/OfficeCalcApprovedRecipeLibrary.php';
+require_once __DIR__.'/../src/Maintenance/OfficeMaintenanceKnowledge.php';
+require_once __DIR__.'/../src/Maintenance/OfficeMaintenanceView.php';
 require_once __DIR__.'/../src/Quotation/OfficeCalculationQuotationDraft.php';
-use Brebo\Office\Calculation\{OfficeCalcApprovedReferenceReader,OfficeCalcDraftComparison,OfficeCalcDraftCollaboration};
+use Brebo\Office\Calculation\{OfficeCalcApprovedRecipeLibrary,OfficeCalcApprovedReferenceReader,OfficeCalcDraftComparison,OfficeCalcDraftCollaboration};
 use Brebo\Office\Quotation\OfficeCalculationQuotationDraft;
 use Brebo\Office\Crm\OfficeOrderNumbers;
 
@@ -22,14 +25,22 @@ foreach ([
     'office_quotation_budget_bindings(quotation_id INTEGER,quotation_version INTEGER,opportunity_id INTEGER,draft_id INTEGER,calculation_version INTEGER,cost_json TEXT,cost_sha256 TEXT,PRIMARY KEY(quotation_id,quotation_version))',
     'office_order_number_series(id INTEGER PRIMARY KEY,calculation_id INTEGER)',
     'office_order_quotation_numbers(quotation_id INTEGER,quotation_version INTEGER,series_id INTEGER,offer_revision INTEGER,calculation_version INTEGER,snapshot_sha256 TEXT,PRIMARY KEY(quotation_id,quotation_version))',
-    'office_projects(id INTEGER PRIMARY KEY)',
+    'office_projects(id INTEGER PRIMARY KEY,code TEXT,title TEXT)',
     'office_project_memberships(project_id INTEGER,operator_id INTEGER,permission TEXT)',
-    'office_calc_crm_acceptance_transfers(id INTEGER PRIMARY KEY,office_project_id INTEGER,crm_opportunity_id INTEGER,calculation_id INTEGER)',
+    'office_buildings(id INTEGER PRIMARY KEY,building_name TEXT,street_address TEXT,postal_code TEXT,city TEXT,active INTEGER)',
+    'office_project_buildings(project_id INTEGER,building_id INTEGER)',
+    'office_module_permissions(operator_id INTEGER,module TEXT,permission TEXT)',
+    'office_ai_knowledge_revisions(knowledge_id TEXT,revision INTEGER,scope_type TEXT,scope_id TEXT,domain_code TEXT,title TEXT,content TEXT,source_reference TEXT,content_sha256 TEXT,authored_by TEXT,authored_at TEXT,status TEXT DEFAULT \'draft\',approved_by TEXT,approved_at TEXT,PRIMARY KEY(knowledge_id,revision))',
+    'office_ai_knowledge_withdrawals(knowledge_id TEXT,revision INTEGER,actor_id TEXT,reason TEXT,withdrawn_at TEXT,withdrawn_by TEXT,withdrawal_reason TEXT,PRIMARY KEY(knowledge_id,revision))',
+    'office_calc_crm_acceptance_transfers(id INTEGER PRIMARY KEY,office_project_id INTEGER,crm_opportunity_id INTEGER UNIQUE,calculation_id INTEGER,accepted_revision TEXT NOT NULL)',
+    'office_deal_accepted_quotation_basis(transfer_id INTEGER PRIMARY KEY,quotation_id INTEGER,quotation_version INTEGER,calculation_id INTEGER,calculation_version INTEGER,accepted_sale_cents INTEGER,currency TEXT)',
 ] as $table) $db->exec('CREATE TABLE '.$table);
 foreach (['OFFICE_CALC_DRAFT_COLLABORATION_ENABLED','OFFICE_CALC_DRAFT_COLLABORATION_SCHEMA_VERIFIED','OFFICE_CALC_COMMERCIAL_SCHEMA_VERIFIED',
     'OFFICE_QUOTATIONS_SCHEMA_VERIFIED','OFFICE_CRM_ORDER_QUOTATION_SCHEMA_VERIFIED','OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED','OFFICE_CALC_CRM_SCHEMA_VERIFIED'] as $flag) putenv($flag.'=enabled');
 putenv('OFFICE_CALC_HEADINGS_SCHEMA_VERIFIED=disabled');
-$db->exec("INSERT INTO office_operator_accounts VALUES(7,'Target owner',1,1),(8,'Reference owner',1,1),(9,'Independent reviewer',1,1),(10,'Outsider',1,1),(11,'Inactive',0,1);
+putenv('OFFICE_TEST_AI_KNOWLEDGE_ENABLED=enabled');
+putenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED=enabled');
+$db->exec("INSERT INTO office_operator_accounts VALUES(7,'Target owner',1,1),(8,'Reference owner',1,1),(9,'Independent reviewer',1,1),(10,'Outsider',1,1),(11,'Inactive',0,1),(12,'MJOP author',1,0);
     INSERT INTO office_crm_opportunities VALUES(11,1,'proposal','open',1,NULL,'Actuele calculatie','EUR'),(12,1,'proposal','open',1,NULL,'Referentie <script>alert(1)</script>','EUR'),(13,1,'proposal','open',2,NULL,'Verborgen dossier','EUR'),(14,1,'proposal','open',1,NULL,'Gegund referentieproject','EUR');
     INSERT INTO office_calc_crm_drafts VALUES(1,11,1,NULL,7,101),(2,12,1,NULL,8,102),(3,13,1,NULL,10,103),(4,14,1,NULL,8,104);
     INSERT INTO office_calc_crm_draft_collaborators VALUES(2,7,8),(2,9,8),(3,9,10),(4,9,8);
@@ -74,11 +85,19 @@ foreach ([2=>8,3=>10,4=>8] as $source=>$owner) {
     OfficeCalculationQuotationDraft::approve($db,10+$source,$quotes[$source],1,9);
     $db->beginTransaction();OfficeOrderNumbers::reserveQuotation($db,$quotes[$source],1,10+$source);$db->commit();
 }
-$db->exec("INSERT INTO office_projects VALUES(901);INSERT INTO office_project_memberships VALUES(901,7,'read');
-    INSERT INTO office_calc_crm_acceptance_transfers VALUES(1,901,14,104);
+$db->exec("INSERT INTO office_projects VALUES(901,'P-901','Fictief project');INSERT INTO office_project_memberships VALUES(901,7,'read'),(901,12,'manage');
+    INSERT INTO office_buildings VALUES(1,'Fictief gebouw','','','',1);INSERT INTO office_project_buildings VALUES(901,1);
+    INSERT INTO office_module_permissions VALUES(12,'ai_knowledge','read'),(12,'ai_knowledge','create');
     UPDATE office_calc_crm_drafts SET project_id=901 WHERE id=4;
     UPDATE office_crm_opportunities SET stage='won',status='closed' WHERE id=14");
 $q2=$quotes[2];$q3=$quotes[3];$q4=$quotes[4];
+$acceptedHash=$db->query('SELECT cost_sha256 FROM office_quotation_budget_bindings WHERE quotation_id='.$q4.' AND quotation_version=1')->fetchColumn();
+$acceptedRevision='quotation-'.$q4.'-v1-'.$acceptedHash;
+$db->prepare('INSERT INTO office_calc_crm_acceptance_transfers VALUES(1,901,14,104,?)')->execute([$acceptedRevision]);
+$db->prepare("INSERT INTO office_deal_accepted_quotation_basis SELECT 1,id,version,calculation_id,calculation_version,amount_ex_vat_cents,currency FROM office_quotations WHERE id=?")->execute([$q4]);
+$db->prepare("UPDATE office_quotations SET status='accepted' WHERE id=?")->execute([$q4]);
+putenv('OFFICE_DEAL_ACCEPTED_QUOTATION_BASIS_SCHEMA_VERIFIED=enabled');
+
 $db->exec("UPDATE calculation_lines SET quantity='19',calc_labor_hours='23.75' WHERE id=702;
     UPDATE calculation_versions SET direct_cost='1501.00000000' WHERE id=602;
     UPDATE office_quotations SET status='draft',approved_by=NULL,approved_at=NULL WHERE id=$q2");
@@ -111,11 +130,198 @@ $filtered=$comparison->read(1,7,$rights,$reference,'current',1,1,'Verborgen doss
 $expect($filtered['references']['count']===0,'Search cannot reveal another operator\'s dossier');
 $project=$read('approved:'.$q4.':1');
 $expect($project['from']['reference']['project_id']===901&&str_starts_with($project['from']['reference']['evidence'],'Bestaande bronregels'),'Read project membership authorizes verified transferred source; unchanged rows prove exact source without inventing an audit');
+$projectReader=new OfficeCalcApprovedReferenceReader($db);
+$projectSources=$projectReader->projectOptions(901,7);
+$projectSelectors=array_column($projectSources['options'],'selector');
+$expect($projectSources['count']===1&&$projectSelectors===['approved:'.$q4.':1'],
+    'Project source list contains only exact approved quotations transferred to this project.');
+$projectPoint=$projectReader->readForProject(901,7,'approved:'.$q4.':1');
+$expect($projectPoint['verified']===true&&$projectPoint['reference']['project_id']===901
+    &&$projectPoint['reference']['currency']==='EUR'&&$projectPoint['reference']['source_hash']===$project['from']['reference']['source_hash'],
+    'Project-scoped read returns the same exact verified quotation source and immutable hash.');
+$projectLibrary=OfficeCalcApprovedRecipeLibrary::fromVerifiedReference($projectPoint);
+$expect($projectLibrary['unavailable_count']===0&&count($projectLibrary['recipes'])===1
+    &&$projectLibrary['recipes'][0]['name']==='FICTIEF herbruikbaar recept'
+    &&$projectLibrary['recipes'][0]['source_unit']==='st',
+    'Existing recipe parser reconstructs the approved source recipe without a target calculation draft.');
+$calcKnowledge=new \Brebo\Office\Maintenance\OfficeMaintenanceKnowledge($db);
+$calcRecipe=$projectLibrary['recipes'][0];
+$beforeQuote=$db->query('SELECT * FROM office_quotation_versions ORDER BY quotation_id,version')->fetchAll(PDO::FETCH_ASSOC);
+$calcEvidenceId=$calcKnowledge->createCalcRecipeEvidence(12,1,901,'construction','approved:'.$q4.':1','fixture',
+    $calcRecipe['recipe_snapshot_hash'],$calcRecipe['reference_source_hash']);
+$calcEvidenceRow=$db->query("SELECT status,content,source_reference,content_sha256 FROM office_ai_knowledge_revisions WHERE knowledge_id='".$calcEvidenceId."'")->fetch(PDO::FETCH_ASSOC);
+$calcEvidence=json_decode($calcEvidenceRow['content'],true,64,JSON_THROW_ON_ERROR);
+$expect($calcEvidenceRow['status']==='draft'&&$calcEvidence['schema']==='mjop_calc_recipe_evidence_v1'
+    &&$calcEvidence['source_type']==='approved_calc_recipe'&&$calcEvidence['project_id']===901
+    &&$calcEvidence['recipe_snapshot_sha256']===$calcRecipe['recipe_snapshot_hash']
+    &&$calcEvidence['quotation_source_sha256']===$calcRecipe['reference_source_hash']
+    &&!str_contains($calcEvidenceRow['content'],'historical_direct_cost')
+    &&!str_contains($calcEvidenceRow['content'],'unit_cost')
+    &&!str_contains($calcEvidenceRow['content'],'quantity'),
+    'MJOP stores only exact approved recipe norms/structure; historical quantities and prices are excluded.');
+$expect($beforeQuote===$db->query('SELECT * FROM office_quotation_versions ORDER BY quotation_id,version')->fetchAll(PDO::FETCH_ASSOC),
+    'Creating Calc knowledge evidence never mutates quotation snapshots.');
+$db->exec("UPDATE office_ai_knowledge_revisions SET status='approved',approved_by='9',approved_at='2026-12-19' WHERE knowledge_id='".$calcEvidenceId."'");
+$calcCatalogue=$calcKnowledge->catalogue(12,1,901,'construction');
+$calcCatalogueRows=array_values(array_filter($calcCatalogue,static fn(array $row):bool=>$row['id']===$calcEvidenceId));
+$expect(count($calcCatalogueRows)===1&&isset($calcCatalogueRows[0]['calc_recipe_evidence'])
+    &&!isset($calcCatalogueRows[0]['suggestion']),
+    'Approved Calc recipe evidence is visible as knowledge, never as an MJOP advice suggestion.');
+$calcKnowledgeToken=$calcEvidenceId.':1:'.hash('sha256',$calcEvidenceRow['content']);
+$calcWorkspace=$calcKnowledge->workspace(12,1,['knowledge_project'=>'901','knowledge_domain'=>'construction',
+    'calc_browse'=>'1','calc_reference'=>'approved:'.$q4.':1','calc_recipe'=>'fixture','knowledge_source'=>$calcKnowledgeToken]);
+$expect(($calcWorkspace['calc_reference_data']['selector']??null)==='approved:'.$q4.':1'
+    &&($calcWorkspace['calc_selected']['recipe']['instance_id']??null)==='fixture'
+    &&($calcWorkspace['selected']['id']??null)===$calcEvidenceId,
+    'MJOP workspace can browse, resolve and reopen exact approved Calc recipe evidence by knowledge revision/hash.');
+$calcWorkspaceJson=json_encode($calcWorkspace,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+$expect(str_contains($calcWorkspaceJson,'norm_source')&&!str_contains($calcWorkspaceJson,'historical_direct_cost')
+    &&!str_contains($calcWorkspaceJson,'unit_costs')&&!str_contains($calcWorkspaceJson,'effective_quantity'),
+    'MJOP workspace JSON exposes only norm structure, never historical Calc quantities or cost components.');
+
+$viewMethod=new ReflectionMethod(\Brebo\Office\Maintenance\OfficeMaintenanceView::class,'knowledgeWorkspace');
+$viewMethod->setAccessible(true);
+$viewHtml=$viewMethod->invoke(null,['knowledge_workspace'=>$calcWorkspace,'building'=>['id'=>1],
+    'scenario_id'=>'basis','revision'=>1,'csrf'=>'ci-csrf','tab'=>'inspection','scope'=>[],'edit'=>'']);
+$expect(str_contains($viewHtml,'Goedgekeurde calculatierecepten als kennisbron')
+    &&str_contains($viewHtml,'Calc-recept als kennisconcept opslaan')
+    &&str_contains($viewHtml,'Normbron')&&!str_contains($viewHtml,'historical_direct_cost')
+    &&!str_contains($viewHtml,'1264.00000000'),
+    'MJOP UI exposes approved Calc norm evidence but never historical quotation totals.');
+
+// Synthetic copies of the exact source on one project and shared title exercise real 25-row pagination.
+// The transaction is rolled back so the following source-revocation and quotation tests remain unchanged.
+$db->beginTransaction();
+try{
+    $originalQuote=$db->query('SELECT * FROM office_quotation_versions WHERE quotation_id='.$q4.' AND version=1')->fetch(PDO::FETCH_ASSOC);
+    $originalCost=$db->query('SELECT * FROM office_quotation_budget_bindings WHERE quotation_id='.$q4.' AND quotation_version=1')->fetch(PDO::FETCH_ASSOC);
+    for($i=1001;$i<=1025;$i++){
+        // Each candidate belongs to a distinct accepted deal/transfer, preserving the real unique Deal rule.
+        $db->prepare("INSERT INTO office_crm_opportunities SELECT ?,revision,stage,status,relation_id,contact_id,title,currency FROM office_crm_opportunities WHERE id=14")->execute([$i]);
+        $db->prepare("INSERT INTO office_calc_crm_drafts SELECT ?,?,crm_revision,project_id,created_by,? FROM office_calc_crm_drafts WHERE id=4")->execute([$i,$i,$i]);
+        $db->prepare("INSERT INTO calculations VALUES(?,901,?,'draft')")->execute([$i,$i]);
+        $db->prepare("INSERT INTO calculation_versions SELECT ?,?,version_no,status,direct_cost,general_cost_pct,risk_pct,profit_pct,commercial_adjustment,sales_price FROM calculation_versions WHERE id=604")->execute([$i,$i]);
+        $db->prepare("INSERT INTO office_quotations SELECT ?,relation_id,?,contact_id,?,calculation_version,quotation_type,title,'accepted',currency,version,created_by,amount_ex_vat_cents,updated_at,9,approved_at FROM office_quotations WHERE id=?")->execute([$i,$i,$i,$q4]);
+        $snapshot=json_decode($originalQuote['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
+        $snapshot['source']['deal_id']=$i;$snapshot['source']['draft_id']=$i;
+        $cost=json_decode($originalCost['cost_json'],true,64,JSON_THROW_ON_ERROR);
+        $cost['native_calculation_id']=$i;$cost['native_version_id']=$i;
+        $snapshotJson=json_encode($snapshot,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        $costJson=json_encode($cost,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        $snapshotHash=hash('sha256',$snapshotJson);$costHash=hash('sha256',$costJson);
+        $db->prepare('INSERT INTO office_quotation_versions VALUES(?,1,?,?,8)')->execute([$i,$snapshotJson,$snapshotHash]);
+        $db->prepare('INSERT INTO office_quotation_budget_bindings VALUES(?,1,?,?,1,?,?)')->execute([$i,$i,$i,$costJson,$costHash]);
+        $db->prepare('INSERT INTO office_order_number_series VALUES(?,?)')->execute([$i,$i]);
+        $db->prepare('INSERT INTO office_order_quotation_numbers VALUES(?,1,?,1,1,?)')->execute([$i,$i,$snapshotHash]);
+        $db->prepare('INSERT INTO office_calc_crm_acceptance_transfers VALUES(?,901,?,?,?)')->execute([$i,$i,$i,'quotation-'.$i.'-v1-'.$costHash]);
+        $db->prepare("INSERT INTO office_deal_accepted_quotation_basis SELECT ?,id,version,calculation_id,calculation_version,amount_ex_vat_cents,currency FROM office_quotations WHERE id=?")->execute([$i,$i]);
+    }
+    $browse=['knowledge_project'=>'901','knowledge_domain'=>'construction','calc_browse'=>'1','calc_search'=>'Gegund referentieproject'];
+    $first=$calcKnowledge->workspace(12,1,$browse);
+    $last=$calcKnowledge->workspace(12,1,$browse+['calc_page'=>'2']);
+    $expect($first['calc_sources']['page']===1&&$first['calc_sources']['pages']===2&&$first['calc_sources']['count']===26
+        &&count($first['calc_sources']['options'])===25&&$last['calc_sources']['page']===2
+        &&array_column($last['calc_sources']['options'],'selector')===['approved:'.$q4.':1'],
+        'MJOP exposes every matching project quotation across real source pages.');
+    $ctx=['building'=>['id'=>1],'scenario_id'=>'basis','revision'=>1,'csrf'=>'ci-csrf','tab'=>'inspection',
+        'plan'=>['scope'=>['year_from'=>2026,'year_to'=>2030]],'edit'=>'fixture','part'=>'p1'];
+    $firstHtml=$viewMethod->invoke(null,$ctx+['knowledge_workspace'=>$first]);
+    $lastHtml=$viewMethod->invoke(null,$ctx+['knowledge_workspace'=>$last]);
+    $expect(str_contains($firstHtml,'Pagina 1 van 2')&&str_contains($firstHtml,'Volgende pagina')
+        &&str_contains($firstHtml,'calc_page=2')&&!str_contains($firstHtml,'Vorige pagina')
+        &&str_contains($lastHtml,'Pagina 2 van 2')&&str_contains($lastHtml,'Vorige pagina')
+        &&!str_contains($lastHtml,'Volgende pagina')&&str_contains($lastHtml,'value="approved:'.$q4.':1"'),
+        'Page navigation reaches the older selectable exact quotation.');
+    $expect(str_contains($lastHtml,'name="calc_page" value="2"')&&str_contains($lastHtml,'name="building_id" value="1"')
+        &&str_contains($lastHtml,'calc_search=Gegund+referentieproject')&&str_contains($lastHtml,'edit=fixture'),
+        'Selection retains the page, project, search and building context.');
+    $opened=$calcKnowledge->workspace(12,1,$browse+['calc_page'=>'2','calc_reference'=>'approved:'.$q4.':1','calc_recipe'=>'fixture']);
+    $expect(($opened['calc_selected']['recipe']['instance_id']??null)==='fixture'&&$opened['calc_sources']['page']===2,
+        'An older exact approved reference remains selectable and independently verified.');
+    foreach(['0','-1','1.5','01','100001', ['2']] as $invalidPage)
+        $reject(fn()=>$calcKnowledge->workspace(12,1,$browse+['calc_page'=>$invalidPage]),'Invalid source page rejected');
+}finally{$db->rollBack();}
+
+$reject(fn()=>$calcKnowledge->createCalcRecipeEvidence(7,1,901,'construction','approved:'.$q4.':1','fixture',
+    $calcRecipe['recipe_snapshot_hash'],$calcRecipe['reference_source_hash']),
+    'Project read access alone cannot create Calc knowledge evidence without project manage and knowledge-create permission.');
+$transfer=$db->query('SELECT * FROM office_calc_crm_acceptance_transfers WHERE office_project_id=901')->fetch(PDO::FETCH_ASSOC);
+$db->exec("DELETE FROM office_calc_crm_acceptance_transfers WHERE office_project_id=901");
+$revokedCatalogue=$calcKnowledge->catalogue(12,1,901,'construction');
+$expect(array_values(array_filter($revokedCatalogue,static fn(array $row):bool=>$row['id']===$calcEvidenceId))===[],
+    'Approved Calc knowledge evidence is hidden immediately when its exact project acceptance transfer is revoked.');
+$reject(fn()=>$projectReader->readForProject(901,12,'approved:'.$q4.':1'),
+    'Revoked project acceptance transfer blocks later source reads.');
+$db->prepare('INSERT INTO office_calc_crm_acceptance_transfers VALUES(?,?,?,?,?)')
+    ->execute(array_values($transfer));
+$restoredCatalogue=$calcKnowledge->catalogue(12,1,901,'construction');
+$expect(count(array_filter($restoredCatalogue,static fn(array $row):bool=>$row['id']===$calcEvidenceId))===1,
+    'Restoring the exact verified transfer restores the historical evidence without changing it.');
+$sharedAccess=new \Brebo\Office\Documents\OfficeAiKnowledgeAccess($db);
+$sharedValidator=new \Brebo\Office\Documents\OfficeAiKnowledgeSourceValidator($db,$db);
+$sharedStore=new \Brebo\Office\Documents\OfficeAiKnowledgeStore($db,Closure::fromCallable($sharedAccess),Closure::fromCallable($sharedValidator));
+$sharedHistory=$sharedStore->history('12','project','901',$calcEvidenceId);
+$sharedContext=$sharedStore->approvedSelected('12','project','901','construction',[$calcEvidenceId]);
+$expect(count($sharedHistory)===1&&count($sharedContext)===1,
+    'Shared knowledge history and AI context expose an approved Calc evidence source while its transfer is valid.');
+$db->prepare('UPDATE office_calc_crm_acceptance_transfers SET accepted_revision=? WHERE id=1')->execute(['quotation-'.$q4.'-v1-'.str_repeat('f',64)]);
+$expect($projectReader->projectOptions(901,12)['count']===0&&$sharedStore->history('12','project','901',$calcEvidenceId)===[],
+    'An altered acceptance binding never exposes project sources or previously approved knowledge.');
+$reject(fn()=>$projectReader->readForProject(901,12,'approved:'.$q4.':1'),'Invalid acceptance binding fails closed.');
+$db->prepare('UPDATE office_calc_crm_acceptance_transfers SET accepted_revision=? WHERE id=1')->execute([$acceptedRevision]);
+$db->exec('UPDATE office_deal_accepted_quotation_basis SET quotation_version=2 WHERE transfer_id=1');
+$expect($projectReader->projectOptions(901,12)['count']===0,'Verified commercial basis must identify the same accepted source.');
+$db->exec('UPDATE office_deal_accepted_quotation_basis SET quotation_version=1 WHERE transfer_id=1');
+$expect($projectReader->projectOptions(901,12)['count']===1,'Only restored matching acceptance and commercial basis are usable.');
+
+$db->exec("DELETE FROM office_calc_crm_acceptance_transfers WHERE office_project_id=901");
+$expect($sharedStore->history('12','project','901',$calcEvidenceId)===[],
+    'Shared knowledge history hides revoked Calc evidence before rendering its full content.');
+$expect($sharedStore->catalogue('12','project','901','construction')===[],
+    'Shared knowledge catalogue hides revoked Calc evidence.');
+$selectionRejected=false;
+try{$sharedStore->approvedSelected('12','project','901','construction',[$calcEvidenceId]);}
+catch(RuntimeException $error){$selectionRejected=$error->getMessage()==='knowledge_selection_unavailable';}
+$expect($selectionRejected,'AI knowledge context cannot select revoked Calc evidence.');
+// The first raw catalogue page contains revoked evidence; valid later entries must remain reachable.
+$hiddenId=str_repeat('0',32);
+$db->prepare("INSERT INTO office_ai_knowledge_revisions SELECT ?,revision,scope_type,scope_id,domain_code,title,content,source_reference,content_sha256,authored_by,authored_at,status,approved_by,approved_at FROM office_ai_knowledge_revisions WHERE knowledge_id=?")->execute([$hiddenId,$calcEvidenceId]);
+$genericIds=[];
+$genericInsert=$db->prepare("INSERT INTO office_ai_knowledge_revisions (knowledge_id,revision,scope_type,scope_id,domain_code,title,content,source_reference,content_sha256,authored_by,authored_at,status,approved_by,approved_at) VALUES (?,1,'project','901','construction','CI knowledge',?,'CI source',?,'8','2026-12-19','approved','9','2026-12-19')");
+for($i=1;$i<=100;$i++){
+    $genericId=str_repeat('a',24).sprintf('%08x',$i);$genericIds[]=$genericId;
+    $genericContent='CI pagination '.$i;$genericInsert->execute([$genericId,$genericContent,hash('sha256',$genericContent)]);
+}
+$pageOne=$sharedStore->cataloguePage('12','project','901','construction',0);
+$pageTwo=$sharedStore->cataloguePage('12','project','901','construction',100);
+$expect(count($pageOne['rows'])<100&&$pageOne['has_more']===true,
+    'Filtered first page still advertises later raw catalogue entries.');
+$visibleIds=array_column(array_merge($pageOne['rows'],$pageTwo['rows']),'knowledge_id');sort($visibleIds);sort($genericIds);
+$expect($visibleIds===$genericIds&&$pageTwo['has_more']===false,
+    'Both pages together expose all valid entries exactly once and never revoked evidence.');
+$denyAll=new \Brebo\Office\Documents\OfficeAiKnowledgeStore($db,Closure::fromCallable($sharedAccess),static fn()=>false);
+$emptyPage=$denyAll->cataloguePage('12','project','901','construction',0);
+$expect($emptyPage['rows']===[]&&$emptyPage['has_more']===true,
+    'A fully filtered page preserves forward navigation without exposing hidden rows.');
+$expect($sharedStore->catalogue('12','project','901','construction')===$pageOne['rows'],
+    'Existing list-only callers preserve their catalogue contract.');
+$deleteGeneric=$db->prepare('DELETE FROM office_ai_knowledge_revisions WHERE knowledge_id=?');
+foreach([...$genericIds,$hiddenId] as $deleteId)$deleteGeneric->execute([$deleteId]);
+$db->prepare('INSERT INTO office_calc_crm_acceptance_transfers VALUES(?,?,?,?,?)')->execute(array_values($transfer));
+
+
+
+$reject(fn()=>$projectReader->projectOptions(901,10),'Project source list rejects an operator without project membership.');
+$reject(fn()=>$projectReader->readForProject(901,10,'approved:'.$q4.':1'),'Project source read rejects an operator without project membership.');
+$reject(fn()=>$projectReader->readForProject(902,7,'approved:'.$q4.':1'),'Project source read rejects another project.');
+
 $projectNumber=$db->query('SELECT * FROM office_order_quotation_numbers WHERE quotation_id='.$q4)->fetch(PDO::FETCH_ASSOC);
 $db->exec("DELETE FROM office_order_quotation_numbers WHERE quotation_id=$q4;UPDATE calculation_versions SET general_cost_pct='99' WHERE id=604");
-$currentApproved=$read('approved:'.$q4.':1');
-$expect($currentApproved['from']['reference']['approval']==='Goedgekeurde actuele offerteversie'&&$currentApproved['from']['state']['version']['general_cost_pct']==='10.00000000','Current independently approved version works before issue and never substitutes later commercial settings');
+$reject(fn()=>$read('approved:'.$q4.':1'),'Project comparison requires an issued accepted source, not a mutable current approval.');
+$reject(fn()=>$projectReader->readForProject(901,12,'approved:'.$q4.':1'),'Project knowledge requires exact issued source.');
 $db->prepare('INSERT INTO office_order_quotation_numbers VALUES(?,?,?,?,?,?)')->execute(array_values($projectNumber));
+$expect($read('approved:'.$q4.':1')['from']['state']['version']['general_cost_pct']==='10.00000000','Restored issued source never substitutes later commercial settings.');
+
 $reject(fn()=>$read('approved:'.$q3.':1'),'Broad target callback cannot expose a foreign reference');
 $reject(fn()=>$read('approved:'.$q2.':2'),'Unapproved current quotation version cannot masquerade as an approved reference');
 $reject(fn()=>$read('approved:1:1 OR 1=1'),'Only strict identities accepted');
@@ -234,8 +440,12 @@ foreach([
     'brebo_catalog_import(id INTEGER PRIMARY KEY,status TEXT)',
     'brebo_article_price(id INTEGER PRIMARY KEY,supplier_article_id INTEGER,catalog_import_id INTEGER,currency TEXT,quantity_from NUMERIC,valid_from TEXT,valid_until TEXT,net_price TEXT)',
     'brebo_material_import_reviews(catalog_import_id INTEGER PRIMARY KEY,actor_id TEXT,reviewed_at INTEGER)'
-] as $schema)$db->exec('CREATE TABLE '.$schema);
-$db->exec("INSERT INTO office_buildings VALUES(4,'FICTIEF nieuw blok',1);
+] as $schema){
+    $table=explode('(',$schema,2)[0];
+    $exists=$db->prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");$exists->execute([$table]);
+    if($exists->fetchColumn()===false)$db->exec('CREATE TABLE '.$schema);
+}
+$db->exec("INSERT INTO office_buildings(id,building_name,active) VALUES(4,'FICTIEF nieuw blok',1);
     INSERT INTO office_housing_types VALUES(401,4,'B','FICTIEF nieuw type B'),(402,4,'C','FICTIEF type C');
     INSERT INTO office_crm_deal_buildings VALUES(11,4);
     INSERT INTO office_building_register_grants VALUES(4,7);
