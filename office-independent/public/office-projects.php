@@ -728,17 +728,30 @@ if ($kanbanView) {
     require_once dirname(__DIR__) . '/src/Project/OfficeProjectPortfolioGantt.php';
     $windowQuery = $_GET;
     if ($demo && ($windowQuery['mode'] ?? '') === 'source') $windowQuery['mode'] = 'planning';
-    if (!$demo && ($windowQuery['mode'] ?? '') === 'source') {
+    if (!$demo && \Brebo\Office\Intake\OfficeMount::isTest()) {
       require_once dirname(__DIR__) . '/src/Project/OfficeProjectPortfolioSourceSnapshot.php';
+      $historicalMode = ($windowQuery['mode'] ?? '') === 'source';
       try {
-        $projects = \Brebo\Office\Project\OfficeProjectPortfolioSourceSnapshot::read($db, $projects);
-        if (empty($windowQuery['from']) && ($windowQuery['range'] ?? '4y') === '4y') {
-          $dates = array_filter(array_map(static fn(array $p) => $p['source_snapshot']['start'], $projects));
-          if ($dates !== []) $windowQuery['from'] = min($dates);
+        // Read only already authorized project rows; retain the complete current portfolio.
+        $historicalProjects = \Brebo\Office\Project\OfficeProjectPortfolioSourceSnapshot::read($db, $projects);
+        if ($historicalMode) {
+          $projects = $historicalProjects;
+          if (empty($windowQuery['from']) && ($windowQuery['range'] ?? '4y') === '4y') {
+            $dates = array_filter(array_map(static fn(array $p) => $p['source_snapshot']['start'], $projects));
+            if ($dates !== []) $windowQuery['from'] = min($dates);
+          }
+        } else {
+          $snapshots = array_column($historicalProjects, 'source_snapshot', 'id');
+          foreach ($projects as &$project) {
+            if (isset($snapshots[$project['id']])) $project['source_snapshot'] = $snapshots[$project['id']];
+          }
+          unset($project);
+          // Overallplanning includes all accessible projects by default; filters remain available.
+          if (!isset($windowQuery['scope'])) $windowQuery['scope'] = 'all';
         }
       } catch (Throwable $unavailable) {
-        $projects = [];
-        echo '<p role="status" class="office-portfolio-test-notice">Bronplanning tijdelijk niet beschikbaar.</p>';
+        if ($historicalMode) $projects = [];
+        echo '<p role="status" class="office-portfolio-test-notice">Historische datumreferenties tijdelijk niet beschikbaar.</p>';
       }
     }
     $window = \Brebo\Office\Project\OfficeProjectPortfolioGantt::window($windowQuery);
