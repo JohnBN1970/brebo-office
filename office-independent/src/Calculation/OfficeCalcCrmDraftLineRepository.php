@@ -176,7 +176,7 @@ final class OfficeCalcCrmDraftLineRepository
                         ||trim((string)($existingRow['calc_quantity_source_ref']??''))!==''
                         ||($existingRow['calc_material_loss_percent']??null)!==null||($existingRow['calc_extra_labor_hours']??null)!==null
                         ||(string)$existingRow['unit']!==$unit||OfficeCalcLineRules::metadata($existingRow)['type']!=='normal'
-                        ||(is_array($oldDetails)&&array_diff(array_keys($oldDetails),[OfficeCalcComponentAdjustments::KEY,OfficeCalcLineRules::KEY])!==[])
+                        ||(is_array($oldDetails)&&array_diff(array_keys($oldDetails),[OfficeCalcComponentAdjustments::KEY,OfficeCalcLineRules::KEY,'_office_external_source_v1'])!==[])
                     )))
                     throw new DomainException('Componentcorrecties zijn alleen beschikbaar op normale handmatige regels zonder gekoppelde bron.');
                 if(is_array($existingRow)&&getenv('OFFICE_CALC_BUILDING_ELEMENT_LINK_SCHEMA_VERIFIED')==='enabled'){
@@ -417,7 +417,7 @@ final class OfficeCalcCrmDraftLineRepository
                 ||(int)$source['building_element_revision']!==$line['building_element_revision'])
                 throw new DomainException('De gekoppelde bouwdeelbron is gewijzigd.');
             $details=($row['source_details']??'')===''||$row['source_details']===null?[]:json_decode($row['source_details'],true,64,JSON_THROW_ON_ERROR);
-            if(!is_array($details)||array_diff(array_keys($details),[OfficeCalcLineRules::KEY])!==[]
+            if(!is_array($details)||array_diff(array_keys($details),[OfficeCalcLineRules::KEY,'_office_external_source_v1'])!==[]
                 ||bccomp($line['net_quantity_decimal'],$line['quantity_decimal'],4)!==0)
                 throw new DomainException('De bestaande bron of nettohoeveelheid vraagt afzonderlijke beoordeling.');
             $proposal=OfficeCalcMeasuredConversion::forLine($this->db,$takeoff,$actor,$draft,$line,$basis,true);
@@ -1229,7 +1229,9 @@ final class OfficeCalcCrmDraftLineRepository
     {
         $details=json_decode((string)($original['source_details']??''),true);
         require_once __DIR__.'/OfficeCalcMeasuredConversion.php';
-        if(!is_array($details)||(!is_array($details['_office_rule_v1']??null)&&!array_key_exists(OfficeCalcMeasuredConversion::KEY,$details)))return;
+        if(!is_array($details)||(!is_array($details['_office_rule_v1']??null)
+            &&!array_key_exists(OfficeCalcMeasuredConversion::KEY,$details)
+            &&!array_key_exists('_office_external_source_v1',$details)))return;
         $q=$this->db->prepare('SELECT source_details FROM calculation_lines WHERE id=? AND version_id=?');$q->execute([$lineId,$version]);
         $current=json_decode((string)$q->fetchColumn(),true)?:[];
         if(is_array($details['_office_rule_v1']??null)){
@@ -1238,6 +1240,9 @@ final class OfficeCalcCrmDraftLineRepository
             $current['_office_rule_v1']=$properties;
         }
         if(array_key_exists(OfficeCalcMeasuredConversion::KEY,$details))$current[OfficeCalcMeasuredConversion::KEY]=$details[OfficeCalcMeasuredConversion::KEY];
+        // Source provenance is immutable even if a normal line edit replaces
+        // material-price details or a note fragment's editable description.
+        if(array_key_exists('_office_external_source_v1',$details))$current['_office_external_source_v1']=$details['_office_external_source_v1'];
         $encoded=json_encode($current,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         if(strlen($encoded)>65000)throw new DomainException('De regel bevat te veel brongegevens.');
         $this->db->prepare('UPDATE calculation_lines SET source_details=? WHERE id=? AND version_id=?')->execute([$encoded,$lineId,$version]);
@@ -1358,6 +1363,22 @@ final class OfficeCalcCrmDraftLineRepository
             $type=array_search($prefix,self::TYPES,true);
             if ($type===false || substr($code,1,1)!==':') continue;
             $ruleProjection=OfficeCalcLineRules::project($row);
+            $sourceDetails=json_decode((string)($row['source_details']??''),true);
+            $externalSource=is_array($sourceDetails)?($sourceDetails['_office_external_source_v1']??null):null;
+            if($externalSource!==null&&(!is_array($externalSource)
+                ||!is_string($externalSource['source_sha256']??null)
+                ||!preg_match('/^[a-f0-9]{64}$/D',$externalSource['source_sha256'])
+                ||!is_int($externalSource['source_ordinal']??null)
+                ||$externalSource['source_ordinal']<1
+                ||!is_string($externalSource['source_code']??null)
+                ||!is_string($externalSource['memo']??null)
+                ||!is_string($externalSource['source_unit']??null)
+                ||!is_string($externalSource['source_quantity']??null)
+                ||!is_string($externalSource['source_price']??null)
+                ||!is_string($externalSource['source_cost_per_unit']??null)
+                ||!is_string($externalSource['source_norm']??null)
+                ||!is_string($externalSource['source_minutes']??null)))
+                throw new DomainException('De oorspronkelijke .calc-herkomst van deze regel is beschadigd.');
             require_once __DIR__.'/OfficeCalcComponentAdjustments.php';
             $results[]=[
                 'component_adjustment'=>OfficeCalcComponentAdjustments::read($row),
@@ -1411,6 +1432,7 @@ final class OfficeCalcCrmDraftLineRepository
                 'quantity_source_ref'=>(string)($row['calc_quantity_source_ref']??''),
                 'activity_ref'=>null,
             ];
+            if($externalSource!==null)$results[array_key_last($results)]['external_source']=$externalSource;
             $index=array_key_last($results);
             $laborTotal=OfficeCalcProjectLaborTotal::summarize([$results[$index]]);
             $results[$index]['effective_labor_hours']=$laborTotal['labor_lines']>0&&$laborTotal['complete']?$laborTotal['hours']:null;
