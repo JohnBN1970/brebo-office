@@ -9,12 +9,65 @@ NUMBER_RE = re.compile(rf"(?<!\d){NUMBER_TOKEN}(?!\d)")
 AREA_ASCII_EXPONENT_RE = re.compile(r"(?i)(?:(?<=\d)|(?<!\w))(?:mm|мм|cm|см|m|м)2(?!\w)")
 
 
-def number_signature(text):
-    # The trailing ASCII 2 is a unit exponent in m2/cm2/mm2, not a second
-    # measurement value. Preserve it in measurement_signature instead.
-    normalized = AREA_ASCII_EXPONENT_RE.sub(lambda match: match.group()[:-1], text)
-    return [re.sub(r"[ \u00a0\u202f]", "", match.group()) for match in NUMBER_RE.finditer(normalized)]
+NUMBER_WORDS = {
+    "nl": {"tien": "10", "negentien": "19", "twintig": "20"},
+    "pl": {"dziesięć": "10", "dziesięciu": "10", "dziewiętnaście": "19", "dziewiętnastu": "19", "dwadzieścia": "20", "dwudziestych": "20"},
+    "uk": {"десять": "10", "дев'ятнадцять": "19", "дев'ятнадцяти": "19", "двадцять": "20", "двадцятих": "20"},
+    "cs": {"deset": "10", "devatenáct": "19", "devatenácti": "19", "dvacet": "20", "dvacátých": "20"},
+    "ro": {"zece": "10", "nouăsprezece": "19", "douăzeci": "20"},
+    "tr": {"on": "10", "yirmi": "20"},
+    "en": {"ten": "10", "nineteen": "19", "twenty": "20"},
+}
 
+
+def _decade_tokens(text, language):
+    value = text.casefold()
+    if language == "ro":
+        value = re.sub(r"\b(?:anii|anilor)\s+(19|20)(\d{2})\b",
+                       lambda m: f" decade:{m.group(1)}{m.group(2)}s ", value)
+    elif language == "nl":
+        value = re.sub(r"\bjaren\s+(?:(19|20)(\d{2})|(\d{2}))\b",
+                       lambda m: f" decade:{(m.group(1) or '19') + (m.group(2) or m.group(3))}s ", value)
+    elif language == "cs":
+        value = re.sub(r"\bdvacátých\s+let\b", " decade:1920s ", value)
+    elif language == "pl":
+        value = re.sub(r"\bdwudziestych\s+lat\b", " decade:1920s ", value)
+    elif language == "en":
+        value = re.sub(r"\b(19|20)(\d{2})s\b",
+                       lambda m: f" decade:{m.group(1)}{m.group(2)}s ", value)
+    return value
+
+
+COMPOUND_NUMBER_PATTERNS = {
+    "en": re.compile(
+        r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[ -]+"
+        r"(?:one|two|three|four|five|six|seven|eight|nine)\b", re.I
+    ),
+}
+
+
+def number_signature(text, language=None):
+    normalized = AREA_ASCII_EXPONENT_RE.sub(lambda match: match.group()[:-1], text)
+    compound_numbers = []
+    if language in COMPOUND_NUMBER_PATTERNS:
+        def preserve_compound(match):
+            token = f" compound:{match.group(0).casefold().replace(' ', '-')} "
+            compound_numbers.append(token.strip())
+            return token
+        normalized = COMPOUND_NUMBER_PATTERNS[language].sub(preserve_compound, normalized)
+    if language in NUMBER_WORDS:
+        normalized = _decade_tokens(normalized, language)
+        for word, number in sorted(NUMBER_WORDS[language].items(),
+                                   key=lambda item: len(item[0]), reverse=True):
+            normalized = re.sub(rf"(?<!\w){re.escape(word)}(?!\w)",
+                                f" {number} ", normalized, flags=re.IGNORECASE)
+    decades = re.findall(r"\bdecade:\d{2,4}s\b", normalized)
+    numeric_text = re.sub(r"\bdecade:\d{2,4}s\b", " ", normalized)
+    numbers = [
+        re.sub(r"[ \u00a0\u202f]", "", match.group())
+        for match in NUMBER_RE.finditer(numeric_text)
+    ]
+    return numbers + decades + compound_numbers
 
 UNIT_RULES = [
     ("mm2", r"mm(?:²|2)|мм(?:²|2)|square\s+millimeters?|square\s+millimetres?|millimeters?\s*(?:square|squared)|millimetres?\s*(?:square|squared)"),
@@ -39,18 +92,33 @@ UNIT_PATTERN = re.compile(
 # establish semantic equivalence, grammatical scope, or construction safety.
 NEGATION_WORDS = {
     "en": {"not": "not", "no": "none", "never": "never", "without": "without"},
-    "nl": {"niet": "not", "geen": "none", "nooit": "never", "zonder": "without"},
-    "pl": {"nie": "not", "żaden": "none", "żadna": "none", "żadne": "none", "nigdy": "never", "bez": "without"},
-    "uk": {"не": "not", "ні": "not", "жоден": "none", "жодна": "none", "ніколи": "never", "без": "without"},
-    "cs": {"ne": "not", "žádný": "none", "žádná": "none", "nikdy": "never", "bez": "without"},
-    "ro": {"nu": "not", "niciun": "none", "nicio": "none", "niciodată": "never", "fără": "without"},
-    "tr": {"değil": "not", "yok": "none", "asla": "never", "olmadan": "without"},
+    "nl": {"niet": "not", "geen": "none", "nooit": "never", "zonder": "without", "niemand": "none", "niets": "none", "nergens": "none"},
+    "pl": {"nie": "not", "żaden": "none", "żadna": "none", "żadne": "none", "nigdy": "never", "bez": "without", "nikt": "none", "nic": "none", "nigdzie": "none"},
+    "uk": {"не": "not", "ні": "not", "жоден": "none", "жодна": "none", "ніколи": "never", "без": "without", "ніхто": "none", "ніщо": "none", "ніде": "none"},
+    "cs": {"ne": "not", "žádný": "none", "žádná": "none", "nikdy": "never", "bez": "without", "nikdo": "none", "nic": "none", "nikde": "none"},
+    "ro": {"nu": "not", "niciun": "none", "nicio": "none", "niciodată": "never", "fără": "without", "nimeni": "none", "nimic": "none", "nicăieri": "none"},
+    "tr": {"değil": "not", "yok": "none", "asla": "never", "olmadan": "without", "kimse": "none"},
 }
 
 
 def negation_signature(text, language):
     words = NEGATION_WORDS[language]
-    return [words[word] for word in re.findall(r"\b\w+\b", text.casefold()) if word in words]
+    value = text.casefold()
+    if language == "tr":
+        value = re.sub(r"\bhiç\s+kimse\b", " kimse ", value)
+    # Normalize negative concord one sentence at a time. This collapses
+    # the paired pronoun+particle (e.g. Polish "nikt nie") but preserves
+    # independent prohibitions in later sentences.
+    markers = []
+    for clause in re.split(r"(?<=[.!?;])\\s+", value):
+        clause_markers = [
+            words[word] for word in re.findall(r"\b\w+\b", clause)
+            if word in words
+        ]
+        if language in {"pl", "uk", "cs", "ro"} and "none" in clause_markers and "not" in clause_markers:
+            clause_markers.remove("not")
+        markers.extend(clause_markers)
+    return markers
 
 
 def negations_preserved(source, translated, source_language, target_language):

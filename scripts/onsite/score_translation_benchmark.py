@@ -60,7 +60,7 @@ def score(manifest, predictions):
             chrf_scores.append(chrf(row["reference_text"], prediction["translation"]))
             if not isinstance(prediction.get("translation"), str):
                 raise ValueError(f"Invalid translation text for {case_id}")
-            expected_numbers = number_signature(row["source_text"]) == number_signature(prediction["translation"])
+            expected_numbers = number_signature(row["source_text"], row["source_language"]) == number_signature(prediction["translation"], row["target_language"])
             expected_measurements = measurement_signature(row["source_text"]) == measurement_signature(prediction["translation"])
             expected_negations = negations_preserved(row["source_text"], prediction["translation"], row["source_language"], row["target_language"])
             if prediction.get("numbers_preserved") is not expected_numbers:

@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import os
+import socket
 import secrets
 import tempfile
 import time
@@ -116,14 +117,60 @@ class LocalTranslationServiceTests(unittest.TestCase):
             with self.assertRaisesRegex(TranslationLengthError, "output_token_limit"):
                 enforce_output_length(["x"] * size)
 
+    def test_compound_number_words_fail_closed_instead_of_partial_normalization(self):
+        self.assertNotEqual(
+            number_signature("Install twenty one panels.", "en"),
+            number_signature("Monteer 20 panelen.", "nl")
+        )
+        self.assertTrue(
+            negations_preserved(
+                "Żadna część nie pasuje. Nie montować.",
+                "Geen onderdeel past. Monteren.",
+                "pl", "nl"
+            ) is False
+        )
+        self.assertNotEqual(
+            number_signature("Install twenty-one panels.", "en"),
+            number_signature("Monteer 20 panelen.", "nl")
+        )
+
+    def test_number_words_and_decades_are_language_aware(self):
+        self.assertEqual(number_signature("tien agenten", "nl"), ["10"])
+        self.assertEqual(number_signature("10 agentów", "pl"), ["10"])
+        self.assertEqual(number_signature("dziewiętnastu policjantów", "pl"), ["19"])
+        self.assertEqual(number_signature("19 agenten", "nl"), ["19"])
+        self.assertEqual(number_signature("anilor 1960", "ro"), ["decade:1960s"])
+        self.assertEqual(number_signature("jaren 60", "nl"), ["decade:1960s"])
+        self.assertEqual(number_signature("během dvacátých let", "cs"), ["decade:1920s"])
+        self.assertEqual(number_signature("jaren 20 van de vorige eeuw", "nl"), ["decade:1920s"])
+
     def test_negation_preservation_is_language_aware(self):
         self.assertEqual(negation_signature("niet plaatsen", "nl"), ["not"])
+        self.assertTrue(negations_preserved("niemand kan een leugen herkennen", "nikt nie może rozpoznać kłamstwa", "nl", "pl"))
+        self.assertTrue(negations_preserved("niemand kan een leugen herkennen", "ніхто не може розпізнати брехню", "nl", "uk"))
+        self.assertTrue(negations_preserved("niemand kan een leugen herkennen", "nimeni nu poate recunoaște o minciună", "nl", "ro"))
+        self.assertTrue(negations_preserved("niemand kan een leugen herkennen", "no one can recognize a lie", "nl", "en"))
         self.assertTrue(negations_preserved("do not install", "niet plaatsen", "en", "nl"))
         self.assertTrue(negations_preserved("nie montować", "niet monteren", "pl", "nl"))
         self.assertFalse(negations_preserved("nie montować", "monteren", "pl", "nl"))
         self.assertTrue(negations_preserved("install now", "nu plaatsen", "en", "nl"))
         self.assertFalse(negations_preserved("nu monta", "monteren", "ro", "nl"))
         self.assertFalse(negations_preserved("nie montować", "niet monteren", None, "nl"))
+
+    def test_runtime_uses_source_and_target_languages_for_number_guard(self):
+        client, server_conn = socket.socketpair()
+        try:
+            request = self.request(text="dziesięć paneli", target="nl", source="pl")
+            client.sendall(json.dumps(request).encode("utf-8") + b"\n")
+            client.shutdown(socket.SHUT_WR)
+            self.assertTrue(self.server.capacity.acquire(blocking=False))
+            self.server._handle(server_conn)
+            response = json.loads(client.recv(8192).decode("utf-8"))
+            self.assertFalse(response["numbers_preserved"])
+            self.assertEqual(response["status"], "uncertain")
+            self.assertTrue(response["human_review_required"])
+        finally:
+            client.close()
 
     def test_private_secret_file_is_required(self):
         os.chmod(self.secret_path, 0o644)
