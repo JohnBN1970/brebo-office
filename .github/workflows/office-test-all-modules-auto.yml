@@ -406,6 +406,14 @@ jobs:
           php office-independent/tests/OfficeBuildingRecipeProposalTest.php
           php office-independent/tests/OfficeDealBuildingRecipeContextTest.php
           php office-independent/tests/OfficeDealBuildingRealElementsTest.php
+      - name: Verify spatial concept revisions on disposable MariaDB
+        env:
+          OFFICE_BUILDING_MODEL_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_building_model_ci;charset=utf8mb4
+          OFFICE_BUILDING_MODEL_CI_USER: root
+          OFFICE_BUILDING_MODEL_CI_PASSWORD: report_ci_root
+        run: |
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_BUILDING_MODEL_CI_USER"), getenv("OFFICE_BUILDING_MODEL_CI_PASSWORD")); $db->exec("CREATE DATABASE office_building_model_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeBuildingModelMariaDbTest.php
       - name: Validate calculation arithmetic contracts
         run: |
           set -euo pipefail
