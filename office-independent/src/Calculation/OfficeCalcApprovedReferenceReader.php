@@ -47,6 +47,27 @@ final class OfficeCalcApprovedReferenceReader
             && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled';
     }
 
+    /** A project membership permits only its exact accepted, issued and hash-bound source. */
+    private function acceptedProjectSource(): string
+    {
+        $revision=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+            ? "(t.accepted_revision COLLATE BINARY = ('quotation-' || b.quotation_id || '-v' || b.quotation_version || '-' || b.cost_sha256))"
+            : "(BINARY t.accepted_revision = BINARY CONCAT('quotation-',b.quotation_id,'-v',b.quotation_version,'-',b.cost_sha256))";
+        $basis='';
+        $multi=getenv('OFFICE_CRM_DEAL_MULTI_CALC_SCHEMA_VERIFIED')==='enabled';
+        $basisVerified=getenv('OFFICE_DEAL_ACCEPTED_QUOTATION_BASIS_SCHEMA_VERIFIED')==='enabled';
+        if($multi&&!$basisVerified)return '0=1';
+        if($basisVerified){
+            $basis=' AND EXISTS (SELECT 1 FROM office_deal_accepted_quotation_basis ab
+                WHERE ab.transfer_id=t.id AND ab.quotation_id=b.quotation_id AND ab.quotation_version=b.quotation_version
+                    AND ab.calculation_id=d.calculation_id AND ab.calculation_version=b.calculation_version)';
+        }
+        return 'n.quotation_id IS NOT NULL AND n.calculation_version=b.calculation_version AND s.calculation_id=d.calculation_id
+            AND EXISTS (SELECT 1 FROM office_calc_crm_acceptance_transfers t
+                WHERE t.office_project_id=d.project_id AND t.crm_opportunity_id=d.opportunity_id AND t.calculation_id=d.calculation_id
+                    AND '.$revision.$basis.')';
+    }
+
     /** SQL filters permissions before even a source title enters the selection list. */
     private function sourceQuery(int $actor, int $draft): array
     {
@@ -55,8 +76,7 @@ final class OfficeCalcApprovedReferenceReader
         $parameters = [$actor,$draft,$actor,$actor];
         if (self::projectsAvailable()) {
             $acl .= ' OR (d.project_id IS NOT NULL AND (c.office_project_id IS NULL OR c.office_project_id=d.project_id)
-                AND EXISTS (SELECT 1 FROM office_calc_crm_acceptance_transfers t
-                    WHERE t.office_project_id=d.project_id AND t.crm_opportunity_id=d.opportunity_id AND t.calculation_id=d.calculation_id)
+                AND ('.$this->acceptedProjectSource().')
                 AND EXISTS (SELECT 1 FROM office_projects p JOIN office_project_memberships m ON m.project_id=p.id
                     WHERE p.id=d.project_id AND m.operator_id=? AND m.permission IN (\'read\',\'manage\')))';
             $parameters[]=$actor;
@@ -95,8 +115,7 @@ final class OfficeCalcApprovedReferenceReader
             LEFT JOIN office_order_quotation_numbers n ON n.quotation_id=v.quotation_id AND n.quotation_version=v.version
             LEFT JOIN office_order_number_series s ON s.id=n.series_id
             WHERE d.project_id=? AND (c.office_project_id IS NULL OR c.office_project_id=d.project_id)
-                AND EXISTS (SELECT 1 FROM office_calc_crm_acceptance_transfers t
-                    WHERE t.office_project_id=d.project_id AND t.crm_opportunity_id=d.opportunity_id AND t.calculation_id=d.calculation_id)
+                AND ('.$this->acceptedProjectSource().')
                 AND EXISTS (SELECT 1 FROM office_projects p JOIN office_project_memberships m ON m.project_id=p.id
                     WHERE p.id=d.project_id AND m.operator_id=? AND m.permission IN (\'read\',\'manage\'))
                 AND ((q.version=v.version AND q.status IN (\'approved\',\'sent\',\'accepted\')
