@@ -159,8 +159,31 @@
       if(boxes.length>2500)throw Error('Te veel overlappende kaders; kies een kleinere uitsnede.');
     }
     const overlap=(a,b)=>Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
+    const linesByRow=Array.from({length:h},()=>[]);
+    for(const line of lines)linesByRow[line.y].push(line);
+    // Average support alone can bridge the space between vertically aligned frames.
+    // Reject a long side interruption, or a short break on both sides bracketed
+    // by aligned horizontal edges. A continuous frame with a muntin still wins.
+    const bridgesFrames=box=>{
+      const {left,right,top,bottom}=box;
+      const tolerance=Math.max(3,Math.round((right-left)*.075));
+      const hasEdge=(x,y)=>nearPrefix[(y+1)*w+x]>nearPrefix[y*w+x];
+      const alignedLine=(from,to)=>{
+        for(let y=Math.max(top,from);y<=Math.min(bottom,to);y++)
+          if(linesByRow[y].some(l=>Math.abs(l.a-left)<=tolerance&&Math.abs(l.b-right)<=tolerance))return true;
+        return false;
+      };
+      let leftGap=0,rightGap=0;
+      for(let y=top+1;y<bottom;y++){
+        const l=hasEdge(left,y),r=hasEdge(right,y);
+        leftGap=l?0:leftGap+1;rightGap=r?0:rightGap+1;
+        if(leftGap>4||rightGap>4)return true;
+        if(!l&&!r&&alignedLine(y-4,y-1)&&alignedLine(y+1,y+4))return true;
+      }
+      return false;
+    };
     const distinct=[];
-    for(const box of boxes.sort((a,b)=>b.area-a.area)){
+    for(const box of boxes.filter(box=>!bridgesFrames(box)).sort((a,b)=>b.area-a.area)){
       // Remove paired inside/outside edges and nested muntin rectangles.
       if(distinct.some(other=>overlap(box,other)/box.area>.88||overlap(box,other)/(box.area+other.area-overlap(box,other))>.68))continue;
       distinct.push(box);

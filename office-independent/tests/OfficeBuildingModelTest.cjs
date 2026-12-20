@@ -75,6 +75,28 @@ const recognized=detectOpenings(picture(255,25,true),iw,ih);
 assert.equal(recognized.length,3);
 assert.deepEqual(recognized.map(b=>b.number),[1,2,3]);
 assert.equal(detectOpenings(picture(35,215,true),iw,ih).length,3);
+// Review regression: average side support must not join stacked openings.
+const stacked=(gap,background,ink,muntin=false)=>{
+  const image=new Uint8ClampedArray(iw*ih*4);
+  for(let i=0;i<image.length;i+=4){image[i]=image[i+1]=image[i+2]=background;image[i+3]=255;}
+  const paint=(x1,y1,x2,y2)=>{for(let y=y1;y<=y2;y++)for(let x=x1;x<=x2;x++){const i=4*(y*iw+x);image[i]=image[i+1]=image[i+2]=ink;}};
+  const frame=(top,bottom)=>{paint(36,top,90,top+2);paint(36,bottom-2,90,bottom);paint(36,top,38,bottom);paint(88,top,90,bottom);};
+  if(muntin){frame(30,190);paint(36,109,90,111);}
+  else{frame(30,100);frame(100+gap,170+gap);}
+  return image;
+};
+for(const [background,ink] of [[255,25],[35,215]]){
+  for(const gap of [2,3,4,5,6,8,12,20]){
+    const proposals=detectOpenings(stacked(gap,background,ink),iw,ih);
+    assert.equal(proposals.length,2,`stacked frames, gap ${gap}`);
+    assert.ok(proposals[0].bottom<=proposals[1].top,'separate outlines');
+    assert.ok(Math.abs(proposals[0].top*ih-30)<=1&&Math.abs(proposals[0].bottom*ih-100)<=1);
+    assert.ok(Math.abs(proposals[1].top*ih-(100+gap))<=1&&Math.abs(proposals[1].bottom*ih-(170+gap))<=1);
+  }
+  const divided=detectOpenings(stacked(0,background,ink,true),iw,ih);
+  assert.equal(divided.length,1,'continuous frame divided by a muntin');
+  assert.ok(Math.abs(divided[0].top*ih-30)<=1&&Math.abs(divided[0].bottom*ih-190)<=1);
+}
 // Photo-like filled contrasts against a gently varying facade (synthetic).
 const facade=new Uint8ClampedArray(iw*ih*4);
 for(let y=0;y<ih;y++)for(let x=0;x<iw;x++){
