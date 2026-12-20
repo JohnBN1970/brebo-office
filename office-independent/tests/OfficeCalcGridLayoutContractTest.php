@@ -306,3 +306,38 @@ echo "OFFICE_CALC_DWELLING_PRICE_SUMMARY=PASS\n";
         throw new RuntimeException('Enabled empty recipe workspace must open and show next actions');
 })();
 echo "OFFICE_CALC_RECIPE_EMPTY_STATE=PASS\n";
+
+
+(function (): void {
+    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcHistoricalRecipeProposals.php';
+    $class = \Brebo\Office\Calculation\OfficeCalcHistoricalRecipeProposals::class;
+    $id = 'hist-calc-'.str_repeat('a',64);
+    $item = [
+        'schema'=>'historical_calc_recipe_proposal_v1','recipe_proposal_id'=>$id,'revision'=>1,
+        'name_proposed'=>'Fictieve gevelafwerking', 'discipline_proposed'=>'gevel_metselwerk', 'proposed_unit'=>'m2',
+        'review_status'=>'requires_human_review','approved'=>false,'executable'=>false,'canonical_import_allowed'=>false,
+        'lines'=>[],'source_refs'=>[['source_id'=>'private-fixture']],
+    ];
+    $raw = json_encode($item, JSON_THROW_ON_ERROR);
+    $proposals = $class::parse($raw."\n");
+    $instance = $proposals[$id]['instance'];
+    $batch = ['sha256'=>hash('sha256',$raw),'proposals'=>$proposals];
+    $request = ['proposal_id'=>$id,'batch_sha256'=>$batch['sha256'],'confirmed'=>'1'];
+    $lines = [['norm_source'=>'Gecontroleerde proefnorm']];
+    $origin = $class::verifyApplication($batch,$request,$instance,['unit'=>'m2'],$lines);
+    if ($origin['proposal_id'] !== $id || strlen($instance) !== 32 || isset($proposals[$id]['source_refs'])
+        || $class::forDraft(1,1,null) !== null) {
+        throw new RuntimeException('Historical proposal must have a stable identity and private origin.');
+    }
+    $reject = static function (callable $call): void {
+        try {$call();} catch (DomainException) {return;}
+        throw new RuntimeException('Unsafe historical recipe proposal was accepted.');
+    };
+    $reject(static fn()=>$class::parse($raw."\n".$raw));
+    $reject(static fn()=>$class::parse(json_encode(array_replace($item,['approved'=>true]),JSON_THROW_ON_ERROR)));
+    $reject(static fn()=>$class::verifyApplication(null,$request,$instance,['unit'=>'m2'],$lines));
+    $reject(static fn()=>$class::verifyApplication($batch,array_replace($request,['batch_sha256'=>str_repeat('0',64)]),$instance,['unit'=>'m2'],$lines));
+    $reject(static fn()=>$class::verifyApplication($batch,$request,$instance,['unit'=>'st'],$lines));
+    $reject(static fn()=>$class::verifyApplication($batch,$request,$instance,['unit'=>'m2'],[['norm_source'=>'']]));
+})();
+echo "OFFICE_CALC_HISTORICAL_RECIPE_PROPOSALS=PASS\n";
