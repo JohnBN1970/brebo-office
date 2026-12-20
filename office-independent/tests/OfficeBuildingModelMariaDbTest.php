@@ -51,7 +51,7 @@ check(!$service->canAccess(3,10)&&!$service->canAccess(4,10)&&!$service->canAcce
 check($service->latest(10)['revision']===0,'blank_revision');
 $positions=[
     ['position'=>'K01-01','element_id'=>7,'element_revision'=>1,'x'=>0,'y'=>0,'z'=>500,'width'=>1200,'depth'=>80,'height'=>1300,'measure'=>null,'placement_source'=>'manual','source_label'=>'FICTIEVE TEKENING'],
-    ['position'=>'K01-02','element_id'=>7,'element_revision'=>1,'x'=>2000,'y'=>0,'z'=>500,'width'=>1200,'depth'=>80,'height'=>1300,'measure'=>null,'placement_source'=>'manual','source_label'=>'FICTIEVE TEKENING'],
+    ['position'=>'K01-02','element_id'=>7,'element_revision'=>1,'x'=>2000,'y'=>0,'z'=>500,'width'=>1200,'depth'=>80,'height'=>1300,'measure'=>null,'placement_source'=>'image_proposal','source_label'=>'FICTIEVE TEKENING'],
 ];
 $model=array_replace($empty,['positions'=>$positions]);
 $json=static fn(array $value):string=>json_encode($value,JSON_THROW_ON_ERROR);
@@ -61,6 +61,8 @@ reject(fn()=>$service->save(1,20,0,$json($model)),'foreign_building');
 reject(fn()=>$service->save(4,10,0,$json($model)),'inactive_actor');
 $wrong=$model;$wrong['positions'][0]['element_id']=8;
 reject(fn()=>$service->save(1,10,0,$json($wrong)),'foreign_element');
+$missingImageSource=$model;$missingImageSource['positions'][1]['source_label']='';
+reject(fn()=>$service->save(1,10,0,$json($missingImageSource)),'missing_image_source');
 check($service->save(1,10,0,$json($model))===1,'first_save');
 check($service->latest(10)===['revision'=>1,'model'=>$model],'save_read_roundtrip');
 reject(fn()=>$service->save(1,10,0,$json($model)),'stale_model_revision');
@@ -80,7 +82,7 @@ $db->exec("UPDATE office_project_memberships SET permission='read' WHERE project
 reject(fn()=>$service->save(1,10,3,$json($updated)),'revoked_manage');
 check($service->latest(10)['revision']===3&&$service->latest(20)['revision']===0,'no_failed_write');
 $render=OfficeBuildingModelView::render(10,$service->latest(10),$service->elements(10),false,true,'');
-check(str_contains($render,'data-manage="0"')&&!str_contains($render,'data-model-save'),'reader_view');
+check(str_contains($render,'data-manage="0"')&&!str_contains($render,'data-model-save')&&!str_contains($render,'data-detect-openings'),'reader_view');
 $render=OfficeBuildingModelView::render(10,$service->latest(10),$service->elements(10),true,true,str_repeat('a',64));
-check(str_contains($render,'data-model-save')&&str_contains($render,'Kozijn &amp; deur'),'manager_view_html');
+check(str_contains($render,'data-model-save')&&str_contains($render,'data-detect-openings')&&str_contains($render,'Kozijn &amp; deur'),'manager_view_html');
 echo "BUILDING_MODEL_MARIADB=PASS\n";

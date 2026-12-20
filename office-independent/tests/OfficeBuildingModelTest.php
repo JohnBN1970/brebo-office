@@ -12,6 +12,11 @@ $reject=static function(array $input)use($elements):void{
 };
 foreach(['element_id'=>77,'element_revision'=>1,'height'=>3000,'x'=>-1,'width'=>0,'y'=>0.5] as $k=>$v) $reject(array_replace($model,['positions'=>[array_replace($position,[$k=>$v])]]));
 $reject(array_replace($model,['positions'=>[$position,array_replace($position,['position'=>'k01-01'])]]));
+$imagePosition=array_replace($position,['placement_source'=>'image_proposal','source_label'=>'FICTIEVE GEVEL.png']);
+$imageModel=array_replace($model,['positions'=>[$imagePosition]]);
+if(OfficeBuildingModel::normalize($imageModel,$elements)!==$imageModel)throw new RuntimeException('Image proposal source lost');
+$reject(array_replace($imageModel,['positions'=>[array_replace($imagePosition,['source_label'=>''])]]));
+$reject(array_replace($imageModel,['positions'=>[array_replace($imagePosition,['placement_source'=>'unknown'])]]));
 $observations=[];
 foreach(['opening.width.middle'=>1200.4,'opening.height.middle'=>1300.7] as $k=>$v) $observations[]=['key'=>$k,'provenance'=>'measured','method'=>'manual_tape','value'=>['value'=>$v,'unit'=>'mm'],'confidence'=>0.8,'uncertaintyMm'=>3.0];
 $measured=array_replace($model,['positions'=>[array_replace($position,['measure'=>$observations])]]);
