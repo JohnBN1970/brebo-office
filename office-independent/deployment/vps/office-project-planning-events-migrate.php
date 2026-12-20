@@ -134,7 +134,7 @@ try {
 
     $verifyTable = static function(PDO $db): void {
         $columns = $db->query(
-            "SELECT COLUMN_NAME,COLUMN_TYPE FROM information_schema.COLUMNS
+            "SELECT COLUMN_NAME,DATA_TYPE,COLUMN_TYPE FROM information_schema.COLUMNS
              WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_project_plan_events'
              ORDER BY ORDINAL_POSITION"
         )->fetchAll(PDO::FETCH_ASSOC);
@@ -142,31 +142,62 @@ try {
             'id'=>'bigint(20) unsigned','project_id'=>'bigint(20) unsigned',
             'activity_id'=>'bigint(20) unsigned','revision_before'=>'int(10) unsigned',
             'revision_after'=>'int(10) unsigned','actor_user_id'=>'bigint(20) unsigned',
-            'event_type'=>'varchar(40)','before_json'=>'json','after_json'=>'json',
-            'created_at'=>'timestamp',
+            'event_type'=>'varchar(40)','created_at'=>'timestamp',
         ];
         $actual = [];
-        foreach ($columns as $column) $actual[$column['COLUMN_NAME']] = strtolower($column['COLUMN_TYPE']);
-        if ($actual !== $expected) planningEventsDeny('EVENT_TABLE_COLUMNS_MISMATCH');
+        $jsonTypes = [];
+        foreach ($columns as $column) {
+            $name = (string)$column['COLUMN_NAME'];
+            $actual[$name] = strtolower((string)$column['COLUMN_TYPE']);
+            if (in_array($name,['before_json','after_json'],true)) {
+                $jsonTypes[$name] = strtolower((string)$column['DATA_TYPE']);
+            }
+        }
+        foreach ($expected as $name=>$type) {
+            if (($actual[$name]??null) !== $type) planningEventsDeny('EVENT_TABLE_COLUMNS_MISMATCH');
+        }
+        if (count($columns)!==10 || count($jsonTypes)!==2
+            || !in_array($jsonTypes['before_json']??'', ['json','longtext'],true)
+            || !in_array($jsonTypes['after_json']??'', ['json','longtext'],true)) {
+            planningEventsDeny('EVENT_TABLE_JSON_COLUMNS_MISMATCH');
+        }
+        // MySQL exposes native JSON; MariaDB implements its JSON alias as
+        // LONGTEXT with an automatic JSON_VALID check. Verify the latter too.
+        if (($jsonTypes['before_json']??'')==='longtext' || ($jsonTypes['after_json']??'')==='longtext') {
+            $create = $db->query('SHOW CREATE TABLE office_project_plan_events')->fetch(PDO::FETCH_NUM);
+            $definition = is_array($create) ? (string)($create[1]??'') : '';
+            foreach (['before_json','after_json'] as $name) {
+                if (!preg_match('/CHECK\\s*\\(\\s*json_valid\\s*\\(\\s*\`?'.preg_quote($name,'/').'\`?\\s*\\)\\s*\\)/i',$definition)) {
+                    planningEventsDeny('EVENT_TABLE_JSON_VALIDATION_MISSING');
+                }
+            }
+        }
         $engine = $db->query(
             "SELECT ENGINE FROM information_schema.TABLES
              WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_project_plan_events'"
         )->fetchColumn();
         if ($engine !== 'InnoDB') planningEventsDeny('EVENT_TABLE_ENGINE_MISMATCH');
-        $fk = $db->query(
-            "SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
+        $fkRows = $db->query(
+            "SELECT COLUMN_NAME,REFERENCED_COLUMN_NAME
+             FROM information_schema.KEY_COLUMN_USAGE
              WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_project_plan_events'
                AND CONSTRAINT_NAME='fk_plan_event_activity'
                AND REFERENCED_TABLE_NAME='office_project_plan_activities'
-               AND REFERENCED_COLUMN_NAME='id'"
-        )->fetchColumn();
-        if ((int)$fk !== 1) planningEventsDeny('EVENT_TABLE_FOREIGN_KEY_MISMATCH');
-        $unique = $db->query(
-            "SELECT COUNT(*) FROM information_schema.STATISTICS
+             ORDER BY ORDINAL_POSITION"
+        )->fetchAll(PDO::FETCH_KEY_PAIR);
+        if ($fkRows !== ['project_id'=>'project_id','activity_id'=>'id']) {
+            planningEventsDeny('EVENT_TABLE_FOREIGN_KEY_MISMATCH');
+        }
+        $uniqueColumns = $db->query(
+            "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',')
+             FROM information_schema.STATISTICS
              WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_project_plan_events'
-               AND INDEX_NAME='uq_plan_event_revision' AND NON_UNIQUE=0"
+               AND INDEX_NAME='uq_plan_event_revision' AND NON_UNIQUE=0
+             GROUP BY INDEX_NAME"
         )->fetchColumn();
-        if ((int)$unique !== 1) planningEventsDeny('EVENT_TABLE_UNIQUE_KEY_MISMATCH');
+        if ($uniqueColumns !== 'project_id,activity_id,revision_after') {
+            planningEventsDeny('EVENT_TABLE_UNIQUE_KEY_MISMATCH');
+        }
     };
 
     if ($tableExists && $registered !== false) {
