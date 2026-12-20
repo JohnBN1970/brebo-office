@@ -213,7 +213,17 @@ $insert->execute([8,'memo','pb25-v25',null,json_encode($sourceMemo)]);
 $insert->execute([7,'memo','pb25-v25',null,json_encode(array_replace($sourceMemo,['source_key'=>'PB25-0009','project_name'=>'Loevestein / Qbuild']))]);
 $insert->execute([8,'memo','pb25-v25','2026-12-01',json_encode($sourceMemo)]);
 $read=Snapshot::read($db,[$sourceProject]);
-checkGantt(count($read)===1&&(int)$read[0]['id']===8,'only supplied ACL-scoped project and active memo read');
+checkGantt($read===[],'unverified synthetic memo never presented as imported history');
+checkGantt(!Snapshot::verified($sourceMemo),'source label alone is not import evidence');
+checkGantt(Snapshot::fingerprint(['b'=>[1.0,1.25,null],'a'=>'Test / é'])==='3435d58cff9a30514465aec69bd2dc9ad176a5133dac4d6db505cf2b776c5bd5','canonical source digest contract');
+checkGantt(Snapshot::fingerprint(['a'=>'Test / é','b'=>[1,1.25,null]])===Snapshot::fingerprint(['b'=>[1.0,1.25,null],'a'=>'Test / é']),'storage order and integer spelling independent');
+require_once dirname(__DIR__).'/src/Project/OfficeProjectmanagerRepository.php';
+$reservedRepo=new \\Brebo\\Office\\Project\\OfficeProjectmanagerRepository($db);
+foreach (['pb25-v25','PB25-V25'] as $reservedKey) {
+  try { $reservedRepo->save(8,1,'memo',$reservedKey,'Bron',$sourceMemo,0); checkGantt(false,'reserved historical key unexpectedly writable'); }
+  catch (DomainException $e) { checkGantt($e->getMessage()==='Historische bronregistratie is alleen-lezen.','generic writes to reserved historical record denied'); }
+}
+
 $insert->execute([8,'memo','pb25-v25',null,json_encode($sourceMemo)]);
 checkGantt(Snapshot::read($db,[$sourceProject])===[],'ambiguous active memo fails closed');
 echo "PLANBOARD_V25_SOURCE_VIEW_TEST_OK\n";
