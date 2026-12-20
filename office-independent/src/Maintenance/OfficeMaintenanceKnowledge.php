@@ -31,7 +31,9 @@ final class OfficeMaintenanceKnowledge
     {
         $this->catalogDb=$catalogDb;
         $access = new OfficeAiKnowledgeAccess($db);
-        $this->store = new OfficeAiKnowledgeStore($db, \Closure::fromCallable($access));
+        require_once dirname(__DIR__).'/Documents/OfficeAiKnowledgeSourceValidator.php';
+        $validator = new \Brebo\Office\Documents\OfficeAiKnowledgeSourceValidator($db,$catalogDb);
+        $this->store = new OfficeAiKnowledgeStore($db, \Closure::fromCallable($access), \Closure::fromCallable($validator));
     }
 
     /** Material prices live in the existing canonical catalogue connection, not necessarily the Office core DB. */

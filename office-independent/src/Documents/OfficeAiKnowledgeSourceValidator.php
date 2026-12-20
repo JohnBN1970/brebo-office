@@ -15,7 +15,6 @@ final class OfficeAiKnowledgeSourceValidator
 
     public function __invoke(string $actor,string $type,string $scope,string $domain,array $row):bool
     {
-        if($type!=='project'||!preg_match('/^[1-9][0-9]{0,18}$/D',$scope))return false;
         $raw=(string)($row['content']??'');
         $reference=$row['source_reference']??$row['source']??'';
         $reservedSource=is_string($reference)&&(str_starts_with($reference,'office:material-price:')
@@ -25,6 +24,8 @@ final class OfficeAiKnowledgeSourceValidator
         if(!is_array($content))return !$reservedSource;
         if(!in_array(($content['schema']??null),['mjop_price_evidence_v1','mjop_calc_recipe_evidence_v1'],true))
             return !$reservedSource;
+        // Only reserved MJOP evidence requires project scope; generic company/deal knowledge retains its existing access rules.
+        if($type!=='project'||!preg_match('/^[1-9][0-9]{0,18}$/D',$scope)||(string)(int)$scope!==$scope)return false;
         if(!is_string($row['content_sha256']??null)||!hash_equals($row['content_sha256'],hash('sha256',$raw)))return false;
         try{
             if($this->maintenance===null){
