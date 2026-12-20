@@ -129,4 +129,7 @@ if (!OfficeProductionRuntime::databaseConnectionVerified()) {
     exit('Productiedatabase niet beschikbaar.');
 }
 
+// This request-local marker is created only after all isolated runtime,
+// method, storage, handler and authenticated DB checks above succeeded.
+define('OFFICE_PRODUCTION_DISPATCH_HANDLER', $handler);
 require $handler;

@@ -92,7 +92,7 @@ final class OfficeProductionRecoveryQueue
             $q = $this->db->query(
                 'SELECT address_hash FROM office_production_recovery_requests
                  WHERE expires_at>UTC_TIMESTAMP()
-                 ORDER BY requested_at,address_hash LIMIT 1 FOR UPDATE'
+                 ORDER BY verified_address DESC,requested_at,address_hash LIMIT 1 FOR UPDATE'
             );
             $digest = $q->fetchColumn();
             $q->closeCursor();

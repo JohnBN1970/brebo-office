@@ -117,10 +117,36 @@ try {
         verify(!isset($routes[$path]) && Runtime::allowedMethods($path) === [], 'Unaccepted route rejected');
     }
 
+    // Fixture-only route/dispatch contracts. Never enable the real runtime.
+    $projectHandler=realpath(__DIR__.'/../public/office-project.php');
+    verify(is_string($projectHandler), 'Native project handler fixture exists');
+    $getProject=['REQUEST_URI'=>'/office/projecten/detail','REQUEST_METHOD'=>'GET'];
+    $postProject=['REQUEST_URI'=>'/office/projecten/detail','REQUEST_METHOD'=>'POST'];
+    verify(Runtime::productionHandlerContext($projectHandler, ['HTTP_HOST'=>Runtime::HOST]),
+        'Production host requires checked dispatch');
+    verify(Runtime::productionHandlerContext(Runtime::ROOT.'/releases/'.$sha.'/public/office-project.php', []),
+        'Production release requires checked dispatch independent of Host');
+    verify(!Runtime::dispatchMatches($projectHandler,$getProject,null),
+        'Direct native handler without checked dispatch denied');
+    verify(Runtime::dispatchMatches($projectHandler,$getProject,$projectHandler),
+        'Checked native GET dispatch matches exact handler');
+    verify(!Runtime::dispatchMatches($projectHandler,$postProject,$projectHandler),
+        'Read-only project dispatch cannot authorize write method');
+    verify(!Runtime::dispatchMatches($projectHandler,$getProject,__DIR__.'/../public/office-projects.php'),
+        'Dispatch authorization cannot cross handlers');
+    foreach (array_unique(array_values($routes)) as $handler) {
+        $source=file_get_contents(__DIR__.'/../public/'.$handler);
+        verify(is_string($source) && str_contains($source,'OfficeProductionRuntime::requireDispatchedHandler(__FILE__, $_SERVER);'),
+            'Native production handler enforces request-local dispatch guard');
+    }
+
     $router = file_get_contents(__DIR__.'/../public/production-index.php');
     verify(is_string($router) && strpos($router, 'OfficeProductionRuntime::allowedMethods($path)') !== false
         && strpos($router, '$methods = OfficeProductionRuntime::allowedMethods($path);') < strpos($router, 'require $handler;'),
         'Router checks method policy before dispatch');
+    verify(strpos($router, 'OfficeProductionRuntime::databaseConnectionVerified()') < strpos($router, "define('OFFICE_PRODUCTION_DISPATCH_HANDLER', \$handler)")
+        && strpos($router, "define('OFFICE_PRODUCTION_DISPATCH_HANDLER', \$handler)") < strpos($router, 'require $handler;'),
+        'Router marks checked dispatch only after database gate');
     $authenticator = file_get_contents(__DIR__.'/../src/Intake/WebsiteOfficeOperatorAuthenticator.php');
     verify(is_string($authenticator)
         && str_contains($authenticator, 'DUMMY_PASSWORD_HASH')

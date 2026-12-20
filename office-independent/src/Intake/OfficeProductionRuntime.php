@@ -10,6 +10,48 @@ final class OfficeProductionRuntime
     public const ROOT = '/srv/brebo/office';
     public const MOUNT = '/office';
 
+    /**
+     * The isolated production release may execute native handlers only through
+     * the checked router. Request-local dispatch identity cannot be set by HTTP.
+     * Recognize the production root or trusted configuration even if the request
+     * host or activation flags are absent/mismatched.
+     */
+    public static function productionHandlerContext(string $handler, array $server): bool
+    {
+        $release = dirname($handler, 2);
+        $resolved = realpath($release);
+        $host = strtolower((string)($server['HTTP_HOST'] ?? ''));
+        return $release === self::ROOT || str_starts_with($release, self::ROOT . '/')
+            || (is_string($resolved) && ($resolved === self::ROOT || str_starts_with($resolved, self::ROOT . '/')))
+            || $host === self::HOST || str_starts_with($host, self::HOST . ':')
+            || getenv('OFFICE_PUBLIC_HOST') === self::HOST
+            || getenv('OFFICE_PRODUCTION_RUNTIME_ENABLED') === 'enabled'
+            || (is_string(getenv('OFFICE_PRODUCTION_RELEASE_SHA')) && getenv('OFFICE_PRODUCTION_RELEASE_SHA') !== '');
+    }
+
+    /** Pure route/handler/method contract; only the checked router sets the marker. */
+    public static function dispatchMatches(string $handler, array $server, ?string $authorizedHandler): bool
+    {
+        $path = parse_url((string)($server['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+        return is_string($path)
+            && (self::routes()[$path] ?? null) === basename($handler)
+            && in_array($server['REQUEST_METHOD'] ?? '', self::allowedMethods($path), true)
+            && $authorizedHandler !== null
+            && $handler === $authorizedHandler
+            && realpath($handler) === $handler;
+    }
+
+    public static function requireDispatchedHandler(string $handler, array $server): void
+    {
+        if (!self::productionHandlerContext($handler, $server)) return;
+        $authorized = defined('OFFICE_PRODUCTION_DISPATCH_HANDLER')
+            ? constant('OFFICE_PRODUCTION_DISPATCH_HANDLER') : null;
+        if (!is_string($authorized) || !self::dispatchMatches($handler, $server, $authorized)) {
+            http_response_code(404);
+            exit('Pagina niet beschikbaar.');
+        }
+    }
+
     public static function allows(
         string $release,
         array $server

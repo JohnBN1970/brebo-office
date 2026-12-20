@@ -272,6 +272,11 @@ check(!$queue->enqueue('another-unknown@example.invalid'), 'Unverified recovery 
 check($queue->enqueue('fixture@example.invalid'), 'Verified operator retains reserved recovery capacity');
 check((int)$db->query('SELECT COUNT(*) FROM office_production_recovery_requests WHERE verified_address=1')->fetchColumn()===1,
     'Reserved admission remains generic but is classified atomically');
+// Verified work keeps access to the reserved capacity and service order.
+// Use only the synthetic pending rows in this disposable fixture.
+$db->exec('UPDATE office_production_recovery_requests SET requested_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 MINUTE) WHERE verified_address=0');
+check($queue->takeOne()===hash('sha256','fixture@example.invalid'),
+    'Verified recovery work is prioritized ahead of older unverified requests');
 $db->exec('DELETE FROM office_production_recovery_requests');
 echo "PRODUCTION_RECOVERY_QUEUE_FIXTURE_PASS\n";
 
