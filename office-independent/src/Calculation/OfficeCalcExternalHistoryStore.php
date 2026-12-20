@@ -249,10 +249,17 @@ SQL;
             $tail=$commercial['tail_rows']??null;
             self::require(is_array($tail)&&array_is_list($tail)&&count($tail)>=6&&count($tail)<=1000,
                 'Bevestigde commerciële bronstaart ontbreekt.');
-            $q=$db->prepare('SELECT v.id AS version_id,v.version_no,v.status,s.modified_at_utc,s.modified_origin,s.source_sha256
+            $q=$db->prepare('SELECT v.id AS version_id,v.version_no,v.status,s.modified_at_utc,s.modified_origin,
+                       s.source_sha256,s.reviewed_by,s.confirmed_by,s.review_sha256
                 FROM office_calc_external_version_sources s JOIN calculation_versions v ON v.id=s.version_id
                 WHERE s.calculation_id=? ORDER BY s.modified_at_utc,v.version_no');
             $q->execute([(int)$identity['id']]);$sourceHistory=$q->fetchAll(PDO::FETCH_ASSOC);
+            foreach($sourceHistory as &$sourceItem){
+                $sourceItem['can_promote']=(int)$sourceItem['reviewed_by']===$actor
+                    &&($sourceItem['confirmed_by']===null||(int)$sourceItem['confirmed_by']===$actor);
+                unset($sourceItem['reviewed_by'],$sourceItem['confirmed_by'],$sourceItem['review_sha256']);
+            }
+            unset($sourceItem);
             unset($revision['commercial_json']);
             $hours='0.0000';
             foreach($rows as $row){$hours=bcadd($hours,(string)($row['calc_labor_hours']??'0'),4);}
@@ -417,7 +424,7 @@ SQL;
 
             $state=$audit->state($draft);
             $review=['contract'=>'office-calc-confirmed-external-structure-archive-v1','draft_id'=>$draft,'native_calculation_id'=>$native,
-                'reviewed_by'=>$actor,'source_retained'=>true,'identity_confirmed'=>true,'mapping_complete'=>false,
+                'reviewed_by'=>$actor,'deal_revision'=>$dealRevision,'source_retained'=>true,'identity_confirmed'=>true,'mapping_complete'=>false,
                 'archive_only'=>true,'structure_archive_confirmed'=>true,'source_manifest_sha256'=>$e['source_manifest_sha256'],
                 'upload_job_id'=>$job,'preview_review_sha256'=>$previewSha,
                 'revision'=>['calculation_id'=>$native,'source_sha256'=>$e['source_sha256'],...$sourceRevision],
