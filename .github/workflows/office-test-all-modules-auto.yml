@@ -713,6 +713,11 @@ jobs:
     needs: [core, integration_api, workspace_browser]
     if: always()
     steps:
+      - name: Reject conflicting isolated Worker publication requests
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true && inputs.deploy_moneybird_roundtrip_acceptance == true
+        run: |
+          echo '::error::Select exactly one isolated Worker publication option.'
+          exit 1
       - name: Require every regression group to succeed
         env:
           CORE: ${{ needs.core.result }}
@@ -728,7 +733,7 @@ jobs:
     name: Office-test deployment and acceptance
     environment: office-test
     needs: validate
-    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
+    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && (inputs.deploy_accounting_acceptance == true || inputs.deploy_moneybird_roundtrip_acceptance == true)) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -842,7 +847,7 @@ jobs:
   vps_deploy:
     name: Office-test VPS release
     needs: validate
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && (inputs.deploy_accounting_acceptance == true || inputs.deploy_moneybird_roundtrip_acceptance == true)) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
     environment: office-test-vps
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -904,7 +909,7 @@ jobs:
   accounting_acceptance:
     name: Deploy isolated Moneybird accounting acceptance and prove TEST-2026-001
     needs: validate
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.deploy_accounting_acceptance == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.deploy_accounting_acceptance == true && inputs.deploy_moneybird_roundtrip_acceptance != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
