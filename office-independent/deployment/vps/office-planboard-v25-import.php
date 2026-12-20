@@ -179,8 +179,9 @@ try {
     $blocked=[];
     $planned=[];
     $relationByName=[];
+    $countedCustomerNames=[];
     $findRelation=function(string $displayName) use($db,&$relationByName): ?int {
-        if(isset($relationByName[$displayName])) return $relationByName[$displayName];
+        if(array_key_exists($displayName,$relationByName)) return $relationByName[$displayName]>0?$relationByName[$displayName]:null;
         $external='CUSTOMER-'.substr(hash('sha256',$displayName),0,40);
         $q=$db->prepare(
             "SELECT r.id,r.display_name,r.relation_kind,r.status
@@ -247,7 +248,15 @@ try {
             $membership=$db->prepare("SELECT 1 FROM office_project_memberships WHERE project_id=7 AND operator_id=1 AND permission='manage'");
             $membership->execute();
             if(!$membership->fetchColumn()) planboardDeny('QBUILD_PROJECT_MANAGE_MEMBERSHIP_REQUIRED');
-            if($mode==='--plan') $counts['existing_project']++;
+            if($mode==='--plan') {
+                $counts['existing_project']++;
+                $counts['existing_customer']++;
+                $counts['existing_deal']++;
+                $counts['existing_contract']++;
+                $q=$db->prepare("SELECT COUNT(*) FROM office_projectmanager_records WHERE project_id=7 AND record_type='memo' AND record_key='pb25-v25' AND archived_at IS NULL");
+                $q->execute();
+                if((int)$q->fetchColumn()===1) $counts['existing_memo']++; else $counts['new_memo']++;
+            }
             $planned[$sourceKey]=['project_id'=>7,'relation_id'=>4,'deal_id'=>11,'contract_id'=>5,'existing'=>true];
             continue;
         }
@@ -260,8 +269,11 @@ try {
             planboardDeny('FICTITIOUS_TEST_CUSTOMER_OR_DEAL_REQUIRED');
         }
         $relationId=$findRelation($customerName);
-        if($relationId===null) $counts['new_customer']++;
-        else $counts['existing_customer']++;
+        if(!isset($countedCustomerNames[$customerName])) {
+            $countedCustomerNames[$customerName]=true;
+            if($relationId===null) $counts['new_customer']++;
+            else $counts['existing_customer']++;
+        }
 
         $q=$db->prepare('SELECT id,title,status FROM office_projects WHERE code=? ORDER BY id');
         $q->execute([$projectCode]);
@@ -270,6 +282,18 @@ try {
         $projectId=count($projectRows)===1?(int)$projectRows[0]['id']:null;
         if($projectId!==null && $projectRows[0]['title']!==$title) planboardDeny('PROJECT_CODE_TITLE_MISMATCH_'.$projectCode);
         if($projectId===null) $counts['new_project']++; else $counts['existing_project']++;
+        if($projectId===null) $counts['new_activity']++;
+        else {
+            $q=$db->prepare('SELECT COUNT(*) FROM office_project_plan_activities WHERE project_id=? AND code=?');
+            $q->execute([$projectId,$projectCode]);
+            if((int)$q->fetchColumn()===1) $counts['existing_activity']++; else $counts['new_activity']++;
+        }
+        if($projectId===null) $counts['new_memo']++;
+        else {
+            $q=$db->prepare("SELECT COUNT(*) FROM office_projectmanager_records WHERE project_id=? AND record_type='memo' AND record_key='pb25-v25' AND archived_at IS NULL");
+            $q->execute([$projectId]);
+            if((int)$q->fetchColumn()===1) $counts['existing_memo']++; else $counts['new_memo']++;
+        }
 
         $dealId=null;
         if($relationId!==null) {
