@@ -51,6 +51,25 @@ function providerFetchMock() {
 
 describe("Moneybird accounting provider adapter", () => {
   afterEach(() => vi.unstubAllGlobals());
+  it("preserves an explicitly null percentage rather than rejecting the entire VAT catalogue", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json([
+      { id: "654", name: "21% btw", percentage: 21, tax_rate_type: "purchase_invoice" },
+      { id: "655", name: "Bijzonder tarief", percentage: null, tax_rate_type: "purchase_invoice" },
+    ])));
+    const provider = new MoneybirdAccountingProvider(providerEnv);
+    expect(await provider.listTaxRates()).toMatchObject([
+      { provider_tax_rate_id: "654", percentage: "21" },
+      { provider_tax_rate_id: "655", percentage: null },
+    ]);
+  });
+  it("still rejects a missing or invalid VAT percentage", async () => {
+    for (const row of [{}, { percentage: "invalid" }]) {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json([
+        { id: "654", name: "Test", tax_rate_type: "purchase_invoice", ...row },
+      ])));
+      await expect(new MoneybirdAccountingProvider(providerEnv).listTaxRates()).rejects.toThrow("Invalid Moneybird tax rate response.");
+    }
+  });
   it("normalizes classified invoice lines, ledger taxonomy and VAT rates", async () => {
     const fetchMock = providerFetchMock();
     vi.stubGlobal("fetch", fetchMock);
@@ -112,6 +131,27 @@ describe.each([
     expect(response.status).toBe(503);
     expect(((await response.json()) as { error: { code: string } }).error.code).toBe("accounting_provider_read_disabled");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("identifies which source failed without logging provider data", async () => {
+    const fetchMock = providerFetchMock();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/tax_rates.json")) return Response.json([{ id: "654", percentage: "private-message" }]);
+      return fetchMock(input, init);
+    }));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const response = await route.fetch(await signedRequest("/v1/accounting/provider/snapshot"), {
+        ...env, AI: { toMarkdown: vi.fn() }, BREBO_SHARED_SECRET: secret, MONEYBIRD_ADMINISTRATION_ID: "999",
+        MONEYBIRD_ACCESS_TOKEN: "private-token", MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED: "enabled",
+      } as Parameters<typeof router.fetch>[1]);
+      expect(response.status).toBe(502);
+      expect(await response.json()).toMatchObject({ error: { code: "accounting_provider_read_failed" } });
+      const messages = JSON.stringify(log.mock.calls);
+      expect(messages).toContain("tax_rates");
+      expect(messages).toContain("invalid_provider_response");
+      expect(messages).not.toContain("private-message");
+      expect(messages).not.toContain("private-token");
+    } finally { log.mockRestore(); }
   });
   it("returns a normalized, read-only snapshot when explicitly enabled", async () => {
     const fetchMock = providerFetchMock(); vi.stubGlobal("fetch", fetchMock);

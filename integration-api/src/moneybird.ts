@@ -40,7 +40,7 @@ export interface MoneybirdLedgerAccountResult {
   financial_account_id: string | null; created_at: string | null; updated_at: string | null;
 }
 export interface MoneybirdTaxRateResult {
-  id: string; name: string; percentage: string; tax_rate_type: string;
+  id: string; name: string; percentage: string | null; tax_rate_type: string;
   show_tax: boolean | null; active: boolean | null; country: string | null;
   created_at: string | null; updated_at: string | null;
 }
@@ -90,9 +90,9 @@ export async function listTaxRates(env: Env): Promise<MoneybirdTaxRateResult[]> 
       const row = candidate as Record<string, unknown>;
       const id = String(row.id ?? "");
       const name = stringValue(row.name) ?? "";
-      const percentage = stringValue(row.percentage) ?? "";
+      const percentage = row.percentage === null ? null : stringValue(row.percentage) ?? "";
       const taxRateType = stringValue(row.tax_rate_type) ?? "";
-      if (!/^\d+$/.test(id) || !name || !/^-?\d+(?:\.\d+)?$/.test(percentage) || !taxRateType) {
+      if (!/^\d+$/.test(id) || !name || (percentage !== null && !/^-?\d+(?:\.\d+)?$/.test(percentage)) || !taxRateType) {
         throw new MoneybirdResponseError(502, "Invalid Moneybird tax rate response.");
       }
       return {
