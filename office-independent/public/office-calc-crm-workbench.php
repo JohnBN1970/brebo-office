@@ -361,6 +361,10 @@ try {
             $result=$repo->applyApprovedHousingPackage($draft,$actor,$_POST['package'],$rights,(string)($_POST['expected_revision']??''),$materialSource);
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&recipe_id='.rawurlencode($result['instances'][0]).'#calc-recipes',true,303);exit;
         }
+        if ($action==='apply_glass_position') {
+            $repo->applyGlassPosition($draft,$actor,$_POST,$rights,(string)($_POST['expected_revision']??''),$materialSource);
+            header('Location: '.$workbenchUrl.'?draft_id='.$draft.'#calc-recipes',true,303);exit;
+        }
         if ($action==='save_building_recipe') {
             $recipeId=$repo->saveBuildingRecipe($draft,$actor,(int)($_POST['element_id']??0),(int)($_POST['element_revision']??0),$_POST,$rights,(string)($_POST['expected_revision']??''),$materialSource);
             header('Location: '.$workbenchUrl.'?draft_id='.$draft.'&recipe_id='.rawurlencode($recipeId).'#calc-recipes',true,303);exit;
@@ -1088,6 +1092,7 @@ require __DIR__.'/office-calc-crm-heading-panel.php';
 require __DIR__.'/office-calc-block-order-panel.php';
 echo '</div><div id="panel-sources" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-sources" hidden>';
 require __DIR__.'/office-calc-document-panel.php';
+require __DIR__.'/office-calc-glass-panel.php';
 require __DIR__.'/office-calc-ai-panel.php';
 echo '</div><div id="panel-recipes" class="calc-tab-panel" role="tabpanel" aria-labelledby="tab-recipes" hidden>';
 require __DIR__.'/office-calc-crm-recipe-panel.php';
