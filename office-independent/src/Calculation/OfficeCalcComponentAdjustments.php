@@ -100,8 +100,17 @@ final class OfficeCalcComponentAdjustments
             ||($row['calc_material_loss_percent']??null)!==null||($row['calc_extra_labor_hours']??null)!==null
             ||($details['_office_rule_v1']['type']??'normal')!=='normal'
             ||($details['_office_rule_v1']['actual_quantity']??null)!==null
-            ||array_diff(array_keys($details),[self::KEY,'_office_rule_v1'])!==[])
+            ||array_diff(array_keys($details),[self::KEY,'_office_rule_v1','_office_external_source_v1'])!==[])
             throw new DomainException('Ongeldige vastgelegde componentcorrectie.');
+        if(array_key_exists('_office_external_source_v1',$details)){
+            $source=$details['_office_external_source_v1'];
+            if(!is_array($source)||!is_string($source['source_sha256']??null)
+                ||!preg_match('/^[a-f0-9]{64}$/D',$source['source_sha256'])
+                ||!is_int($source['source_version_id']??null)||$source['source_version_id']<1
+                ||!is_int($source['source_ordinal']??null)||$source['source_ordinal']<1
+                ||!is_string($source['source_code']??null)||!is_string($source['memo']??null))
+                throw new DomainException('Ongeldige oorspronkelijke .calc-herkomst bij componentcorrectie.');
+        }
         $components=[];
         foreach(self::COLUMNS as $kind=>$column)$components[$kind]=self::number((string)($row[$column]??''));
         $base=$components;

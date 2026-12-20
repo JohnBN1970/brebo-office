@@ -57,7 +57,7 @@ try {
         echo '</main></body></html>';exit;
     }
     $repo=new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db);
-    $items=$repo->listForViews($openOnly);
+    $items=$repo->listForViews($openOnly,(int)$operator->operatorId);
     $openCount=$openOnly?$repo->countOpen():null;
 } catch (Throwable $e) { http_response_code(503); exit('Deals tijdelijk niet beschikbaar.'); }
 if (session_status()!==PHP_SESSION_ACTIVE) {

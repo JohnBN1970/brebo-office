@@ -15,6 +15,11 @@
   });
   const allowed=zone=>moving && (next[moving.dataset.crmStage]||[]).includes(zone.dataset.crmStage);
   root.querySelectorAll('article[data-crm-id][draggable]').forEach(card=>{
+    if(card.dataset.crmAutoStage==='1'){
+      card.draggable=false;
+      card.title='Deze fase volgt automatisch uit de aanwezige calculatie en offerte.';
+      return;
+    }
     const targets=next[card.dataset.crmStage]||[];
     card.draggable=targets.length>0;
     if (!targets.length) {

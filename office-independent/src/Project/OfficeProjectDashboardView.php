@@ -190,14 +190,22 @@ final class OfficeProjectDashboardView
         return $html.$planHtml.'<p class="project-muted">Activiteitentellingen zijn geen gewogen fysieke uitvoeringspercentages. Woningverdeling en verstreken tijd tellen niet als uitvoeringsvoortgang.</p><a href="'.self::e($base.'&tab=planning').'">Planning openen</a></div>';
     }
 
-    public static function layout(string $metrics,string $chart,string $plan,string $attention,string $buildings,string $team): string
+    /** Secondary evidence stays available, but does not dominate the first screen. */
+    public static function details(string $content,string $summary='Meer projectinformatie'): string
     {
-        return '<div class="project-dashboard project-dashboard-compact"><h2>Project in één oogopslag</h2>'.$metrics.$chart
+        if (trim($content)==='') return '';
+        return '<details class="project-dashboard-details"><summary>'.self::e($summary).'</summary>'
+            .'<div class="project-dashboard-details__content">'.$content.'</div></details>';
+    }
+
+    public static function layout(string $metrics,string $details,string $plan,string $attention,string $buildings,string $team): string
+    {
+        return '<div class="project-dashboard project-dashboard-compact"><h2>Project in één oogopslag</h2>'.$metrics
             .'<div class="project-dashboard-grid">'
             .'<article class="project-panel"><h3>Planning &amp; uitvoering</h3>'.$plan.'</article>'
             .'<article class="project-panel"><h3>Aandachtspunten</h3>'.$attention.'</article>'
             .'<article class="project-panel"><h3>Gebouwen</h3>'.$buildings.'</article>'
             .'<article class="project-panel"><h3>Projectteam</h3>'.$team.'</article>'
-            .'</div></div>';
+            .'</div>'.$details.'</div>';
     }
 }
