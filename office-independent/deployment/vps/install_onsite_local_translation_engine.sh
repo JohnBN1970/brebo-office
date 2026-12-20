@@ -17,6 +17,7 @@ GROUP=brebo-office-test-language
 USER=brebo-office-test-translation
 APP=/opt/brebo-office-test-onsite-translation
 DATA=/var/lib/brebo/office-test-onsite-translation
+CACHE="$DATA/cache"
 MODEL="$DATA/model"
 KEY=/var/lib/brebo/office-test-onsite-translation/secret.key
 UNIT=/etc/systemd/system/brebo-office-test-onsite-translation.service
@@ -104,6 +105,7 @@ for file in config.json model.bin spiece.model model-source.json; do
 done
 
 install -d -o root -g root -m 0755 "$DATA"
+install -d -o "$USER" -g "$GROUP" -m 0750 "$CACHE" "$CACHE/hub"
 if [[ ! -e "$KEY" ]]; then
   tmp="$(mktemp /run/onsite-madlad-key.XXXXXX)"
   openssl rand -hex 32 > "$tmp"
@@ -116,7 +118,7 @@ else
 fi
 install -o root -g root -m 0644 "$SOURCE_ROOT/deployment/vps/brebo-office-test-onsite-translation.service" "$UNIT"
 systemctl daemon-reload
-systemctl start brebo-office-test-onsite-translation.service
+systemctl enable --now brebo-office-test-onsite-translation.service
 for attempt in {1..60}; do
   if [[ -S /run/brebo-office-test-onsite-translation/engine.sock ]]; then
     echo "LOCAL_MADLAD_SOCKET=READY"
