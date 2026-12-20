@@ -152,7 +152,7 @@ final class OfficeCalcExternalRevisionPromoter
         return $json;
     }
 
-    private function noteDetails(array $record,int $ordinal,string $sourceSha,int $sourceVersion):string
+    private function noteDetails(array $record,int $ordinal,string $sourceSha,int $sourceVersion,int $part,int $parts):string
     {
         $details=[
             OfficeCalcLineRules::KEY=>['type'=>'note','vat_percent'=>'21.00'],
@@ -164,7 +164,8 @@ final class OfficeCalcExternalRevisionPromoter
                 'source_position'=>(string)($record['volgnr']??''),
                 'source_tabs'=>(string)($record['tabs']??''),
                 'source_code'=>(string)($record['stuurcode']??''),
-                'memo'=>(string)($record['memotekst']??''),
+                'memo'=>$part===1?(string)($record['memotekst']??''):'',
+                'source_fragment_index'=>$part,'source_fragment_count'=>$parts,
                 'source_unit'=>(string)($record['eenheid']??''),
                 'source_quantity'=>(string)($record['aantal']??''),
                 'source_price'=>(string)($record['prijs']??''),
@@ -176,6 +177,20 @@ final class OfficeCalcExternalRevisionPromoter
         $json=json_encode($details,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
         if(strlen($json)>65000)throw new DomainException('De bronnotitie is te groot voor de bewerkbare calculatie.');
         return $json;
+    }
+
+    /** Native descriptions are limited to 500 characters. A source text
+     * remains a single logical note; all its ordered, individually editable
+     * fragments preserve the entire text without creating any financial line. */
+    private static function noteText(array $record,int $ordinal):string
+    {
+        $description=(string)($record['omschrijving']??'');
+        $memo=(string)($record['memotekst']??'');
+        if(trim($description)===''&&$memo!==''&&$memo!=='__OFFICE_NULL_REVIEW__')$description=$memo;
+        if(trim($description)==='')$description='Bronnotitie '.$ordinal;
+        if(!mb_check_encoding($description,'UTF-8')||strlen($description)>65000)
+            throw new DomainException('Een brontekstregel overschrijdt de veilige bronlimiet.');
+        return $description;
     }
 
     private function verifyRows(array $candidate,array $rows,array $version,array $source):void
@@ -375,7 +390,7 @@ final class OfficeCalcExternalRevisionPromoter
             $this->require($targetVersion>0,'Nieuwe native revisie kon niet worden aangemaakt.');
             $columns=$this->tableColumns('calculation_lines');
             $headingRepository=new OfficeCalcHeadingRepository($this->db);
-            $headingByOrdinal=[];$headingCount=0;$noteCount=0;$lineCount=0;$insertedRows=[];
+            $headingByOrdinal=[];$headingCount=0;$noteCount=0;$noteFragments=0;$lineCount=0;$insertedRows=[];
             if($structured){
                 $evidence=$review['structure_evidence'];$records=$evidence['records'];$rawRecords=$evidence['source_records'];
                 foreach($records as $link){
@@ -403,7 +418,7 @@ final class OfficeCalcExternalRevisionPromoter
                         $pair=$pairByOrdinal[$ordinal]??null;$row=$storedByOrdinal[$ordinal]??null;
                         if(!is_array($pair)||!is_array($row))throw new DomainException('Een geprijsde bronregel ontbreekt.');
                         $row['id']=null;$row['version_id']=$targetVersion;$row['parent_id']=null;
-                        $row['sort_order']=$ordinal*10;$row['code']=$this->linePrefix($row).':ext-'.$ordinal;
+                        $row['sort_order']=$lineCount+1;$row['code']=$this->linePrefix($row).':ext-'.$ordinal;
                         $row['source_details']=$this->sourceDetails($row,$record,$ordinal,(string)$source['source_sha256'],$sourceVersion);
                         $lineId=$this->insertLine($targetVersion,$row,$columns);
                         $parentOrdinal=(int)$link['parent_ordinal'];$parent=$headingByOrdinal[$parentOrdinal]??null;
@@ -412,23 +427,26 @@ final class OfficeCalcExternalRevisionPromoter
                         $saved=$row;$saved['id']=$lineId;$saved['version_id']=$targetVersion;$insertedRows[]=$saved;
                         ++$lineCount;
                     }elseif($kind==='nonfinancial_leaf_candidate'){
-                        $description=(string)($record['omschrijving']??'');
-                        $memo=(string)($record['memotekst']??'');
-                        if(trim($description)===''&&$memo!=='')$description=$memo;
-                        if(trim($description)==='')$description='Bronnotitie '.$ordinal;
-                        if(mb_strlen($description)>500)throw new DomainException('Een brontekstregel is langer dan de native omschrijvingslimiet van 500 tekens.');
-                        $row=['parent_id'=>null,'sort_order'=>$ordinal*10,'line_type'=>'item','code'=>'M:ext-'.$ordinal,
-                            'description'=>$description,'unit'=>trim((string)($record['eenheid']??''))?:'tekst','quantity'=>'1.0000',
-                            'labour_unit_cost'=>'0.0000','material_unit_cost'=>'0.0000','equipment_unit_cost'=>'0.0000',
-                            'subcontracting_unit_cost'=>'0.0000','other_unit_cost'=>'0.0000','calc_labor_norm'=>null,
-                            'calc_labor_hours'=>null,'calc_labor_hourly_rate'=>null,'calc_labor_driver'=>null,
-                            'source_details'=>$this->noteDetails($record,$ordinal,(string)$source['source_sha256'],$sourceVersion)];
-                        $lineId=$this->insertLine($targetVersion,$row,$columns);
+                        $description=self::noteText($record,$ordinal);
+                        $fragments=mb_str_split($description,500,'UTF-8');
+                        $fragmentCount=count($fragments);
                         $parentOrdinal=(int)$link['parent_ordinal'];$parent=$headingByOrdinal[$parentOrdinal]??null;
                         if(!is_int($parent))throw new DomainException('Een bronnotitie heeft geen eindparagraaf.');
-                        $headingRepository->assign($targetVersion,$parent,$lineId);
-                        $row['id']=$lineId;$row['version_id']=$targetVersion;$insertedRows[]=$row;
-                        ++$noteCount;++$lineCount;
+                        foreach($fragments as $index=>$fragment){
+                            $part=$index+1;
+                            $row=['parent_id'=>null,'sort_order'=>$lineCount+1,'line_type'=>'item',
+                                'code'=>'M:ext-'.$ordinal.($fragmentCount>1?'-p'.$part:''),
+                                'description'=>$fragment,'unit'=>'tekst','quantity'=>'1.0000',
+                                'labour_unit_cost'=>'0.0000','material_unit_cost'=>'0.0000','equipment_unit_cost'=>'0.0000',
+                                'subcontracting_unit_cost'=>'0.0000','other_unit_cost'=>'0.0000','calc_labor_norm'=>null,
+                                'calc_labor_hours'=>null,'calc_labor_hourly_rate'=>null,'calc_labor_driver'=>null,
+                                'source_details'=>$this->noteDetails($record,$ordinal,(string)$source['source_sha256'],$sourceVersion,$part,$fragmentCount)];
+                            $lineId=$this->insertLine($targetVersion,$row,$columns);
+                            $headingRepository->assign($targetVersion,$parent,$lineId);
+                            $row['id']=$lineId;$row['version_id']=$targetVersion;$insertedRows[]=$row;
+                            ++$noteFragments;++$lineCount;
+                        }
+                        ++$noteCount;
                     }
                     // Closure records are source end markers. The exact original
                     // record remains in the immutable private archive; no priced
@@ -438,7 +456,7 @@ final class OfficeCalcExternalRevisionPromoter
                 foreach($candidate['pairs'] as $index=>$pair){
                     $ordinal=$index+1;$row=$sourceRows[$index];
                     $row['id']=null;$row['version_id']=$targetVersion;$row['parent_id']=null;
-                    $row['sort_order']=$ordinal*10;$row['code']=$this->linePrefix($row).':ext-'.$ordinal;
+                    $row['sort_order']=$lineCount+1;$row['code']=$this->linePrefix($row).':ext-'.$ordinal;
                     $record=['rectype'=>'0','groep'=>'','paragraaf'=>'','volgnr'=>(string)$ordinal,'tabs'=>'0'];
                     $row['source_details']=$this->sourceDetails($row,$record,$ordinal,(string)$source['source_sha256'],$sourceVersion);
                     $lineId=$this->insertLine($targetVersion,$row,$columns);
@@ -459,10 +477,31 @@ final class OfficeCalcExternalRevisionPromoter
             $expectedLines=count($candidate['pairs']);
             $expectedHeadings=0;
             if($structured){
-                $expectedLines=count(array_filter($review['structure_evidence']['records'],
-                    static fn(array $node):bool=>in_array($node['kind'],['priced_leaf','nonfinancial_leaf_candidate'],true)));
+                $expectedLines=count($candidate['pairs']);
+                $expectedNoteCount=0;
+                foreach($review['structure_evidence']['records'] as $node){
+                    if($node['kind']!=='nonfinancial_leaf_candidate')continue;
+                    $sourceOrdinal=(int)$node['ordinal'];
+                    $description=self::noteText($review['structure_evidence']['source_records'][$sourceOrdinal-1],$sourceOrdinal);
+                    $expectedLines+=intdiv(mb_strlen($description,'UTF-8')+499,500);
+                    ++$expectedNoteCount;
+                }
+                $this->require($expectedNoteCount===$noteCount,'De oorspronkelijke notitieregels ontbreken.');
                 $expectedHeadings=count(array_filter($review['structure_evidence']['records'],
                     static fn(array $node):bool=>in_array($node['kind'],['group_candidate','paragraph_candidate'],true)));
+            }
+            // Check the actual persisted text, sequence and provenance too;
+            // comparing only totals would miss truncation of nonfinancial text.
+            $this->require(count($newRows)===count($insertedRows),'Native regels ontbreken na opslag.');
+            foreach($newRows as $index=>$stored){
+                $inserted=$insertedRows[$index];
+                $this->require((int)$stored['id']===$inserted['id']
+                    &&(int)$stored['sort_order']===(int)$inserted['sort_order']
+                    &&$stored['code']===$inserted['code']
+                    &&$stored['description']===$inserted['description']
+                    &&$stored['unit']===$inserted['unit']
+                    &&$stored['source_details']===$inserted['source_details'],
+                    'Native regeltekst, volgorde of bronherkomst wijkt af na opslag.');
             }
             $componentsMatch=true;
             foreach($checked['component_totals'] as $component=>$amount)
@@ -481,12 +520,12 @@ final class OfficeCalcExternalRevisionPromoter
                 'source_sha256'=>$source['source_sha256'],'source_manifest_sha256'=>$source['source_manifest_sha256'],
                 'review_sha256'=>$source['review_sha256'],'source_modified_at_utc'=>$source['modified_at_utc'],
                 'native_version_id'=>$targetVersion,'native_version_no'=>$number,'line_count'=>$lineCount,
-                'heading_count'=>$headingCount,'note_count'=>$noteCount,'commercial_sale_price_copied'=>false];
+                'heading_count'=>$headingCount,'note_count'=>$noteCount,'note_fragment_count'=>$noteFragments,'commercial_sale_price_copied'=>false];
             $audit->record($draft,$actor,'revision_saved','Externe .calc-bron expliciet omgezet naar een nieuwe bewerkbare native revisie; bronrevisie en bestaande offerte behouden',$before,$after);
             $this->db->commit();
             return ['status'=>'native_revision_created','draft_id'=>$draft,'version_id'=>$targetVersion,
                 'version_no'=>$number,'source_version_id'=>$sourceVersion,'line_count'=>$lineCount,
-                'heading_count'=>$headingCount,'note_count'=>$noteCount,'active_version_changed'=>true,
+                'heading_count'=>$headingCount,'note_count'=>$noteCount,'note_fragment_count'=>$noteFragments,'active_version_changed'=>true,
                 'commercial_sale_price_copied'=>false];
         }catch(Throwable $error){
             if($this->db->inTransaction())$this->db->rollBack();
