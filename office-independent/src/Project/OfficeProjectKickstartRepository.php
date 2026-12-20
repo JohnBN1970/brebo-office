@@ -102,7 +102,7 @@ final class OfficeProjectKickstartRepository
                 'previous_items'=>json_decode((string)$current['items_json'], true, 512, JSON_THROW_ON_ERROR),
                 'items'=>$items,'critical_open_points'=>$criticalOpenPoints,
             ], JSON_THROW_ON_ERROR)]);
-            $revoke = $this->db->prepare("UPDATE office_projects p INNER JOIN office_project_start_dossiers d ON d.project_id=p.id SET p.status='preparation',p.updated_at=CURRENT_TIMESTAMP WHERE d.id=? AND p.status IN ('active','execution','in_progress')");
+            $revoke = $this->db->prepare("UPDATE office_projects p INNER JOIN office_project_start_dossiers d ON d.project_id=p.id SET p.status='preparation' WHERE d.id=? AND p.status IN ('active','execution','in_progress')");
             $revoke->execute([$dossierId]);
             $this->db->commit();
             return ['status'=>'draft','revision'=>$nextRevision,'changed'=>true];
@@ -245,7 +245,7 @@ final class OfficeProjectKickstartRepository
             $q = $this->db->prepare('SELECT status FROM office_projects WHERE id=? FOR UPDATE');
             $q->execute([$projectId]); $status=$q->fetchColumn();
             if (!in_array($status,['concept','preparation','active'],true)) throw new DomainException('Project cannot start from this status');
-            $q = $this->db->prepare("UPDATE office_projects SET status='active',updated_at=CURRENT_TIMESTAMP WHERE id=?"); $q->execute([$projectId]);
+            $q = $this->db->prepare("UPDATE office_projects SET status='active' WHERE id=?"); $q->execute([$projectId]);
             if ($status !== 'active') {
                 $event=$this->db->prepare('INSERT INTO office_project_start_events (dossier_id,dossier_revision,actor_user_id,event_type,payload_json) VALUES (?,?,?,?,?)');
                 $event->execute([$dossierId,$expectedRevision,$actorId,'execution_started','{}']);
