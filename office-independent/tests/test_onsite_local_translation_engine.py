@@ -21,8 +21,11 @@ class FakeTranslator:
     model_hash = "a" * 64
     model_source = {"revision": "b" * 40}
 
+    def __init__(self, output="raam 1200 mm"):
+        self.output = output
+
     def translate(self, text, target):
-        return "raam 1200 mm"
+        return self.output
 
 
 class LocalTranslationServiceTests(unittest.TestCase):
@@ -156,6 +159,30 @@ class LocalTranslationServiceTests(unittest.TestCase):
         self.assertTrue(negations_preserved("install now", "nu plaatsen", "en", "nl"))
         self.assertFalse(negations_preserved("nu monta", "monteren", "ro", "nl"))
         self.assertFalse(negations_preserved("nie montować", "niet monteren", None, "nl"))
+
+    def test_lexically_valid_but_semantically_wrong_output_never_auto_approves(self):
+        # Reproduces the VPS false positive: "ten panels" becomes "10 types".
+        self.server.translator = FakeTranslator("Включає 10 видів.")
+        client, server_conn = socket.socketpair()
+        try:
+            request = self.request(
+                text="De levering omvat tien panelen.",
+                target="uk",
+                source="nl",
+            )
+            client.sendall(json.dumps(request, ensure_ascii=False).encode("utf-8") + b"\n")
+            client.shutdown(socket.SHUT_WR)
+            self.assertTrue(self.server.capacity.acquire(blocking=False))
+            self.server._handle(server_conn)
+            response = json.loads(client.recv(8192).decode("utf-8"))
+            self.assertEqual(response["translated_text"], "Включає 10 видів.")
+            self.assertTrue(response["numbers_preserved"])
+            self.assertTrue(response["measurements_preserved"])
+            self.assertEqual(response["status"], "uncertain")
+            self.assertTrue(response["human_review_required"])
+            self.assertIn("semantic_review_required", response["review_reasons"])
+        finally:
+            client.close()
 
     def test_runtime_uses_source_and_target_languages_for_number_guard(self):
         client, server_conn = socket.socketpair()

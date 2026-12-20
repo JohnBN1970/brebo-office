@@ -149,15 +149,28 @@ class RequestServer:
             numbers_ok = number_signature(source, request.get("source_language")) == number_signature(translated, request["target_language"])
             measures_ok = measurement_signature(source) == measurement_signature(translated)
             negations_ok = negations_preserved(source, translated, request.get("source_language"), request["target_language"])
-            status = "translated" if numbers_ok and measures_ok and negations_ok else "uncertain"
+            # Lexical preservation is not semantic equivalence. The live
+            # benchmark has demonstrated fluent but materially wrong outputs
+            # (e.g. "ten panels" -> "10 types/sections") that pass numeric and
+            # unit checks. Fail closed until a separately validated semantic
+            # review/approval gate exists. Keep the candidate only in this
+            # private socket response; the PHP client will not publish it.
+            review_reasons = [
+                reason for failed, reason in (
+                    (not numbers_ok, "number_mismatch"),
+                    (not measures_ok, "measurement_mismatch"),
+                    (not negations_ok, "negation_mismatch"),
+                ) if failed
+            ]
+            review_reasons.append("semantic_review_required")
             self._send(conn, {
-                "status": status, "translated_text": translated,
+                "status": "uncertain", "translated_text": translated,
                 "source_language": request.get("source_language"),
                 "target_language": request["target_language"],
                 "numbers_preserved": numbers_ok, "measurements_preserved": measures_ok,
                 "negations_preserved": negations_ok,
-                "human_review_required": not (numbers_ok and measures_ok and negations_ok),
-                "review_reasons": [reason for failed, reason in ((not numbers_ok, "number_mismatch"), (not measures_ok, "measurement_mismatch"), (not negations_ok, "negation_mismatch")) if failed],
+                "human_review_required": True,
+                "review_reasons": review_reasons,
                 "model_sha256": self.translator.model_hash,
                 "model_revision": self.translator.model_source.get("revision"),
             })
