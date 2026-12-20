@@ -117,6 +117,7 @@ final class OfficeMailFreshSchema
             if($row['target_schema']===$row['source_schema'])
                 $foreign[$row['table_name']][$row['column_name']][]=$row['target_table'].'.'.$row['target_column'];
         }
+        $isMariaDb=stripos((string)$db->getAttribute(PDO::ATTR_SERVER_VERSION),'mariadb')!==false;
         foreach(self::statements() as $i=>$sql) {
             $table=self::TABLES[$i];
             // The input is the checksum-pinned canonical plan, not caller SQL.
@@ -128,6 +129,12 @@ final class OfficeMailFreshSchema
                         return 'CORE_COLUMN_MISMATCH';
                     if(str_contains($m[3],'AUTO_INCREMENT')!==in_array('auto_increment',preg_split('/\s+/',strtolower((string)$actual['extra'])),true))
                         return 'CORE_COLUMN_MISMATCH';
+                    if(!self::matchesDefault($m[3],$actual['default_value'],$isMariaDb))
+                        return $table==='office_mail_mailboxes' && $m[1]==='active'
+                            ? 'CORE_ACTIVATION_DEFAULT_MISMATCH' : 'CORE_COLUMN_DEFAULT_MISMATCH';
+                    $updatesTimestamp=preg_match('/(?:^|\s)on update current_timestamp(?:\(\))?(?=\s|$)/i',(string)$actual['extra'])===1;
+                    if(str_contains($m[3],'ON UPDATE CURRENT_TIMESTAMP')!==$updatesTimestamp)
+                        return 'CORE_COLUMN_DEFAULT_MISMATCH';
                     if(in_array($m[2],['VARCHAR','CHAR'],true)) {
                         if(!preg_match('/^\((\d+)\)/',$m[3],$length)
                             ||(int)$actual['char_length']!==(int)$length[1]) return 'CORE_COLUMN_MISMATCH';
@@ -151,9 +158,28 @@ final class OfficeMailFreshSchema
                 }
             }
         }
-        if((string)($columns['office_mail_mailboxes']['active']['default_value']??'')!=='0')
-            return 'CORE_ACTIVATION_DEFAULT_MISMATCH';
         return 'CORE_SCHEMA_VERIFIED';
+    }
+
+    /** Match explicit defaults in the checksum-pinned canonical column definition.
+     * MariaDB exposes quoted string literals and an unquoted NULL sentinel;
+     * MySQL exposes string literals without SQL quoting and SQL NULL as null.
+     * Never coerce null to an empty string or accept an arbitrary expression.
+     */
+    private static function matchesDefault(string $definition,mixed $actual,bool $isMariaDb): bool
+    {
+        if(!str_contains($definition,' DEFAULT ')) return true;
+        if(!preg_match("/\\bDEFAULT (CURRENT_TIMESTAMP|NULL|[0-9]+|'[^']*')(?=,| ON UPDATE|$)/D",$definition,$match))
+            return false;
+        $expected=$match[1];
+        if($expected==='NULL')
+            return $actual===null || ($isMariaDb && $actual==='NULL');
+        if($actual===null) return false;
+        if($expected==='CURRENT_TIMESTAMP')
+            return preg_match('/^current_timestamp(?:\\(\\))?$/iD',(string)$actual)===1;
+        if(str_starts_with($expected,"'"))
+            return (string)$actual===($isMariaDb?$expected:substr($expected,1,-1));
+        return (string)$actual===$expected;
     }
 
     /** Stable content checksum for release review, independent of DB state. */

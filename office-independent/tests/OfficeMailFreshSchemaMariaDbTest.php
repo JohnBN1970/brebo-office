@@ -33,6 +33,24 @@ $assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_SCHEMA_VERIFIED',
 $db->exec("ALTER TABLE office_mail_mailboxes ALTER COLUMN active SET DEFAULT 1");
 $assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_ACTIVATION_DEFAULT_MISMATCH','Unsafe activation accepted');
 $db->exec("ALTER TABLE office_mail_mailboxes ALTER COLUMN active SET DEFAULT 0");
+// All mutations below remain inside the empty, named disposable fixture.
+$db->exec("ALTER TABLE office_mail_messages ALTER COLUMN created_at DROP DEFAULT");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_COLUMN_DEFAULT_MISMATCH','Missing message timestamp default accepted');
+$db->exec("ALTER TABLE office_mail_messages ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_SCHEMA_VERIFIED','Restored timestamp default rejected');
+$db->exec("ALTER TABLE office_mail_messages ALTER COLUMN sender DROP DEFAULT");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_COLUMN_DEFAULT_MISMATCH','Missing empty string default accepted');
+$db->exec("ALTER TABLE office_mail_messages ALTER COLUMN sender SET DEFAULT ''");
+$db->exec("ALTER TABLE office_mail_messages ALTER COLUMN classification_status SET DEFAULT 'approved'");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_COLUMN_DEFAULT_MISMATCH','Changed classification default accepted');
+$db->exec("ALTER TABLE office_mail_messages ALTER COLUMN classification_status SET DEFAULT 'unprocessed'");
+$db->exec("ALTER TABLE office_mail_sync_cursors ALTER COLUMN last_uid SET DEFAULT 1");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_COLUMN_DEFAULT_MISMATCH','Changed cursor default accepted');
+$db->exec("ALTER TABLE office_mail_sync_cursors ALTER COLUMN last_uid SET DEFAULT 0");
+$db->exec("ALTER TABLE office_mail_mailboxes MODIFY updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_COLUMN_DEFAULT_MISMATCH','Missing timestamp update accepted');
+$db->exec("ALTER TABLE office_mail_mailboxes MODIFY updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP");
+$assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_SCHEMA_VERIFIED','Restored canonical defaults rejected');
 $db->exec("ALTER TABLE office_mail_mailbox_access MODIFY operator_id VARCHAR(127) NOT NULL");
 $assert(OfficeMailFreshSchema::verifyExistingCore($db)==='CORE_COLUMN_MISMATCH','Operator identity drift accepted');
 $db->exec("ALTER TABLE office_mail_mailbox_access MODIFY operator_id VARCHAR(128) NOT NULL");
