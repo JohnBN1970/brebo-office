@@ -45,9 +45,9 @@ try{
     foreach($counts as $key=>$count)echo 'FINANCE_QUEUE_'.strtoupper($key).'='.$count.PHP_EOL;
     $providerErrors=0;
     if($moneybird!==null){
-        [$admin,$from,$secret]=$moneybird;
+        [$admin,$from,$secret,$allowedSource]=$moneybird;
         $results=OfficeFinanceMoneybirdRoundTrip::work($root,$admin,$from,$authorize,
-            static fn(string $method,string $path,?array $body):array=>OfficeFinanceMoneybirdRoundTrip::request($method,$path,$body,$secret));
+            static fn(string $method,string $path,?array $body):array=>OfficeFinanceMoneybirdRoundTrip::request($method,$path,$body,$secret),$allowedSource);
         foreach($results as $key=>$count)echo 'FINANCE_MONEYBIRD_'.strtoupper($key).'='.$count.PHP_EOL;
         $providerErrors=$results['failed']+$results['reconciliation']+$results['denied'];
     }

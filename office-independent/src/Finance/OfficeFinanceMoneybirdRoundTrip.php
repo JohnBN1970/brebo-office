@@ -19,9 +19,11 @@ final class OfficeFinanceMoneybirdRoundTrip {
         $admin=(string)getenv('OFFICE_TEST_FINANCE_MONEYBIRD_ADMINISTRATION_ID');
         $from=(string)getenv('OFFICE_TEST_FINANCE_MONEYBIRD_FROM');
         $secret=(string)getenv('OFFICE_INTEGRATION_SHARED_SECRET');
+        // A sandbox acceptance must never automatically forward unrelated business mail.
+        $allowedSource=(string)getenv('OFFICE_TEST_FINANCE_MONEYBIRD_SOURCE_SHA256');
         if(!preg_match('/^\d{1,32}$/D',$admin)||!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/D',$from)
-          ||strtotime($from)===false||strlen($secret)<24||!function_exists('curl_init'))throw new \RuntimeException('Moneybird-testconfiguratie ontbreekt.');
-        return [$admin,strtotime($from),$secret];
+          ||strtotime($from)===false||!preg_match('/^[a-f0-9]{64}$/D',$allowedSource)||strlen($secret)<24||!function_exists('curl_init'))throw new \RuntimeException('Moneybird-testconfiguratie ontbreekt.');
+        return [$admin,strtotime($from),$secret,$allowedSource];
     }
     private static function eligible(array $r,int $from):bool {
         return ($r['source']['kind']??null)==='functional_mail_attachment'&&($r['source']['automatic_intake']??false)===true
@@ -84,12 +86,12 @@ final class OfficeFinanceMoneybirdRoundTrip {
         return $out;
     }
     /** The worker provides the same live mailbox and Finance grant check used for extraction. */
-    public static function work(string $root,string $admin,int $from,callable $authorize,callable $request):array {
-        if(!self::id($admin))throw new \InvalidArgumentException('Ongeldige administratie.');
+    public static function work(string $root,string $admin,int $from,callable $authorize,callable $request,string $allowedSource):array {
+        if(!self::id($admin)||!preg_match('/^[a-f0-9]{64}$/D',$allowedSource))throw new \InvalidArgumentException('Ongeldige administratie.');
         $jobs=[];foreach(glob($root.'/*.json')?:[] as $path){
             if(!is_file($path)||is_link($path))continue;
             $r=json_decode((string)file_get_contents($path),true);$id=basename($path,'.json');
-            if(!is_array($r)||($r['id']??null)!==$id||!preg_match('/^[a-f0-9]{32}$/D',$id)||!self::eligible($r,$from))continue;
+            if(!is_array($r)||($r['id']??null)!==$id||!preg_match('/^[a-f0-9]{32}$/D',$id)||!self::eligible($r,$from)||($r['sha256']??null)!==$allowedSource)continue;
             $s=$r['moneybird_recognition']??[];$state=$s['state']??'new';
             if(!in_array($state,['new','submitting','waiting'],true)||($s['next_at']??0)>time())continue;
             $actor=(string)($r['operator_id']??'');if(!preg_match('/^[1-9]\d{0,18}$/D',$actor))continue;
@@ -104,7 +106,7 @@ final class OfficeFinanceMoneybirdRoundTrip {
                 $lock=OfficeFinanceDraftExtraction::lock($root,$job['id'],false);
                 if($lock===null){$counts['busy']++;continue;}
                 $r=OfficeFinanceDraftExtraction::record($root,$job['id'],$job['actor']);
-                if(!self::eligible($r,$from))continue;
+                if(!self::eligible($r,$from)||($r['sha256']??null)!==$allowedSource)continue;
                 $s=$r['moneybird_recognition']??[];$state=$s['state']??'new';
                 if(!in_array($state,['new','submitting','waiting'],true)||($s['next_at']??0)>time())continue;
                 $counts['processed']++;
@@ -125,7 +127,7 @@ final class OfficeFinanceMoneybirdRoundTrip {
                     $s['next_at']=time()+300;
                     try{
                         $result=$request('GET','/v1/document-recognition/documents/'.$r['sha256'].'/result',null);
-                        if(($result['error']['code']??null)==='document_source_mismatch'||($result['error']['code']??null)==='document_reconciliation_required'){
+                        if(in_array($result['error']['code']??null,['document_source_mismatch','document_reconciliation_required','document_download_host_unverified','document_result_too_large'],true)){
                             $s['state']='reconciliation';$counts['reconciliation']++;
                         }else{
                             $proposal=self::proposal($result,$r,$admin,$s);
