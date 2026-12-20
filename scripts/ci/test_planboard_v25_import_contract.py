@@ -39,8 +39,10 @@ for forbidden in [
 ]:
     assert forbidden not in source, f"Import must not create acceptance, postings or publish actual progress: {forbidden}"
 
-assert "stage!=='prospect'" in source
-assert "status!=='open'" in source
+# Both existing-deal validation paths must reject non-prospect or closed deals.
+for row in ("$candidate", "$rows[0]"):
+    assert f"{row}['stage']!=='prospect'" in source
+    assert f"{row}['status']!=='open'" in source
 assert "'draft'" in source
 assert "office_project_plan_events" in source
 assert "PB25-ROOT" in source
