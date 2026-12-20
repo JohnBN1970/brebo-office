@@ -17,6 +17,8 @@ required = [
     "OfficeProjectContractRepository",
     "OfficeProjectBreakdownWriter",
     "OfficeProjectPlanningWriter",
+    "recordSourceProgress",
+    "source_progress_imported",
     "OfficeProjectmanagerRepository",
     "source_actual_progress_percent",
     "completed_evaluation",
