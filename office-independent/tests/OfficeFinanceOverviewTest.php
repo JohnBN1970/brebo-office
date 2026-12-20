@@ -152,6 +152,9 @@ try{
   if($round::work($root,'999',time()-60,$authorize,$request,str_repeat('0',64))['processed']!==0||$calls!==0)throw new RuntimeException('Unexpected sandbox source accepted');
   $counts=$round::work($root,'999',time()-60,static fn()=>false,$request,$sha);
   if($counts['denied']!==1||$calls!==0)throw new RuntimeException('Moneybird missing authorization');
+  $denied=$extractor::record($root,$id,'1');
+  if(($denied['moneybird_recognition']['next_at']??0)<=time()||$round::work($root,'999',time()-60,$authorize,$request,$sha)['processed']!==0)throw new RuntimeException('Denied work monopolizes worker');
+  $denied['moneybird_recognition']['next_at']=0;$extractor::saveLocked($root,$denied);
   if($round::work($root,'999',time()-60,$authorize,$request,$sha)['waiting']!==1||$calls!==1)throw new RuntimeException('Moneybird submission missing');
   $saved=$extractor::record($root,$id,'1');
   if($saved['moneybird_recognition']['state']!=='waiting'||$saved['status']!==$record['status'])throw new RuntimeException('Moneybird receipt lost');

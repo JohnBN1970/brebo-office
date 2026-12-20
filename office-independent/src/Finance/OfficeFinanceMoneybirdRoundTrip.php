@@ -110,8 +110,18 @@ final class OfficeFinanceMoneybirdRoundTrip {
                 $s=$r['moneybird_recognition']??[];$state=$s['state']??'new';
                 if(!in_array($state,['new','submitting','waiting'],true)||($s['next_at']??0)>time())continue;
                 $counts['processed']++;
-                if(!$authorize($job['actor'],$r)){$counts['denied']++;continue;}
-                $bytes=self::source($root,$r);
+                if(!$authorize($job['actor'],$r)){
+                    // Defer denied work so other eligible drafts are not starved.
+                    $s['state']=$state;$s['source_sha256']=$r['sha256'];$s['next_at']=time()+300;
+                    $r['moneybird_recognition']=$s;OfficeFinanceDraftExtraction::saveLocked($root,$r);
+                    $counts['denied']++;continue;
+                }
+                try{$bytes=self::source($root,$r);}
+                catch(\Throwable){
+                    $s['state']='reconciliation';$s['source_sha256']=$r['sha256'];
+                    $r['moneybird_recognition']=$s;OfficeFinanceDraftExtraction::saveLocked($root,$r);
+                    $counts['reconciliation']++;continue;
+                }
                 if($state==='submitting'||($state==='waiting'&&(($s['source_sha256']??null)!==$r['sha256']||($s['administration_id']??null)!==$admin))){
                     $s['state']='reconciliation';$counts['reconciliation']++;
                 }elseif($state==='new'){
@@ -133,7 +143,10 @@ final class OfficeFinanceMoneybirdRoundTrip {
                             $proposal=self::proposal($result,$r,$admin,$s);
                             if($proposal===null){$counts['waiting']++;}
                             else{
-                                if(!$authorize($job['actor'],$r)){$counts['denied']++;continue;}
+                                if(!$authorize($job['actor'],$r)){
+                                    $r['moneybird_recognition']=$s;OfficeFinanceDraftExtraction::saveLocked($root,$r);
+                                    $counts['denied']++;continue;
+                                }
                                 $s['state']='recognized';$s['source_bytes_verified']=true;$s['proposal']=$proposal;$s['recognized_at']=gmdate('c');$counts['recognized']++;
                             }
                         }
