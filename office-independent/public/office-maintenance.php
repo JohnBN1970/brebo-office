@@ -219,6 +219,24 @@ try {
                 header('Location: /office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'inspection','scenario_id'=>$scenarioId,'scope'=>$scope,
                     'knowledge_project'=>$project,'knowledge_domain'=>'construction','knowledge_price_created'=>'1']).'#mjop-knowledge',true,303);exit;
             }
+            if ($action==='save_calc_recipe_evidence') {
+                if($tab!=='inspection'||isset($_GET['report'])||isset($_GET['view']))throw new InvalidArgumentException('Open de inspectiewerkplek.');
+                $current=$repository->load($actor,$buildingId);
+                if($current['revision']!==$revision)throw new DomainException('Revisieconflict: open de inspectiewerkplek opnieuw.');
+                $project=filter_var($_POST['knowledge_project']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+                $domain=$_POST['knowledge_domain']??null;$selector=$_POST['calc_reference']??null;$instance=$_POST['calc_recipe_id']??null;
+                $recipeHash=$_POST['calc_recipe_hash']??null;$sourceHash=$_POST['calc_source_hash']??null;
+                if(!is_int($project)||$domain!=='construction'||!is_string($selector)||!is_string($instance)
+                    ||!is_string($recipeHash)||!is_string($sourceHash))throw new InvalidArgumentException('Ongeldige Calc-receptselectie.');
+                require_once $src.'Maintenance/OfficeMaintenanceKnowledge.php';
+                $service=$knowledgeService($db);
+                if(!$service->canCreate($actor,$buildingId,$project,'construction'))$respondError(403,'Kennis aanmaken niet toegestaan.');
+                $id=$service->createCalcRecipeEvidence($actor,$buildingId,$project,'construction',$selector,$instance,$recipeHash,$sourceHash);
+                if($jsonRequested){header('Content-Type: application/json; charset=utf-8');echo json_encode(['knowledge_id'=>$id,'status'=>'draft','revision'=>$revision,'source_type'=>'approved_calc_recipe'],JSON_THROW_ON_ERROR);exit;}
+                header('Location: /office-test/onderhoud?'.http_build_query(['building_id'=>$buildingId,'tab'=>'inspection','scenario_id'=>$scenarioId,'scope'=>$scope,
+                    'knowledge_project'=>$project,'knowledge_domain'=>'construction','knowledge_calc_created'=>'1','calc_browse'=>'1',
+                    'calc_reference'=>$selector,'calc_recipe'=>$instance]).'#mjop-calc-recipe-evidence',true,303);exit;
+            }
             if ($action === 'export_twinq') {
                 // A download must never mutate the dossier or issue a report.
                 // Keep the existing authenticated building ACL, CSRF and revision check.
@@ -444,7 +462,7 @@ try {
     }
     // Rebuild only the authorized authoring context after a recoverable validation error.
     // Never rebase a stale submission or select an advice source from an authoring POST.
-    $retryKnowledge=$method==='POST' && in_array(($action??null),['save_knowledge_rule','save_material_price_evidence'],true)
+    $retryKnowledge=$method==='POST' && in_array(($action??null),['save_knowledge_rule','save_material_price_evidence','save_calc_recipe_evidence'],true)
         && ($status??null)===422 && $error!=='' && $state['revision']===$revision
         && !isset($_GET['report']) && !isset($_GET['view']);
     if ($tab==='inspection' && ($method==='GET'||$retryKnowledge)) {
@@ -452,7 +470,8 @@ try {
         try {
             $knowledgeQuery=$retryKnowledge
                 ? ['knowledge_project'=>$_POST['knowledge_project']??'', 'knowledge_domain'=>$_POST['knowledge_domain']??'inspection',
-                    'material_browse'=>'1','material_source'=>$_POST['material_source_token']??'']
+                    'material_browse'=>'1','material_source'=>$_POST['material_source_token']??'',
+                    'calc_browse'=>'1','calc_reference'=>$_POST['calc_reference']??'','calc_recipe'=>$_POST['calc_recipe_id']??'']
                 : $_GET;
             $target=null;
             if ($method==='GET' && $canManage && $csrf!=='' && preg_match('/^new-measure(?:-for-defect)?:/D',$context['edit'])) {

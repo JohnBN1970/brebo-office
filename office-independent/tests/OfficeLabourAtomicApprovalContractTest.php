@@ -36,8 +36,11 @@ if (!str_contains($rendered,'6:00 uur') || !str_contains($rendered,'2:00 niet go
 }
 $page=file_get_contents(dirname(__DIR__).'/public/office-onsite-presence-review.php');
 if (!str_contains($page,"['not_approved']+=") || !str_contains($page,'Niet goedgekeurd</th>')
-    || !str_contains($page,'$weekly[$person][\'approved\']+=')) {
-    throw new RuntimeException('OnSite week totals must separate approved and deducted hours');
+    || !str_contains($page,'$weekly[$person][\'approved\']+=')
+    || substr_count($page,'data-status="approved"') !== 1
+    || substr_count($page,'data-status="rejected"') !== 2
+    || substr_count($page,'data-status="pending"') !== 1) {
+    throw new RuntimeException('OnSite week totals must separate hours and preserve their approval status');
 }
 $migrate=file_get_contents(dirname(__DIR__,2).'/scripts/deployment/office_test_migrate.php');
 $activate=file_get_contents(dirname(__DIR__,2).'/scripts/deployment/office_test_activate.php');
