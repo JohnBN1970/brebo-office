@@ -298,11 +298,26 @@ async function accountingProviderSnapshot(request: Request, env: Env, path: stri
   }
   try {
     const provider = new MoneybirdAccountingProvider(env);
-    const [purchase_invoices, ledger_accounts, tax_rates] = await Promise.all([
+    const [invoices, accounts, taxes] = await Promise.allSettled([
       provider.listPurchaseInvoices(),
       provider.listLedgerAccounts(),
       provider.listTaxRates(),
     ]);
+    if (invoices.status === "rejected" || accounts.status === "rejected" || taxes.status === "rejected") {
+      const requestHash = await sha256Hex(requestId);
+      for (const [stage, result] of [["purchase_invoices", invoices], ["ledger_accounts", accounts], ["tax_rates", taxes]] as const) {
+        if (result.status !== "rejected") continue;
+        const error: unknown = result.reason;
+        const providerStatus = error instanceof MoneybirdResponseError ? error.status : null;
+        const kind = error instanceof MoneybirdResponseError
+          ? error.message === "Moneybird request failed." ? "provider_http_error" : "invalid_provider_response"
+          : "unexpected_provider_error";
+        console.error(JSON.stringify({ event: "accounting_provider_snapshot_failed", request_hash: requestHash,
+          provider_stage: stage, provider_status: providerStatus, provider_error_kind: kind }));
+      }
+      return errorResponse(502, "accounting_provider_read_failed", "Accounting provider snapshot could not be read.", requestId, { "Cache-Control": "no-store, private" });
+    }
+    const purchase_invoices = invoices.value, ledger_accounts = accounts.value, tax_rates = taxes.value;
     return Response.json({
       status: "ok",
       request_id: requestId,

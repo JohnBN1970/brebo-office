@@ -70,7 +70,7 @@ export interface AccountingLedgerAccount {
   financial_account_id: string | null; created_at: string | null; updated_at: string | null;
 }
 export interface AccountingTaxRate {
-  provider_tax_rate_id: string; name: string; percentage: string; tax_rate_type: string;
+  provider_tax_rate_id: string; name: string; percentage: string | null; tax_rate_type: string;
   show_tax: boolean | null; active: boolean | null; country: string | null;
 }
 
