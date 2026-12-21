@@ -64,3 +64,7 @@ if(in_array('sqlite',PDO::getAvailableDrivers(),true)){
         putenv('OFFICE_TEST_INZET_CSRF_SECRET'.($previous===false?'':'='.$previous));
     })();
 }
+
+$themeSource=file_get_contents(__DIR__.'/../src/Intake/OfficeTheme.php');
+if(!str_contains($themeSource,'$bell.$calendar.\'<details class="office-account-menu"') ||
+   !str_contains($themeSource,'aria-label="Mijn agenda"'))throw new RuntimeException('Calendar shortcut order');
