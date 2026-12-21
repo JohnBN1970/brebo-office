@@ -11,6 +11,11 @@ on:
         required: false
         default: false
         type: boolean
+      deploy_moneybird_roundtrip_acceptance:
+        description: "Publish the separate Moneybird round-trip acceptance Worker CLOSED (no provider credentials or intake)"
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -708,6 +713,11 @@ jobs:
     needs: [core, integration_api, workspace_browser]
     if: always()
     steps:
+      - name: Reject conflicting isolated Worker publication requests
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true && inputs.deploy_moneybird_roundtrip_acceptance == true
+        run: |
+          echo '::error::Select exactly one isolated Worker publication option.'
+          exit 1
       - name: Require every regression group to succeed
         env:
           CORE: ${{ needs.core.result }}
@@ -723,7 +733,7 @@ jobs:
     name: Office-test deployment and acceptance
     environment: office-test
     needs: validate
-    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
+    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && (inputs.deploy_accounting_acceptance == true || inputs.deploy_moneybird_roundtrip_acceptance == true)) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -837,7 +847,7 @@ jobs:
   vps_deploy:
     name: Office-test VPS release
     needs: validate
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && (inputs.deploy_accounting_acceptance == true || inputs.deploy_moneybird_roundtrip_acceptance == true)) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
     environment: office-test-vps
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -899,7 +909,7 @@ jobs:
   accounting_acceptance:
     name: Deploy isolated Moneybird accounting acceptance and prove TEST-2026-001
     needs: validate
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.deploy_accounting_acceptance == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.deploy_accounting_acceptance == true && inputs.deploy_moneybird_roundtrip_acceptance != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -987,3 +997,53 @@ jobs:
             --var "MONEYBIRD_ADMINISTRATION_ID:$MONEYBIRD_ADMINISTRATION_ID" \
             --var "MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED:disabled"
           echo "ACCOUNTING_ACCEPTANCE_READ_ACCESS_CLOSED=1"
+
+  moneybird_roundtrip_publication:
+    name: Publish isolated Moneybird round-trip acceptance Worker closed
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.deploy_moneybird_roundtrip_acceptance == true && inputs.deploy_accounting_acceptance != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: integration-api
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCOUNTING_ACCEPTANCE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: integration-api/package-lock.json
+      - name: Validate closed Worker source and isolated publication credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "${CLOUDFLARE_API_TOKEN:-}" && -n "${CLOUDFLARE_ACCOUNT_ID:-}" ]] || { echo "::error::Missing isolated Cloudflare acceptance publication credentials"; exit 2; }
+          node --input-type=module -e 'import fs from "node:fs"; const c=JSON.parse(fs.readFileSync("wrangler.moneybird-roundtrip-acceptance.jsonc","utf8")); if(c.name!=="brebo-companycontrol-moneybird-roundtrip-acceptance" || c.main!=="src/moneybird-roundtrip-acceptance-router.ts" || ["ROUNDTRIP_ACCEPTANCE_ENABLED","MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED","MONEYBIRD_DOCUMENT_INTAKE_ENABLED","MONEYBIRD_DOCUMENT_RESULT_ENABLED"].some(k=>c.vars[k]!=="disabled") || Object.keys(c.vars).some(k=>/TOKEN|SECRET|ADMINISTRATION_ID|DOWNLOAD_HOST|SOURCE_SHA256|ACCEPTANCE_FROM|ACCEPTANCE_UNTIL/.test(k))) process.exit(1);'
+          echo ROUNDTRIP_CLOSED_SOURCE=PASS
+          npm ci
+          npm run typecheck
+          npm test
+          npm run deploy:roundtrip:dry-run
+      - name: Publish only the default-off round-trip Worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run deploy:roundtrip:acceptance
+          echo ROUNDTRIP_CLOSED_PUBLICATION=COMPLETE
+      - name: Verify the new Worker rejects document intake and unrelated routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          origin="https://brebo-companycontrol-moneybird-roundtrip-acceptance.john-boon.workers.dev"
+          for route in /v1/document-recognition/documents /v1/accounting/provider/snapshot; do
+            method=GET
+            [[ "$route" != /v1/document-recognition/documents ]] || method=POST
+            code="$(curl --silent --show-error --max-time 15 --proto '=https' --request "$method" --output /dev/null --write-out '%{http_code}' "$origin$route")"
+            [[ "$code" == 404 ]] || { echo "::error::Closed round-trip Worker denial not verified: HTTP $code"; exit 3; }
+          done
+          echo ROUNDTRIP_CLOSED_DENIAL=PASS
+          echo "No provider credentials, source or activation window provisioned by this job."
