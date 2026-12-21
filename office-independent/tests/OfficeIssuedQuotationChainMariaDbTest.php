@@ -237,6 +237,15 @@ $studioPage=$http(7,null,200);
 check(str_contains($studioPage,'quotation-studio-grid') && str_contains($studioPage,'quotation-studio-paper')
     && str_contains($studioPage,'quotation-studio-history') && str_contains($studioPage,'125,67')
     && str_contains($studioPage,'PDF-preview bekijken'),'Offertestudio shows the current saved draft, preview, investment and collapsed history');
+$collaboratorPage=$http(8,null,200);
+check(str_contains($collaboratorPage,'quotation-studio-paper') && str_contains($collaboratorPage,'PDF-preview bekijken'),
+    'Assigned collaborator retains access to the saved concept preview');
+$unassignedPage=$http(9,null,200);
+check(str_contains($unassignedPage,'Conceptinhoud niet beschikbaar')
+    && !str_contains($unassignedPage,'quotation-studio-grid')
+    && !str_contains($unassignedPage,'quotation-studio-paper')
+    && !str_contains($unassignedPage,'Gemengde regel'),
+    'Private concept content is restricted to authorised draft participants');
 $preview=$http(7, ['action'=>'preview_quotation_pdf','quotation_id'=>$quotation,'quotation_version'=>2], 200, 'Content-Type: application/pdf');
 check(str_starts_with($preview,'%PDF-'), 'Priced quotation concept has a real PDF preview');
 $http(7, $approvalForm, 409, 'andere bevoegde medewerker');

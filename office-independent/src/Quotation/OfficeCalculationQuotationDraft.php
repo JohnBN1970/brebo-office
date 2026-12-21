@@ -413,6 +413,28 @@ final class OfficeCalculationQuotationDraft
         }
     }
 
+    /** Read the saved studio draft through the same authorisation and source binding as PDF preview.
+     * Unlike the PDF, editing the concept does not yet require a commercial sale price.
+     */
+    public static function studioDraftSnapshot(PDO $db,int $dealId,int $quotationId,int $version,int $actor): array
+    {
+        if (min($dealId,$quotationId,$version,$actor)<1 || $db->inTransaction()) {
+            throw new DomainException('Ongeldige offerteversie.');
+        }
+        $db->beginTransaction();
+        try {
+            $row=self::lockDraftVersion($db,$dealId,$quotationId,$version,$actor);
+            $snapshot=json_decode((string)$row['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
+            if (!is_array($snapshot)) throw new DomainException('Offerteconcept bevat geen geldige snapshot.');
+            $result=['snapshot'=>$snapshot,'snapshot_sha256'=>(string)$row['snapshot_sha256']];
+            $db->commit();
+            return $result;
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
+    }
+
     /** Read the exact current draft snapshot for a non-persistent customer PDF preview. */
     public static function previewSource(PDO $db,int $dealId,int $quotationId,int $version,int $actor): array
     {

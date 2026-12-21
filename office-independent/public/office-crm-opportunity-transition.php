@@ -1314,10 +1314,34 @@ if ($tab==='offertes') {
                 echo '<div class="contact-row"><strong>'.$h($offer['title']).' · versie '.$version.'</strong>';
                 echo '<p>Status: '.$h($historical?'Eerdere versie':$statusLabel).'</p>';
 
-                // Read-only commercial price register: never infer a contract from a draft or an unverified snapshot.
-                $snapshotRaw=(string)$offer['snapshot_json'];
-                $snapshotValid=hash_equals((string)$offer['snapshot_sha256'],hash('sha256',$snapshotRaw));
-                $priceSnapshot=$snapshotValid?json_decode($snapshotRaw,true):null;
+                // Current drafts contain private calculation and customer text. Authorise the exact
+                // bound version before decoding or exposing any of its content in the studio.
+                $currentDraft=$offer['status']==='draft' && $version===(int)$offer['current_version'];
+                if ($currentDraft) {
+                    if ($item['status']!=='open' || !$operator->canEditCrm
+                        || getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')!=='enabled'
+                        || getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')!=='enabled') {
+                        echo '<p>Conceptinhoud niet beschikbaar.</p></div>';
+                        continue;
+                    }
+                    try {
+                        require_once dirname(__DIR__).'/src/Quotation/OfficeCalculationQuotationDraft.php';
+                        $studio=\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::studioDraftSnapshot($db,$id,(int)$offer['quotation_id'],$version,(int)$operator->operatorId);
+                        if (!hash_equals((string)$offer['snapshot_sha256'],$studio['snapshot_sha256'])) {
+                            throw new DomainException('De offerteversie is gewijzigd.');
+                        }
+                        $priceSnapshot=$studio['snapshot'];
+                        $snapshotValid=true;
+                    } catch (\Throwable $e) {
+                        echo '<p>Conceptinhoud niet beschikbaar.</p></div>';
+                        continue;
+                    }
+                } else {
+                    // Preserve the established historical/issued commercial price register.
+                    $snapshotRaw=(string)$offer['snapshot_json'];
+                    $snapshotValid=hash_equals((string)$offer['snapshot_sha256'],hash('sha256',$snapshotRaw));
+                    $priceSnapshot=$snapshotValid?json_decode($snapshotRaw,true):null;
+                }
                 $priceCents=is_array($priceSnapshot)?($priceSnapshot['amount_ex_vat_cents']??null):null;
                 $validCents=(is_int($priceCents)||is_string($priceCents))
                     && preg_match('/^(?:0|[1-9][0-9]{0,13})$/D',(string)$priceCents);
@@ -1330,9 +1354,7 @@ if ($tab==='offertes') {
                 }
                 if ($issued||$isApproved) echo '<p>'.($issued?'Definitief offertenummer geregistreerd':'Klaar voor uitgifte').'</p>';
 
-                if ($offer['status']==='draft' && $version===(int)$offer['current_version']
-                    && $item['status']==='open' && $operator->canEditCrm && getenv('OFFICE_CALC_QUOTATION_DRAFT_ENABLED')==='enabled'
-                    && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
+                if ($currentDraft) {
                     $fields='<input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'">'
                         .'<input type="hidden" name="quotation_id" value="'.(int)$offer['quotation_id'].'">'
                         .'<input type="hidden" name="quotation_version" value="'.$version.'">';
