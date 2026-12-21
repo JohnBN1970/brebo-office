@@ -200,3 +200,18 @@ body.office-deal-invitation main form.office-dossier-form{display:grid;grid-temp
 .office-calc-launch-page > .office-calc-launch-card button:disabled{opacity:.6;cursor:wait}
 .office-calc-launch-page > .office-calc-launch-card button:focus-visible{outline:3px solid var(--office-blue,#175a91);outline-offset:3px}
 .office-calc-launch-page > .office-calc-launch-card [role=status]{margin:16px 0 0;overflow-wrap:anywhere}
+
+/* Deal Offertestudio: saved draft editing and a read-only customer document overview. */
+.office-deal-detail .quotation-studio-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:24px;align-items:start;min-width:0;margin-top:16px}
+.office-deal-detail .quotation-studio-editor,.office-deal-detail .quotation-studio-preview{min-width:0}
+.office-deal-detail .quotation-studio-form fieldset{display:grid;gap:8px;min-width:0;margin:16px 0;padding:14px;border:1px solid var(--office-line,#dbe1e8);border-radius:8px}
+.office-deal-detail .quotation-studio-form legend{padding:0 6px;font-weight:650;color:var(--office-ink,#14243c)}
+.office-deal-detail .quotation-studio-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.office-deal-detail .quotation-studio-history,.office-deal-detail .quotation-studio-ai{padding:12px 0;border-top:1px solid var(--office-line,#dbe1e8)}
+.office-deal-detail .quotation-studio-history summary,.office-deal-detail .quotation-studio-ai summary{cursor:pointer;font-weight:650}
+.office-deal-detail .quotation-studio-paper{box-sizing:border-box;min-width:0;min-height:320px;padding:clamp(16px,3vw,32px);margin:12px 0 16px;border:1px solid #dbe1e8;background:#fff;color:#182435;border-radius:4px;box-shadow:0 3px 14px #18243518;overflow-wrap:anywhere}
+.office-deal-detail .quotation-studio-paper .quotation-studio-brand{display:block;color:#175a91;font-size:20px;letter-spacing:.08em;margin-bottom:12px}
+.office-deal-detail .quotation-studio-paper h4{margin:16px 0 4px;color:#182435;font-size:14px}
+.office-deal-detail .quotation-studio-paper p,.office-deal-detail .quotation-studio-paper li{color:#182435;font-size:13px;line-height:1.55}
+.office-deal-detail .quotation-studio-paper ul{padding-left:20px;margin-top:6px}
+@media(max-width:850px){.office-deal-detail .quotation-studio-grid{grid-template-columns:minmax(0,1fr);gap:16px}}
