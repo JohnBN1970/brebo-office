@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions}=require('../resources/office-building-model.js');
+const {normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions,facadeProjection,facadeGeometry,facadeDetection}=require('../resources/office-building-model.js');
 const elements=new Map([[7,{revision:2}]]);
 const p={position:'K01-01',element_id:7,element_revision:2,x:0,y:0,z:500,width:1200,depth:80,height:1300,measure:null,placement_source:'manual',source_label:''};
 const model={unit:'mm',envelope:{width:10000,depth:5000,height:3000},positions:[p]};
@@ -126,6 +126,41 @@ assert.throws(()=>addDetectedPositions(model,[recognized[0],recognized[0]],7,150
 assert.throws(()=>addDetectedPositions(model,recognized,7,0,'K01-AUTO','Fictieve gevel',elements));
 assert.throws(()=>addDetectedPositions(model,recognized,7,150,'K01-AUTO','',elements));
 assert.throws(()=>addDetectedPositions(model,recognized,77,150,'K01-AUTO','Fictieve gevel',elements));
+// One non-square building with all four outside views, including mirrored
+// back/left image axes. Each facade sees the same relative image rectangle.
+const facadeBox={number:1,left:.1,top:.2,right:.3,bottom:.4};
+const empty={...model,positions:[]};
+const expectedFaces={
+  front:{x:1000,y:0,z:1800,width:2000,depth:150,height:600},
+  right:{x:9850,y:500,z:1800,width:150,depth:1000,height:600},
+  back:{x:7000,y:4850,z:1800,width:2000,depth:150,height:600},
+  left:{x:0,y:3500,z:1800,width:150,depth:1000,height:600},
+};
+let combined=empty;
+for(const [face,expected] of Object.entries(expectedFaces)){
+  assert.deepEqual(facadeGeometry(facadeDetection(facadeBox,env,face),env,face,150),expected);
+  assert.deepEqual(facadeGeometry(facadeProjection([.1,.1,.9,.9],[.18,.26],[.34,.42],env,face),env,face,150),expected);
+  const before=combined;
+  combined=addDetectedPositions(combined,[facadeBox],7,150,'K-'+face,'Fictieve '+face,elements,face);
+  const added=combined.positions.at(-1);
+  assert.equal(added.source_face,face);
+  assert.deepEqual(Object.fromEntries(Object.keys(expected).map(k=>[k,added[k]])),expected);
+  assert.deepEqual(combined.positions.slice(0,-1),before.positions);
+  assert.throws(()=>addDetectedPositions(combined,[facadeBox],7,250,'ANDER-'+face,'Zelfde '+face,elements,face));
+}
+assert.equal(combined.positions.length,4);
+assert.deepEqual(normalize(combined,elements),combined);
+assert.throws(()=>addDetectedPositions(empty,[facadeBox],7,150,'INVALID','Bron',elements,'constructor'));
+assert.throws(()=>addDetectedPositions(empty,[facadeBox],7,5001,'TE-DIK','Bron',elements,'back'));
+assert.throws(()=>addDetectedPositions(empty,[facadeBox],7,10001,'TE-DIK','Bron',elements,'left'));
+assert.throws(()=>normalize({...combined,positions:[{...combined.positions[0],source_face:'top'}]},elements));
+assert.throws(()=>normalize({...combined,positions:[{...combined.positions[0],source_face:null}]},elements));
+assert.throws(()=>normalize({...combined,positions:[{...combined.positions[0],placement_source:'manual',source_label:''}]},elements));
+// Existing front snapshot without the optional source-face field remains
+// round-trippable and must still block a repeated geometric front proposal.
+const {source_face:legacyFace,...legacy}=combined.positions[0];
+assert.deepEqual(normalize({...empty,positions:[legacy]},elements).positions[0],legacy);
+assert.throws(()=>addDetectedPositions({...empty,positions:[legacy]},[facadeBox],7,150,'OLD','Bron',elements,'front'));
 // Exercise the real event handlers with a minimal DOM/canvas fixture.
 // Browser visual acceptance is separate; this detects event ordering and
 // accidental persistence when a user rotates, cancels or changes inputs.
@@ -142,7 +177,7 @@ const node=()=>{
     replaceChildren(){this.children=[];}};
 };
 async function interactionTest(manage){
-  const names=['model-canvas','model-notice','position-list','save-button','position','element','source-label','measure','measure-status','envelope-apply','position-apply','position-new','place-graphic','measure-apply','measure-clear','measure-file','model-export','model-import','reference-file','reference-image','trace-status','trace-calibrate','trace-opening','model-save','model-json','detect-openings','detection-panel','detection-preview','detection-list','detection-element','detection-prefix','detection-depth','detection-label','detection-apply','detection-status'];
+  const names=['model-canvas','model-notice','position-list','save-button','position','element','source-label','measure','measure-status','envelope-apply','position-apply','position-new','place-graphic','measure-apply','measure-clear','measure-file','model-export','model-import','reference-file','reference-image','reference-face','trace-status','trace-calibrate','trace-opening','model-save','model-json','detect-openings','detection-panel','detection-preview','detection-list','detection-element','detection-prefix','detection-depth','detection-label','detection-apply','detection-status'];
   const fields=Object.fromEntries(names.map(k=>[k,node()]));
   const geometryFields=Object.fromEntries(['x','y','z','width','depth','height'].map(k=>[k,node()]));
   const envelopeFields=Object.fromEntries(['width','depth','height'].map(k=>[k,node()]));
@@ -166,7 +201,9 @@ async function interactionTest(manage){
       if(selector==='[data-position],[data-source-label],[data-geometry]')return [fields.position,fields['source-label'],...Object.values(geometryFields)];
       return [];
     }};
-  vm.runInNewContext(source,{document:{querySelector:()=>root,createElement:node,createTextNode:text=>text},getComputedStyle:()=>({color:'#fff'}),TextEncoder});
+  fields['reference-face'].value='front';
+  class LocalReader{readAsDataURL(){this.result='data:image/png;base64,fixture';this.onload();}}
+  vm.runInNewContext(source,{document:{querySelector:()=>root,createElement:node,createTextNode:text=>text},getComputedStyle:()=>({color:'#fff'}),TextEncoder,FileReader:LocalReader});
   const original=fields['position-list'].children[0].children[1];
   assert.match(original,/XYZ 2500 \/ 1500 \/ 1000/);
   const event=(x,y)=>({isPrimary:true,button:0,pointerId:1,clientX:x,clientY:y});
@@ -227,9 +264,65 @@ async function interactionTest(manage){
   assert.deepEqual(snapshot[0],desired);
   assert.equal(snapshot[1].position,'AUTO-001');
   assert.equal(snapshot[1].placement_source,'image_proposal');
+  assert.equal(snapshot[1].source_face,'front');
   assert.equal(snapshot[1].measure,null);
-  await fields['trace-calibrate'].dispatch('click');
+  // Change to the right wall: pending front detections cannot be added
+  // on the other wall without a fresh calibration.
+  fields['reference-face'].value='right';
+  await fields['reference-face'].dispatch('change');
   assert.equal(fields['detection-panel'].hidden,true);
+  await fields['detect-openings'].dispatch('click');
+  assert.equal(fields['detection-panel'].hidden,true);
+  assert.equal(fields['position-list'].children.length,2);
+  fields['reference-file'].files=[{name:'right.png',type:'image/png',size:100}];
+  await fields['reference-file'].dispatch('change');
+  await fields['trace-calibrate'].dispatch('click');
+  await fields['reference-image'].dispatch('click',{clientX:0,clientY:0});
+  await fields['reference-image'].dispatch('click',{clientX:iw,clientY:ih});
+  await fields['detect-openings'].dispatch('click');
+  assert.equal(fields['detection-list'].children.length,3);
+  const rightFirst=fields['detection-list'].children[0].children[0];
+  assert.match(rightFirst.children[1],/; Y /);
+  rightFirst.children[0].checked=true;await rightFirst.children[0].dispatch('change');
+  fields['detection-prefix'].value='RIGHT';fields['detection-depth'].value='150';
+  await fields['detection-apply'].dispatch('click');
+  await fields['model-save'].dispatch('submit',{preventDefault(){prevented=true;}});
+  const afterSide=JSON.parse(fields['model-json'].value).positions;
+  assert.deepEqual(afterSide.slice(0,2),snapshot);
+  assert.equal(afterSide[2].source_face,'right');
+  assert.equal(afterSide[2].x,9850);
+  assert.equal(afterSide[2].width,150);
+  assert.equal(afterSide[2].source_label,'right.png');
+  // Measure middle width on an identified side facade follows Y, not
+  // the existing wall thickness on X.
+  await fields['position-list'].children[2].children[0].dispatch('click');
+  fields.measure.value=JSON.stringify(newObs);
+  await fields['measure-apply'].dispatch('click');
+  assert.equal(geometryFields.width.value,150);
+  assert.equal(geometryFields.depth.value,1400);
+  // The manual tracing tool uses exactly the same outside-looking
+  // orientation and explicit thickness, so a marked left-wall opening
+  // is proposed on X=0 with reversed Y.
+  await fields['position-new'].dispatch('click');
+  fields.element.value='7';fields.position.value='LEFT-TRACE';
+  fields['reference-face'].value='left';
+  await fields['reference-face'].dispatch('change');
+  fields['reference-file'].files=[{name:'left.png',type:'image/png',size:100}];
+  await fields['reference-file'].dispatch('change');
+  await fields['trace-calibrate'].dispatch('click');
+  await fields['reference-image'].dispatch('click',{clientX:0,clientY:0});
+  await fields['reference-image'].dispatch('click',{clientX:iw,clientY:ih});
+  await fields['trace-opening'].dispatch('click');
+  await fields['reference-image'].dispatch('click',{clientX:32,clientY:48});
+  await fields['reference-image'].dispatch('click',{clientX:96,clientY:96});
+  await fields['position-apply'].dispatch('click');
+  await fields['model-save'].dispatch('submit',{preventDefault(){prevented=true;}});
+  const manualTrace=JSON.parse(fields['model-json'].value).positions.at(-1);
+  assert.equal(manualTrace.position,'LEFT-TRACE');
+  assert.equal(manualTrace.source_face,'left');
+  assert.equal(manualTrace.placement_source,'drawing_trace');
+  assert.deepEqual(Object.fromEntries(Object.keys(expectedFaces.left).map(k=>[k,manualTrace[k]])),expectedFaces.left);
+  assert.equal(prevented,false);
 }
 Promise.all([interactionTest(true),interactionTest(false)]).then(()=>console.log('BUILDING_MODEL_INTERACTION=PASS')).catch(err=>{console.error(err);process.exitCode=1;});
 console.log('BUILDING_MODEL_JS=PASS');

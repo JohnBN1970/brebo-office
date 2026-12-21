@@ -3,6 +3,9 @@
   const geometry = ['x','y','z','width','depth','height'];
   const sizes = ['width','depth','height'];
   const axes = ['x','y','z'];
+  const faces = Object.freeze({front:'Voorgevel',back:'Achtergevel',left:'Linkergevel',right:'Rechtergevel'});
+  const validFace=face=>typeof face==='string'&&Object.hasOwn(faces,face);
+  const sideFace=face=>face==='left'||face==='right';
   const keys = ['opening.width.top','opening.width.middle','opening.width.bottom','opening.height.left','opening.height.middle','opening.height.right'];
   const mm = (v, positive = false) => Number.isInteger(v) && v >= (positive ? 1 : 0) && v <= 10000000;
   const measurement = value => {
@@ -31,7 +34,9 @@
       if (!geometry.every(k=>mm(p[k],sizes.includes(k))) || !axes.every((a,i)=>p[a]+p[sizes[i]]<=envelope[sizes[i]])) throw Error('Positie valt buiten de gebouwomhulling of heeft ongeldige maten.');
       const source=p.placement_source??'manual', label=p.source_label??'';
       if(!['manual','drawing_trace','image_proposal'].includes(source)||typeof label!=='string'||new TextEncoder().encode(label).length>160||(source!=='manual'&&!label.trim()))throw Error('Bronverwijzing ontbreekt of is ongeldig.');
-      return {position:p.position,element_id:p.element_id,element_revision:p.element_revision,...Object.fromEntries(geometry.map(k=>[k,p[k]])),measure:p.measure==null?null:measurement(p.measure),placement_source:source,source_label:label};
+      const face=Object.hasOwn(p,'source_face')?p.source_face:undefined;
+      if(Object.hasOwn(p,'source_face')&&(!validFace(face)||!label.trim()))throw Error('Ongeldige brongevel.');
+      return {position:p.position,element_id:p.element_id,element_revision:p.element_revision,...Object.fromEntries(geometry.map(k=>[k,p[k]])),measure:p.measure==null?null:measurement(p.measure),placement_source:source,source_label:label,...(face===undefined?{}:{source_face:face})};
     });
     return {unit:'mm',envelope,positions};
   };
@@ -103,6 +108,25 @@
     if(xEnd<=x||zEnd<=z)throw Error('Opening is te klein.');
     return {x,y:0,z,width:xEnd-x,height:zEnd-z};
   };
+  // Looking square-on from outside: front goes +X, right +Y, back -X,
+  // left -Y. Horizontal span follows the chosen wall, not always X.
+  const facadeProjection=(calibration,a,b,env,face)=>{
+    if(!validFace(face)||!env||!sizes.every(k=>mm(env[k],true)))throw Error('Kies een gevel en gecontroleerde gebouwmaten.');
+    const span=sideFace(face)?env.depth:env.width;
+    const p=traceOpening(calibration,a,b,{width:span,height:env.height});
+    const reversed=face==='back'||face==='left';
+    return {along:reversed?span-p.x-p.width:p.x,z:p.z,span:p.width,height:p.height};
+  };
+  const facadeGeometry=(p,env,face,thickness)=>{
+    if(!validFace(face)||!env||!sizes.every(k=>mm(env[k],true))||!mm(thickness,true)||thickness>(sideFace(face)?env.width:env.depth))
+      throw Error('Vul de gecontroleerde bouwdeeldikte binnen de gebouwomhulling in.');
+    if(!p||!mm(p.along)||!mm(p.z)||!mm(p.span,true)||!mm(p.height,true)||p.along+p.span>(sideFace(face)?env.depth:env.width)||p.z+p.height>env.height)
+      throw Error('Opening valt buiten de gekozen gevel.');
+    if(face==='front'||face==='back')
+      return {x:p.along,y:face==='front'?0:env.depth-thickness,z:p.z,width:p.span,depth:thickness,height:p.height};
+    return {x:face==='left'?0:env.width-thickness,y:p.along,z:p.z,width:thickness,depth:p.span,height:p.height};
+  };
+  const facadeDetection=(box,env,face)=>facadeProjection([0,0,1,1],[box.left,box.top],[box.right,box.bottom],env,face);
   // Detect bounded, closed axis-aligned contrast frames in a calibrated crop.
   // This is a geometric suggestion, not semantic recognition or a measured size.
   const detectOpenings = (rgba,w,h) => {
@@ -194,10 +218,10 @@
     }));
   };
   const detectedGeometry=(box,env)=>traceOpening([0,0,1,1],[box.left,box.top],[box.right,box.bottom],env);
-  const addDetectedPositions=(model,boxes,elementId,depth,prefix,label,elements)=>{
+  const addDetectedPositions=(model,boxes,elementId,depth,prefix,label,elements,face='front')=>{
     if(!Array.isArray(boxes)||!boxes.length||boxes.length>80||!model.envelope||!mm(depth,true)
-        ||typeof prefix!=='string'||!/^[A-Za-z0-9_-]{1,60}$/.test(prefix)||!elements.has(elementId))
-      throw Error('Kies voorstellen, een bouwdeel, een codeprefix en de gecontroleerde diepte.');
+        ||typeof prefix!=='string'||!/^[A-Za-z0-9_-]{1,60}$/.test(prefix)||!elements.has(elementId)||!validFace(face))
+      throw Error('Kies voorstellen, een bouwdeel, een codeprefix, een gevel en de gecontroleerde bouwdeeldikte.');
     if(model.positions.length+boxes.length>500)throw Error('Maximaal 500 posities per concept.');
     let result=model;
     const numbers=new Set();
@@ -205,14 +229,19 @@
       if(!Number.isInteger(box.number)||box.number<1||box.number>80||numbers.has(box.number))
         throw Error('Dubbel of ongeldig voorstelnummer.');
       numbers.add(box.number);
-      const geom=detectedGeometry(box,model.envelope);
+      const env=model.envelope, geom=facadeGeometry(facadeDetection(box,env,face),env,face,depth);
       const next={position:prefix+'-'+String(box.number).padStart(3,'0'),element_id:elementId,
-        element_revision:elements.get(elementId).revision,...geom,depth,measure:null,placement_source:'image_proposal',source_label:label};
+        element_revision:elements.get(elementId).revision,...geom,measure:null,placement_source:'image_proposal',source_label:label,source_face:face};
       const duplicate=result.positions.some(p=>{
-        if(p.element_id!==elementId||p.y!==next.y)return false;
-        const area=Math.max(0,Math.min(p.x+p.width,next.x+next.width)-Math.max(p.x,next.x))*
+        if(p.element_id!==elementId)return false;
+        if(geometry.every(k=>p[k]===next[k]))return true;
+        if(p.source_face&&p.source_face!==face)return false;
+        const sameWall=face==='front'?p.y===0:face==='back'?p.y+p.depth===env.depth:face==='left'?p.x===0:p.x+p.width===env.width;
+        if(!sameWall)return false;
+        const along=sideFace(face)?'y':'x', extent=sideFace(face)?'depth':'width';
+        const area=Math.max(0,Math.min(p[along]+p[extent],next[along]+next[extent])-Math.max(p[along],next[along]))*
           Math.max(0,Math.min(p.z+p.height,next.z+next.height)-Math.max(p.z,next.z));
-        return area/(p.width*p.height+next.width*next.height-area)>.86;
+        return area/(p[extent]*p.height+next[extent]*next.height-area)>.86;
       });
       if(duplicate)throw Error('Een vrijwel gelijke positie voor dit bouwdeel bestaat al; controleer de registratie.');
       result=applyPosition(result,next,null,elements);
@@ -221,14 +250,14 @@
   };
   const corners = (p) => Array.from({length:8},(_,i)=>[p.x+((i&1)?p.width:0),p.y+((i&2)?p.depth:0),p.z+((i&4)?p.height:0)]);
   const edges = Array.from({length:8},(_,i)=>[1,2,4].filter(b=>!(i&b)).map(b=>[i,i|b])).flat();
-  if (typeof module !== 'undefined') module.exports={normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions};
+  if (typeof module !== 'undefined') module.exports={normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions,facadeProjection,facadeGeometry,facadeDetection};
   if (typeof document === 'undefined') return;
   const root = document.querySelector('[data-building-model]');
   if (!root) return;
   const el = key => root.querySelector('[data-'+key+']');
   const modelElements = new Map(JSON.parse(root.dataset.elements).map(e=>[e.id,e]));
-  let model = JSON.parse(root.dataset.model), selected = null, measure = null, placementSource='manual', measureReadSequence=0;
-  let calibration=null, traceMode=null, traceFirst=null, referenceLabel='', referenceSequence=0, detections=[];
+  let model = JSON.parse(root.dataset.model), selected = null, measure = null, placementSource='manual', sourceFace=undefined, measureReadSequence=0;
+  let calibration=null, calibratedFace=null, traceMode=null, traceFirst=null, referenceLabel='', referenceSequence=0, detections=[];
   let yaw = -.65, pitch = .55, zoom = 1, drag = null, view='iso', placing=false;
   const notice = message => {el('model-notice').textContent=message;};
   const canvas = el('model-canvas'), ctx = canvas.getContext('2d');
@@ -267,7 +296,7 @@
       el('position').value=p?.position??'';
       el('element').value=p?.element_id??'';
       setInputs('data-geometry',geometry,p);
-      placementSource=p?.placement_source??'manual';el('source-label').value=p?.source_label??'';
+      placementSource=p?.placement_source??'manual';sourceFace=p?.source_face;el('source-label').value=p?.source_label??'';
       measure=p?.measure??null;
       el('measure').value=measure?JSON.stringify(measure,null,2):'';
       el('measure-status').textContent=measure?'Meetvoorstel gekoppeld; niet gevalideerd.':'';
@@ -280,7 +309,7 @@
     for (const p of model.positions) {
       const e=modelElements.get(p.element_id), item=document.createElement('p'), b=document.createElement('button');
       b.type='button';b.textContent=p.position+' · '+(e?.code??'Bouwdeel niet beschikbaar');b.setAttribute('aria-pressed',String(selected===p.position));
-      b.addEventListener('click',()=>choose(p));item.append(b,document.createTextNode(' — '+p.width+' × '+p.depth+' × '+p.height+' mm; XYZ '+[p.x,p.y,p.z].join(' / ')+(e?.revision!==p.element_revision?' · bron gewijzigd':'')+(p.measure?' · Measure-concept':'')+(p.placement_source==='image_proposal'?' · Beeldvoorstel':'') ));
+      b.addEventListener('click',()=>choose(p));item.append(b,document.createTextNode(' — '+p.width+' × '+p.depth+' × '+p.height+' mm; XYZ '+[p.x,p.y,p.z].join(' / ')+(e?.revision!==p.element_revision?' · bron gewijzigd':'')+(p.measure?' · Measure-concept':'')+(p.placement_source==='image_proposal'?' · Beeldvoorstel':'')+(validFace(p.source_face)?' · '+faces[p.source_face]:'') ));
       if (root.dataset.manage==='1') {
         const remove=document.createElement('button');remove.type='button';remove.textContent='Verwijder';remove.addEventListener('click',()=>{model.positions=model.positions.filter(q=>q.position!==p.position);choose(null);notice('Positie verwijderd uit concept.');});item.append(' ',remove);
       }
@@ -329,7 +358,8 @@
   });
   function readPosition() {
     const id=Number(el('element').value);
-    return {position:el('position').value.trim(),element_id:id,element_revision:modelElements.get(id)?.revision,...readInputs('data-geometry',geometry),measure,placement_source:placementSource,source_label:el('source-label').value.trim()};
+    const label=el('source-label').value.trim();
+    return {position:el('position').value.trim(),element_id:id,element_revision:modelElements.get(id)?.revision,...readInputs('data-geometry',geometry),measure,placement_source:placementSource,source_label:label,...(sourceFace===undefined||placementSource==='manual'&&!label?{}:{source_face:sourceFace})};
   }
   function commitPosition(next) {
     model=applyPosition(model,next,selected,modelElements);
@@ -350,7 +380,11 @@
       el('detection-panel').hidden=true;el('detection-list').replaceChildren();el('detection-status').textContent='';
       const preview=el('detection-preview');preview.width=1;preview.height=1;
     };
-    const resetCalibration=()=>{calibration=null;traceMode=null;traceFirst=null;clearDetection();};
+    const resetCalibration=()=>{calibration=null;calibratedFace=null;traceMode=null;traceFirst=null;clearDetection();};
+    const referenceFace=()=>el('reference-face').value;
+    el('reference-face').addEventListener('change',()=>{
+      resetCalibration();el('trace-status').textContent='Gevel gewijzigd. Kalibreer opnieuw vóór herkennen of markeren.';
+    });
     el('envelope-apply').addEventListener('click',attempt(()=>{armPlacement(false);model=normalize({...model,envelope:readInputs('data-envelope',sizes)},modelElements);resetCalibration();refresh();notice('Omhulling aangepast.');}));
     el('position-apply').addEventListener('click',attempt(()=>commitPosition(readPosition())));
     el('place-graphic').addEventListener('click',attempt(()=>{
@@ -374,7 +408,10 @@
       measureReadSequence++;
       if(el('measure').value.length>20000)throw Error('Meetvoorstel is te groot (maximaal 20 kB).');
       const candidate=measureProposal(JSON.parse(el('measure').value));
-      for(const size of ['width','height']) root.querySelector('[data-geometry="'+size+'"]').value=Math.round(candidate.find(v=>v.key==='opening.'+size+'.middle').value.value);
+      for(const size of ['width','height']) {
+        const axisSize=size==='width'&&sideFace(sourceFace)?'depth':size;
+        root.querySelector('[data-geometry="'+axisSize+'"]').value=Math.round(candidate.find(v=>v.key==='opening.'+size+'.middle').value.value);
+      }
       measure=candidate;el('measure-status').textContent='Meetvoorstel geladen; controleer maten en bepaal XYZ handmatig.';
     }));
     // Load only into the manual JSON input. Existing explicit apply and save
@@ -415,7 +452,7 @@
         const label=[...f.name].slice(0,100);
         while(new TextEncoder().encode(label.join('')).length>160)label.pop();
         referenceLabel=label.join('');
-        el('trace-status').textContent='Kalibreer de voorgevel zodra de afbeelding zichtbaar is.';
+        el('trace-status').textContent='Kalibreer de gekozen gevel zodra de afbeelding zichtbaar is.';
       };
       reader.onerror=()=>{if(sequence===referenceSequence)traceStatus('Afbeelding kon niet worden gelezen.');};
       reader.readAsDataURL(f);
@@ -423,7 +460,7 @@
     const traceStatus=message=>{el('trace-status').textContent=message;};
     const cropReference=()=>{
       const image=el('reference-image'), preview=el('detection-preview');
-      if(!calibration||!model.envelope||image.hidden||!image.complete||!image.naturalWidth||!image.naturalHeight
+      if(!calibration||calibratedFace!==referenceFace()||!model.envelope||image.hidden||!image.complete||!image.naturalWidth||!image.naturalHeight
           ||image.naturalWidth*image.naturalHeight>30000000)
         throw Error('Kalibreer eerst een geladen gevelbeeld van maximaal 30 megapixels.');
       const [left,top,right,bottom]=calibration;
@@ -452,11 +489,11 @@
       if(!detections.length)return;
       paintDetections();
       for(const box of detections){
-        const p=detectedGeometry(box,model.envelope);
+        const face=referenceFace(),p=facadeDetection(box,model.envelope,face);
         const label=document.createElement('label'), check=document.createElement('input'), item=document.createElement('p');
         check.type='checkbox';check.checked=false;
         check.addEventListener('change',()=>{if(check.checked)checkedDetections.add(box.number);else checkedDetections.delete(box.number);});
-        label.append(check,document.createTextNode(' '+box.number+' · '+p.width+' × '+p.height+' mm; X '+p.x+', Z '+p.z));
+        label.append(check,document.createTextNode(' '+box.number+' · '+p.span+' × '+p.height+' mm; '+(sideFace(face)?'Y ':'X ')+p.along+', Z '+p.z));
         item.append(label);el('detection-list').append(item);
       }
     };
@@ -465,7 +502,7 @@
       try{
         const {context,w,h}=cropReference();
         detections=detectOpenings(context.getImageData(0,0,w,h).data,w,h)
-          .filter(b=>{try{detectedGeometry(b,model.envelope);return true;}catch{return false;}});
+          .filter(b=>{try{facadeDetection(b,model.envelope,referenceFace());return true;}catch{return false;}});
         el('detection-label').value=referenceLabel;
         renderDetections();
         traceStatus(detections.length?detections.length+' geometrische voorstellen gevonden. Controleer ze op de afbeelding.':'Geen gesloten rechthoekige openingen gevonden. Markeer handmatig.');
@@ -474,9 +511,10 @@
     el('detection-apply').addEventListener('click',()=>{
       armPlacement(false);
       try{
+        if(!calibration||calibratedFace!==referenceFace())throw Error('Kalibreer eerst de gekozen gevel opnieuw.');
         const boxes=detections.filter(b=>checkedDetections.has(b.number));
         model=addDetectedPositions(model,boxes,Number(el('detection-element').value),el('detection-depth').valueAsNumber,
-          el('detection-prefix').value.trim(),el('detection-label').value.trim(),modelElements);
+          el('detection-prefix').value.trim(),el('detection-label').value.trim(),modelElements,referenceFace());
         detections=detections.filter(b=>!checkedDetections.has(b.number));
         choose(null);renderDetections();
         notice(boxes.length+' beeldvoorstellen toegevoegd aan concept. Controleer de maten vóór opslag.');
@@ -485,11 +523,14 @@
     });
     el('trace-calibrate').addEventListener('click',attempt(()=>{
       if(!model.envelope||el('reference-image').hidden||!el('reference-image').complete||!el('reference-image').naturalWidth)throw Error('Vul de gebouwmaten in en kies een geladen afbeelding.');
-      resetCalibration();traceMode='calibrate';traceStatus('Klik linksboven op de voorgevel.');
+      if(!validFace(referenceFace()))throw Error('Kies eerst een gevel.');
+      resetCalibration();traceMode='calibrate';traceStatus('Klik linksboven op de gekozen gevel.');
     }));
     el('trace-opening').addEventListener('click',attempt(()=>{
-      if(!calibration||!model.envelope)throw Error('Kalibreer eerst de voorgevel.');
+      if(!calibration||calibratedFace!==referenceFace()||!model.envelope)throw Error('Kalibreer eerst de gekozen gevel.');
       if(!modelElements.has(Number(el('element').value)))throw Error('Selecteer eerst één bouwdeel.');
+      const face=referenceFace(),thickness=el('detection-depth').valueAsNumber;
+      if(!validFace(face)||!mm(thickness,true)||thickness>(sideFace(face)?model.envelope.width:model.envelope.depth))throw Error('Vul eerst de gecontroleerde bouwdeeldikte in.');
       traceMode='opening';traceFirst=null;traceStatus('Klik linksboven op de opening.');
     }));
     el('reference-image').addEventListener('click',event=>{
@@ -502,13 +543,15 @@
       try{
         if(traceMode==='calibrate'){
           if(point[0]<=traceFirst[0]||point[1]<=traceFirst[1])throw Error('Kalibratie moet van linksboven naar rechtsonder lopen.');
-          calibration=[...traceFirst,...point];traceStatus('Kalibratie ingesteld. Herken openingen of markeer handmatig.');
+          calibration=[...traceFirst,...point];calibratedFace=referenceFace();traceStatus('Kalibratie ingesteld. Herken openingen of markeer handmatig.');
         }else{
-          const coords=traceOpening(calibration,traceFirst,point,model.envelope);
+          const face=referenceFace(),env=model.envelope;
+          if(calibratedFace!==face)throw Error('Kalibreer eerst de gekozen gevel opnieuw.');
+          const coords=facadeGeometry(facadeProjection(calibration,traceFirst,point,env,face),env,face,el('detection-depth').valueAsNumber);
           for(const [key,value] of Object.entries(coords))root.querySelector('[data-geometry="'+key+'"]').value=value;
-          placementSource='drawing_trace';el('source-label').value=referenceLabel;
+          placementSource='drawing_trace';sourceFace=face;el('source-label').value=referenceLabel;
           measure=null;el('measure').value='';el('measure-status').textContent='';
-          traceStatus('Conceptpositie bepaald. Controleer maten en vul de diepte in.');
+          traceStatus('Conceptpositie bepaald. Controleer alle maten en pas de positie bewust toe.');
         }
       }catch(e){traceStatus(e.message);}finally{traceMode=null;traceFirst=null;}
     });
