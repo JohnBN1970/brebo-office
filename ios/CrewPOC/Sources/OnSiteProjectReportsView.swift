@@ -328,14 +328,13 @@ struct OnSiteReportView: View {
                     if let package {
                         Text("\(package.code) · \(package.title)")
                         Text("Revisie \(package.releaseRevision)").font(.caption)
+                    } else if projects.count == 1, let recognized = projects.first {
+                        Text(recognized.name)
                     } else {
                         Picker("Project", selection: $project) {
                             Text("Kies project").tag("")
                             ForEach(projects) { Text($0.name).tag($0.id) }
                         }
-                    }
-                    Picker("Soort melding", selection: $kind) {
-                        ForEach(OnSiteReportKind.allCases) { Text($0.title).tag($0) }
                     }
                 }
                 Section("Bericht") {
@@ -357,8 +356,6 @@ struct OnSiteReportView: View {
                     }
                     Text("Je kunt ook de dicteermicrofoon van het iPhone-toetsenbord gebruiken in het berichtveld.")
                         .font(.caption).foregroundStyle(.secondary)
-                    TextField("Taalcode (optioneel)", text: $language).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Text("Gebruik iedere taal. Laat de taalcode leeg als deze onbekend is. Controleer AI-transcripties altijd.").font(.caption).foregroundStyle(.secondary)
                 }
                 if kind == .materialRequest {
                     Section("Materiaal aanvragen") {
@@ -432,7 +429,7 @@ struct OnSiteReportView: View {
         }
         .navigationTitle("Melding doorgeven")
         .task {
-            if project.isEmpty { project = package?.projectId ?? projects.first?.id ?? "" }
+            if project.isEmpty { project = package?.projectId ?? (projects.count == 1 ? projects.first?.id ?? "" : "") }
             delivery.refresh()
             if startWithVoice && !initialVoicePresented && !delivery.pending && !delivery.busy
                 && !(package?.projectId ?? project).isEmpty {
