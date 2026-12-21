@@ -87,9 +87,11 @@ final class OfficeProjectPlanningGantt
                     $label.=' · '.$actual.'% gemeld op '.$observed->format('d-m-Y H:i');
                 }
             }
+            $fills = ['project-plan-unknown'=>'#64748b', 'project-plan-late'=>'#9333b7', 'project-plan-on-track'=>'#22a559', 'project-plan-ahead'=>'#166534'];
+            $fill = $fills[$color] ?? $fills['project-plan-unknown'];
             $html .= '<tr><th scope="row">'.$escape(($row['code'] ?? '').' '.($row['title'] ?? '')).'</th>'
                 . '<td><svg class="project-plan-track" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">'
-                . '<rect class="project-plan-bar '.$color.'" x="'.$position($left).'" y="4" width="'.$position(min($width,100-$left)).'" height="16"/>'
+                . '<rect class="project-plan-bar '.$color.'" fill="'.$fill.'" x="'.$position($left).'" y="4" width="'.$position(min($width,100-$left)).'" height="16"/>'
                 . ($actual!==null && $actual>0?'<rect class="project-plan-actual" x="'.$position($left).'" y="9" width="'.$position(min($width,100-$left)*$actual/100).'" height="6"/>':'')
                 . $standline.'</svg></td><td>'.$escape($date($item['start'])).' – '.$escape($date($item['end'])).'</td>'
                 . '<td>'.$escape($label).'</td></tr>';
