@@ -96,6 +96,14 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(54));p.topMargin=dp(12);root.addView(b,p);
         b.setEnabled(!busy);b.setOnClickListener(v->action.run());
     }
+    private void captureButton(LinearLayout row,int icon,String label,Runnable action){
+        ImageButton button=new ImageButton(this);
+        button.setImageResource(icon);
+        button.setContentDescription(label);
+        button.setEnabled(!busy);
+        button.setOnClickListener(v->action.run());
+        row.addView(button,new LinearLayout.LayoutParams(0,dp(54),1));
+    }
     private boolean linked() {
         try { return new Vault(this).token()!=null; }catch(Exception e) { return false; }
     }
@@ -216,8 +224,12 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
     private void openReport(String project,boolean voice){
+        openReport(project,voice,false);
+    }
+    private void openReport(String project,boolean voice,boolean camera){
         if(!linked()||!Api.isCurrentOfficeTest())return;
         Intent intent=new Intent(this,ProjectReportsActivity.class);
+        if(camera)intent.putExtra("start_with_camera",true);
         if(project!=null)intent.putExtra("selected_project_id",project);
         if(voice)intent.putExtra("start_with_voice",true);
         startActivity(intent);
@@ -257,8 +269,10 @@ public final class MainActivity extends Activity {
             if(recognized.size()==1){
                 JSONObject project=recognized.get(0);
                 String id=project.optString("id");
-                button("Werk inspreken · "+name(project),()->openReport(id,true));
-                button("Foto toevoegen · "+name(project),()->openReport(id,false));
+                LinearLayout actions=new LinearLayout(this);
+                root.addView(actions);
+                captureButton(actions,android.R.drawable.ic_btn_speak_now,"Werk inspreken",()->openReport(id,true));
+                captureButton(actions,android.R.drawable.ic_menu_camera,"Foto maken",()->openReport(id,false,true));
             }else if(assigned.length()>0){
                 button("Project kiezen en melden",()->openReport(null,false));
             }
