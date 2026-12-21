@@ -90,7 +90,7 @@ final class OfficeAgenda
         if(!preg_match('/^[a-f0-9]{32}$/D',$key))throw new DomainException('Ongeldige afspraak.');
         $this->db->beginTransaction();
         try {
-            $old=$this->rows(self::CURRENT.' AND v.event_key=? FOR UPDATE',[$key])[0]??null;
+            $old=$this->rows(self::CURRENT.' AND v.event_key=?'.($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''),[$key])[0]??null;
             if(($old && ((string)$old['organizer']!==$this->user->operatorId || $old['cancelled']))
               || (string)($old['revision']??0)!==(string)$post['rev'])throw new DomainException('Afspraak gewijzigd. Ververs de agenda.');
             $cancel=$old && isset($post['cancel']);
