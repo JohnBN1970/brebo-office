@@ -213,7 +213,10 @@ $states=['missing_assignment'=>'Nog koppelen','invalid_material'=>'Materiaaliden
 <?php elseif($r['deliveries']===[]): ?>Geen actuele materiaalbestelbon.
 <?php else: foreach($r['deliveries'] as $supply): ?>
 <div>Bon <?= $h($supply['order_id']) ?> · <?= $fmt($supply['open_milli']) ?> <?= $h($r['material']['unit']??'') ?> open
-<small><?= $h(match($supply['risk']){'draft_not_committed'=>'Concept (niet verstrekt)','received'=>'Volledig ontvangen, geen voorraadbewijs','date_unconfirmed'=>'Leverdatum onbekend / hercontrole','delivery_overdue'=>'Leverdatum verstreken: '.$supply['expected_on'],'need_date_unknown'=>'Bevestigd '.$supply['expected_on'].'; benodigddatum onbekend','after_needed_date'=>'Te laat voor planning: '.$supply['expected_on'],default=>'Bevestigd '.$supply['expected_on']}) ?></small></div>
+<small><?= $h(match($supply['risk']){'draft_not_committed'=>'Concept (niet verstrekt)','received'=>'Volledig ontvangen, geen voorraadbewijs','date_unconfirmed'=>'Leverdatum onbekend / hercontrole','delivery_overdue'=>'Leverdatum verstreken: '.$supply['expected_on'],'need_date_unknown'=>'Bevestigd '.$supply['expected_on'].'; benodigddatum onbekend','after_needed_date'=>'Te laat voor planning: '.$supply['expected_on'],default=>'Bevestigd '.$supply['expected_on']}) ?></small>
+<?php if(isset($supply['late_days'])): ?>
+<strong><?= $r['state']==='review_required' ? 'Voorlopig · hercontrole nodig · ' : '' ?>Leverrisico +<?= $h(number_format($supply['late_days']/7,1,',','.')) ?> wk (<?= (int)$supply['late_days'] ?> d) na benodigddatum</strong>
+<?php endif; ?></div>
 <?php endforeach; endif; ?></td>
 <td><?= $h($states[$r['state']]??'Controle vereist') ?>
 <?php if($r['has_existing_purchase']||$r['has_existing_stock_allocation']): ?><small>Bestaande inkoop / voorraaddekking: niet automatisch wijzigen.</small><?php endif; ?>

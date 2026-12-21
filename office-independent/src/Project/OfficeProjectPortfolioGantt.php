@@ -134,8 +134,38 @@ final class OfficeProjectPortfolioGantt {
     ];
   }
 
+  /** Spread each confirmed WBS budget across its actual interval, clipping at local ISO weeks. */
+  private static function weeklyDemand(array $project, \DateTimeImmutable $from, int $weeks): ?array {
+    if (($project['planning_source'] ?? '') !== 'wbs' || empty($project['plan_items'])) return null;
+    $totals = array_fill(0, $weeks, 0.0);
+    $bounds = [];
+    for ($i=0; $i<=$weeks; ++$i) $bounds[] = $from->modify('+'.$i.' weeks')->getTimestamp();
+    $known = false;
+    foreach ($project['plan_items'] as $item) {
+      if (($item['status'] ?? '') === 'cancelled') continue;
+      if (!in_array($item['status'] ?? '', ['planned','ready','in_progress','done'], true)) return null;
+      $minutes = filter_var($item['planned_minutes'] ?? null, FILTER_VALIDATE_INT);
+      $times = [];
+      foreach (['starts_at','ends_at'] as $key) {
+        $raw = $item[$key] ?? null;
+        if (!is_string($raw) || !preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $raw)) return null;
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $raw, $from->getTimezone());
+        if (!$date || $date->format('Y-m-d H:i:s') !== $raw) return null;
+        $times[] = $date->getTimestamp();
+      }
+      [$start,$end] = $times;
+      if ($end <= $start || !is_int($minutes) || $minutes <= 0) return null;
+      $known = true;
+      for ($i=0; $i<$weeks; ++$i) {
+        $overlap = max(0, min($end,$bounds[$i+1])-max($start,$bounds[$i]));
+        $totals[$i] += ($minutes/60)*($overlap/($end-$start));
+      }
+    }
+    return $known ? $totals : null;
+  }
+
   /** Portfolio-specific compact view; existing dashboard and legacy view unchanged. */
-  public static function renderCompact(array $projects, string $base, array $window, ?array $capacity = null, bool $demo = false, ?string $nonce = null, bool $progressEntryEnabled = false): string {
+  public static function renderCompact(array $projects, string $base, array $window, ?array $capacity = null, bool $demo = false, ?string $nonce = null, bool $progressEntryEnabled = false, array $weekAssignments = []): string {
     require_once __DIR__.'/OfficeProjectTrafficLight.php';
     require_once __DIR__.'/OfficeProjectPlanReader.php';
     $e = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -191,7 +221,7 @@ final class OfficeProjectPortfolioGantt {
     if ($sourceMode) $html .= '<p role="status" class="office-portfolio-test-notice"><strong>Historische stand · 24-11-2026.</strong> Historische brongegevens, geen vastgestelde basisplanning of actuele voortgang. </p>';
     $html .= '<div class="overall-toolbar"><nav class="office-view-switch" aria-label="Informatie">'
       .$link('Overallplanning', ['mode'=>'planning','from'=>$sourceMode?'':$from->format('Y-m-d')], $window['mode']==='planning')
-      .$link('Geplande uren', ['mode'=>'capacity','range'=>'13','from'=>$sourceMode?'':$currentWeekFrom->format('Y-m-d')], $window['mode']==='capacity').'</nav>'
+      .$link($base === '/office-test' && !$demo ? 'Capaciteitsplanning · Geplande uren' : 'Geplande uren', ['mode'=>'capacity','range'=>'13','from'=>$sourceMode?'':$currentWeekFrom->format('Y-m-d')], $window['mode']==='capacity').'</nav>'
       .'<nav class="office-view-switch" aria-label="Periode">'
       .$link('← Vorige', ['from'=>$previousFrom->format('Y-m-d')])
       .$link($referenceLabel, ['from'=>$sourceMode && !$weekly ? '' : $todayFrom->format('Y-m-d')])
@@ -328,6 +358,17 @@ final class OfficeProjectPortfolioGantt {
       } else {
         $progressValue = '<span class="overall-progress-value">'.$e($dateNote !== '' ? $dateNote : 'Voortgang niet beschikbaar').'</span>';
       }
+      if ($window['mode'] === 'capacity' && $base === '/office-test' && !$demo && $valid
+          && ($project['planning_source'] ?? '') === 'wbs' && ($progress['available'] ?? false) === true
+          && ($progress['fresh'] ?? false) === true && !($progress['all_done'] ?? false)
+          && isset($progress['actual_percent'], $progress['planned_percent'])) {
+        $firstWeek = $startDate->modify('monday this week');
+        $lastWeek = $finishDate->modify('monday this week');
+        $span = 1 + intdiv((int)$firstWeek->diff($lastWeek)->days, 7);
+        $variance = round(($progress['actual_percent']-$progress['planned_percent'])*$span/100, 1);
+        $progressValue .= '<strong>'.number_format(abs($variance),1,',','.').' wk '
+          .($variance < 0 ? 'achter' : ($variance > 0 ? 'voor' : 'op schema')).'</strong>';
+      }
       $progressLink = '';
       if ($liveProgress && $progressEntryEnabled && !$closed($project)) {
         $hasEstablished = ($project['planning_source'] ?? '') === 'wbs'
@@ -385,6 +426,18 @@ final class OfficeProjectPortfolioGantt {
       if (!$valid) $html .= '<span class="overall-empty">Planning nog niet beschikbaar</span>';
       elseif ($outsidePeriod) $html .= '<span class="overall-empty">Buiten periode</span>';
       $html .= '</td></tr>';
+      if ($window['mode'] === 'capacity' && $base === '/office-test' && !$demo) {
+        $demand = self::weeklyDemand($project, $from, $periodCount);
+        $hours = static fn(?float $value): string => $value === null ? '—' : number_format($value,1,',','.');
+        $html .= '<tr><th scope="row" class="overall-project">'.$e($project['title']).'<br>Weekuren</th><td>WBS<br>Inzet<br>Tekort</td>';
+        for ($i=0; $i<$periodCount; ++$i) {
+          $need = $demand[$i] ?? null;
+          $assigned = isset($weekAssignments[$i]) ? ($weekAssignments[$i][(int)$project['id']] ?? 0)/3600 : null;
+          $gap = ($need === null || $assigned === null) ? null : max(0.0,$need-$assigned);
+          $html .= '<td>'.$hours($need).'<br>'.$hours($assigned).'<br><strong>'.$hours($gap).'</strong></td>';
+        }
+        $html .= '</tr>';
+      }
     }
     if ($visible === []) $html .= '<tr><td colspan="'.($periodCount+2).'">Geen projecten voor deze selectie.</td></tr>';
     $html .= '</tbody>';
@@ -414,6 +467,9 @@ final class OfficeProjectPortfolioGantt {
     if (!$weekly) $html .= '<p class="portfolio-gantt-note">Vierjaars-overzicht per maand. Kies Kwartaal of 4 weken voor weekdetail.</p>';
     if ($sourceMode) $html .= '<p class="portfolio-gantt-note">Kleuren vergelijken het werkelijke en geplande bronpercentage op 24-11-2026: groen binnen 1 procentpunt, donkergroen voor, paars achter, grijs bij ontbrekende datums of percentages. Bronstatus is geen actuele oplevering of kritieke-padbeoordeling.</p>';
     else $html .= '<p class="portfolio-gantt-note">De gele standlijn is vandaag; de markering in de balk geeft het werkelijke voortgangspercentage aan (geen werkelijke einddatum). Paars markeert een aantoonbaar verstreken einddatum of achterstand; grijs betekent dat voortgang niet betrouwbaar is vastgesteld. Groen en donkergroen volgen uitsluitend actuele voortgangsbewijzen ten opzichte van de lineaire kalenderreferentie. Deze referentie is geen resource-loaded basisplanning. Rood markeert een geregistreerde kritieke melding. Historische datumreferenties en conceptplanningen gelden niet als vastgestelde planning.</p>';
+    if ($window['mode'] === 'capacity' && $base === '/office-test' && !$demo) {
+      $html .= '<p class="portfolio-gantt-note">De afwijking in weken is het verschil tussen voortgang en kalenderreferentie maal de looptijd in weken, inclusief start- en eindweek. WBS verdeelt de vastgestelde uren gelijkmatig over de looptijd per activiteit. Inzet telt geplande en bevestigde bruto diensturen per project. Tekort is het deel van de weekraming zonder geplande inzet. De vergelijking houdt geen rekening met vakbekwaamheid, verlof of werkelijk gewerkte uren. — betekent onbekend.</p>';
+    }
     if ($window['mode'] === 'capacity') $html .= '<p class="portfolio-gantt-note">Geplande uren zijn de som van bruto geplande diensten uit Inzet voor alle toegankelijke projecten, onafhankelijk van de projectfilter. Dit is geen capaciteits- of bezettingsgraad: benodigde en beschikbare medewerkers zijn nog niet gekoppeld. — = bron niet beschikbaar.</p>';
     return $html.'</div>';
   }
