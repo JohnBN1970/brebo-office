@@ -354,7 +354,7 @@ try{
     $fixture=str_replace('</head>','<!-- COMPANYCONTROL TEST FIXTURE: isolated authorized Inzet roster --></head>',$inzet);
     $must(file_put_contents($argv[2].'/inzet-planning.html',$fixture)!==false,'Cannot write Inzet browser fixture');
   }
-  $db->exec("CREATE TABLE office_calendar_versions(event_key, revision INTEGER, organizer, subject, starts_at, ends_at, context_type, context_id, visibility, people, cancelled INTEGER, recorded_at DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(event_key,revision));
+  $db->exec("CREATE TABLE office_calendar_versions(event_key, revision INTEGER, organizer, subject, starts_at, ends_at, context_type, context_id, visibility, people, responses, changed_by, cancelled INTEGER, recorded_at DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(event_key,revision));
     CREATE TABLE office_account_personnel_links(operator_id INTEGER PRIMARY KEY,person_id INTEGER UNIQUE);
     INSERT INTO office_account_personnel_links VALUES(19,701),(18,702)");
   $agendaPath='/office-test/?agenda=2026-12-08&new=1&context=project%3A103';

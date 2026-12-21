@@ -96,10 +96,20 @@ final class OfficeAgenda
         $this->db->beginTransaction();
         try {
             $old=$this->rows(self::CURRENT.' AND v.event_key=?'.($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''),[$key])[0]??null;
-            if(($old && ((string)$old['organizer']!==$this->user->operatorId || $old['cancelled']))
+            $reply=$old && isset($post['reply']);
+            if(($old && ((!$reply && (string)$old['organizer']!==$this->user->operatorId) || $old['cancelled']))
               || (string)($old['revision']??0)!==(string)$post['rev'])throw new DomainException('Afspraak gewijzigd. Ververs de agenda.');
-            $cancel=$old && isset($post['cancel']);
-            if($cancel){
+            $cancel=!$reply && $old && isset($post['cancel']);
+            $responses=[];
+            if($cancel || $reply){
+                $responses=json_decode($old['responses'],true,512,JSON_THROW_ON_ERROR);
+                if($reply){
+                    if(!$this->person || !in_array($post['reply'],['yes','no'],true)
+                        || !in_array($this->person,json_decode($old['people'],true),true)
+                        || ($old['context_type']==='project' && !isset($this->team('project:'.$old['context_id'])[$this->person])))
+                        throw new DomainException('Geen geldige uitnodiging.');
+                    $responses[$this->person]=$post['reply'];
+                }
                 $data=[$old['subject'],$old['starts_at'],$old['ends_at'],$old['context_type'],$old['context_id'],$old['visibility'],$old['people']];
                 $day=(new Date($old['starts_at'],new Zone('UTC')))->setTimezone($this->zone);
             }else{
@@ -110,18 +120,19 @@ final class OfficeAgenda
                 $end=self::time((string)$post['end']);
                 if(!isset($this->contexts()[$context]) || !in_array($visibility,['private','invited','team'],true)
                     || ($visibility==='team'&&!str_starts_with($context,'project:'))
-                    || !preg_match('/^.{1,160}$/uD',$subject) || $end<=$day)
-                    throw new DomainException('Controleer onderwerp, koppeling, zichtbaarheid en eindtijd.');
+                    || !preg_match('/^.{1,160}$/uD',$subject) || $end<=$day || $end->getTimestamp()-$day->getTimestamp()>86400)
+                    throw new DomainException('Controleer onderwerp, koppeling en tijden (maximaal 24 uur).');
                 $people=array_values(array_unique(array_map('intval',$post['people']??[])));
                 if(array_diff($people,array_keys($this->team($context))) || ($visibility==='private' && array_diff($people,[$this->person])))
                     throw new DomainException('Controleer de deelnemers. Privé is alleen voor jezelf.');
+                if(in_array($this->person,$people,true))$responses[$this->person]='yes';
                 [$type,$id]=explode(':',$context);
                 $data=[$subject,self::utc($day),self::utc($end),$type,$id,$visibility,json_encode($people,JSON_THROW_ON_ERROR)];
             }
             $q=$this->db->prepare('INSERT INTO office_calendar_versions
-                (event_key,revision,organizer,subject,starts_at,ends_at,context_type,context_id,visibility,people,cancelled)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?)');
-            $q->execute([$key,1+(int)$post['rev'],$this->user->operatorId,...$data,(int)$cancel]);
+                (event_key,revision,organizer,subject,starts_at,ends_at,context_type,context_id,visibility,people,responses,changed_by,cancelled)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
+            $q->execute([$key,1+(int)$post['rev'],$old['organizer']??$this->user->operatorId,...$data,json_encode($responses,JSON_THROW_ON_ERROR),$this->user->operatorId,(int)$cancel]);
             $this->db->commit();
             return '/office-test/?agenda='.$day->format('Y-m-d').'&view=group#agenda';
         }catch(\Throwable $e){
@@ -143,6 +154,7 @@ final class OfficeAgenda
             $member=$project && array_key_exists($this->person,($teams[$ctx]??=$this->team($ctx)));
             $invited=in_array($this->person,json_decode($v['people'],true),true) && (!$project || $member);
             if(!$owner && ($v['visibility']==='private' || (!$invited && !($member && $v['visibility']==='team'))))continue;
+            $v['response']=json_decode($v['responses'],true)[$this->person]??'pending';
             $v['mine']=$invited||$owner;
             $v['invited']=$invited;
             $v['owner']=$owner;
@@ -158,7 +170,7 @@ final class OfficeAgenda
         $now=new Date('now',$this->zone);
         $items=[];
         foreach($this->period($now,$now->modify('+24 hours')) as $v){
-            if($v['invited'])$items[]=['day'=>$v['start']->format('Y-m-d'),'key'=>$v['event_key'],
+            if($v['invited'] && $v['response']!=='no')$items[]=['day'=>$v['start']->format('Y-m-d'),'key'=>$v['event_key'],
                 'text'=>$v['start']->format('d-m H:i').' · '.$v['subject']];
         }
         return $items;
@@ -172,6 +184,7 @@ final class OfficeAgenda
         $member=$db->prepare('SELECT 1 FROM office_inzet_project_team WHERE project_id=? AND person_id=?');
         while($v=$q->fetch(PDO::FETCH_ASSOC)){
             foreach(array_intersect($team,json_decode($v['people'],true,512,JSON_THROW_ON_ERROR)) as $person){
+                if((json_decode($v['responses'],true,512,JSON_THROW_ON_ERROR)[$person]??null)!=='yes')continue;
                 if($v['context_type']==='project'){
                     $member->execute([$v['context_id'],$person]);
                     if(!$member->fetchColumn())continue;
@@ -214,7 +227,7 @@ final class OfficeAgenda
                 if((!$group&&!$v['mine']) || ($filter!==''&&$ctx!==$filter) || $v['end']<=$date || $v['start']>=$date->modify('+1 day'))continue;
                 $key=$v['event_key'];
                 if(($get['event']??'')===$key)$selected=$v;
-                $list.='<li><a href="'.$url($date,$group).'&amp;event='.$key.'#appointment">'.$v['start']->format('d-m H:i').' – '.$v['end']->format('d-m H:i').' · '.$e($v['subject']).'</a> '.$e($options[$ctx]??'').'</li>';
+                $list.='<li><a href="'.$url($date,$group).'&amp;event='.$key.'#appointment">'.$v['start']->format('d-m H:i').' – '.$v['end']->format('d-m H:i').' · '.$e($v['subject']).'</a>'.($v['invited']?' · '.(['yes'=>'Geaccepteerd','no'=>'Geweigerd','pending'=>'Uitgenodigd'][$v['response']]):'').' '.$e($options[$ctx]??'').'</li>';
                 $count++;
             }
             if($full||$list!=='')$html.='<h3>'.['Ma','Di','Wo','Do','Vr','Za','Zo'][$date->format('N')-1].' '.$date->format('d-m').'</h3>'.($list?'<ul>'.$list.'</ul>':'Geen afspraken');
@@ -223,6 +236,9 @@ final class OfficeAgenda
         if(!$full || (!$selected&&!isset($get['new'])))return $html.'</section>';
         $html.='<article id="appointment"><h3>'.$e($selected['subject']??'Nieuwe afspraak').'</h3>';
         $ctx=$selected?$selected['context_type'].':'.$selected['context_id']:($get['context']??'none:0');
+        if($selected && $selected['invited'] && $this->token){
+            $html.='<form method="post" action="/office-test/?agenda_save=1"><input type="hidden" name="token" value="'.$e($this->token).'"><input type="hidden" name="event" value="'.$e($selected['event_key']).'"><input type="hidden" name="rev" value="'.$selected['revision'].'"><p>Mijn deelname · '.(['pending'=>'Uitgenodigd','yes'=>'Geaccepteerd','no'=>'Geweigerd'][$selected['response']]).'</p><button name="reply" value="yes">Accepteren</button> <button name="reply" value="no">Weigeren</button></form>';
+        }
         if(!isset($options[$ctx]))return $html.'Koppeling niet toegankelijk.</article></section>';
         $people=$selected?json_decode($selected['people'],true):[];
         $team=$this->team($ctx);
@@ -251,7 +267,7 @@ final class OfficeAgenda
             if($k==='team'&&!str_starts_with($ctx,'project:'))continue;
             $html.='<option value="'.$k.'"'.(($selected['visibility']??'')===$k?' selected':'').'>'.$label.'</option>';
         }
-        $html.='</select></label><fieldset><legend>Deelnemers · alleen aangevinkte personen reserveren tijd</legend>';
+        $html.='</select></label><fieldset><legend>Deelnemers · alleen na acceptatie wordt tijd gereserveerd. Wijzigingen vragen opnieuw om acceptatie. Zelf aangevinkt betekent direct akkoord.</legend>';
         foreach($team as $id=>$name)$html.='<label><input type="checkbox" name="people[]" value="'.$id.'"'.(in_array($id,$people,true)?' checked':'').'> '.$e($name).($id===$this->person?' (ik)':'').'</label><br>';
         if(!$team)$html.='Geen beschikbare teamleden.';
         return $html.'</fieldset><button>Afspraak opslaan</button>'.($selected?' <button name="cancel" value="1" formnovalidate>Afspraak annuleren</button>':'').'</form></article></section>';

@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS office_calendar_versions (
  context_id BIGINT UNSIGNED NOT NULL,
  visibility VARCHAR(12) NOT NULL,
  people JSON NOT NULL,
+ responses JSON NOT NULL,
+ changed_by BIGINT UNSIGNED NOT NULL,
  cancelled TINYINT NOT NULL DEFAULT 0,
  recorded_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
  PRIMARY KEY (event_key,revision),

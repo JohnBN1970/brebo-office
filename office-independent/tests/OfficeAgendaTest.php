@@ -18,7 +18,7 @@ echo "Agenda capacity and time checks passed\n";
 if(in_array('sqlite',PDO::getAvailableDrivers(),true)){
     (static function(){
         $db=new PDO('sqlite::memory:');
-        $db->exec("CREATE TABLE office_calendar_versions(event_key, revision INTEGER, organizer, subject, starts_at, ends_at, context_type, context_id, visibility, people, cancelled INTEGER, recorded_at DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(event_key,revision));
+        $db->exec("CREATE TABLE office_calendar_versions(event_key, revision INTEGER, organizer, subject, starts_at, ends_at, context_type, context_id, visibility, people, responses, changed_by, cancelled INTEGER, recorded_at DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(event_key,revision));
             CREATE TABLE office_account_personnel_links(operator_id INTEGER,person_id INTEGER);
             CREATE TABLE office_operator_accounts(id INTEGER,active);
             CREATE TABLE office_inzet_people(id INTEGER,display_name,active);
@@ -45,13 +45,21 @@ if(in_array('sqlite',PDO::getAvailableDrivers(),true)){
         $reject(['people'=>[44]]+$event);
         $reject(['visibility'=>'private']+$event);
         $reject(['token'=>'invalid']+$event);
+        $reject(['end'=>'2026-12-24T11:00']+$event);
         $owner->save($event);
+        $answer=['token'=>hash_hmac('sha256','office-agenda:v1:session2',$secret),'event'=>$event['event']];
+        $state=static fn()=>json_decode($db->query('SELECT responses FROM office_calendar_versions ORDER BY revision DESC LIMIT 1')->fetchColumn(),true);
+        if($state()!==[])throw new RuntimeException('Automatic reservation');
+        $user(2)->save(['rev'=>1,'reply'=>'yes']+$answer);
+        if($state()[22]!=='yes')throw new RuntimeException('Missing consent');
+        $user(2)->save(['rev'=>2,'reply'=>'no']+$answer);
+        if($state()[22]!=='no')throw new RuntimeException('Decline failed');
         $reject($event);
         $visible=static fn($id,$view)=>str_contains($user($id)->render(['agenda'=>'2026-12-22','view'=>$view]),'Proefafspraak');
         if(!$visible(2,'mine')||$visible(3,'group'))throw new RuntimeException('Invitation scope');
-        $owner->save(['rev'=>1,'visibility'=>'team']+$event);
+        $owner->save(['rev'=>3,'visibility'=>'team']+$event);
         if(!$visible(3,'group')||$visible(3,'mine')||$visible(4,'group'))throw new RuntimeException('Group scope');
-        $owner->save(['rev'=>2,'cancel'=>1]+$event);
+        $owner->save(['rev'=>4,'cancel'=>1]+$event);
         if($visible(2,'mine'))throw new RuntimeException('Cancelled event');
         putenv('OFFICE_TEST_INZET_CSRF_SECRET'.($previous===false?'':'='.$previous));
     })();
