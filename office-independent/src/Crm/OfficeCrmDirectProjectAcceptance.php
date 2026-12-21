@@ -48,6 +48,13 @@ final class OfficeCrmDirectProjectAcceptance
      * only inside the authorized direct-order transfer transaction. */
     public function transferUploadedForOperator(int $operatorId,int $opportunityId,array $upload,string $price): int
     {
+        return $this->transferWithEvidence($operatorId,$opportunityId,$price,
+            fn(array $deal):int=>$this->registerContractPdf($operatorId,$deal,$upload));
+    }
+
+    public function registerContractPdf(int $operatorId,array $deal,array $upload):int
+    {
+        if(!$this->db->inTransaction())throw new \DomainException('Transactie vereist.');
         $path=$upload['tmp_name']??null;
         $filename=$upload['name']??null;
         if (($upload['error']??null)!==UPLOAD_ERR_OK || !is_string($path) || !is_uploaded_file($path)
@@ -60,22 +67,20 @@ final class OfficeCrmDirectProjectAcceptance
             || (new \finfo(FILEINFO_MIME_TYPE))->file($path)!=='application/pdf') {
             throw new \DomainException('Upload een geldig PDF-opdrachtbewijs van maximaal 25 MB.');
         }
-        return $this->transferWithEvidence($operatorId,$opportunityId,$price,function(array $deal) use ($path,$filename,$operatorId): int {
-            // Confirm the write permission before touching binary storage; the
-            // commercial acceptance insert and native adapter also recheck it.
-            $write=$this->db->prepare("SELECT 1 FROM office_operator_accounts a
-                JOIN office_module_permissions g ON g.operator_id=a.id
-                WHERE a.id=? AND a.active=1 AND a.can_edit_crm=1 AND g.module='projects' AND g.permission='create' LIMIT 1");
-            $write->execute([$operatorId]);
-            if ($write->fetchColumn()===false) throw new \DomainException('Opdrachtacceptatie vereist CRM-schrijfrecht.');
-            require_once dirname(__DIR__).'/Documents/OfficePrivateFileStorage.php';
-            require_once dirname(__DIR__).'/Documents/OfficeDocumentRegistry.php';
-            $storage=new \Brebo\Office\Documents\OfficePrivateFileStorage((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT'));
-            $registry=new \Brebo\Office\Documents\OfficeDocumentRegistry($this->db);
-            $documentId=$registry->register($storage->put($path),$filename,$filename,'application/pdf','office_direct_order_upload');
-            $registry->attachContext($documentId,'organization',(string)$deal['relation_id'],'contractual');
-            return $documentId;
-        });
+        // Confirm the write permission before touching binary storage; the
+        // commercial acceptance insert and native adapter also recheck it.
+        $write=$this->db->prepare("SELECT 1 FROM office_operator_accounts a
+            JOIN office_module_permissions g ON g.operator_id=a.id
+            WHERE a.id=? AND a.active=1 AND a.can_edit_crm=1 AND g.module='projects' AND g.permission='create' LIMIT 1");
+        $write->execute([$operatorId]);
+        if ($write->fetchColumn()===false) throw new \DomainException('Opdrachtacceptatie vereist CRM-schrijfrecht.');
+        require_once dirname(__DIR__).'/Documents/OfficePrivateFileStorage.php';
+        require_once dirname(__DIR__).'/Documents/OfficeDocumentRegistry.php';
+        $storage=new \Brebo\Office\Documents\OfficePrivateFileStorage((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT'));
+        $registry=new \Brebo\Office\Documents\OfficeDocumentRegistry($this->db);
+        $documentId=$registry->register($storage->put($path),$filename,$filename,'application/pdf','office_direct_order_upload');
+        $registry->attachContext($documentId,'organization',(string)$deal['relation_id'],'contractual');
+        return $documentId;
     }
 
     private function transferWithEvidence(int $operatorId,int $opportunityId,?string $price,?callable $resolveEvidence,bool $manual=false): int
