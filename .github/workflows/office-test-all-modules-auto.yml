@@ -650,6 +650,14 @@ jobs:
           php office-independent/tests/OfficeTestProjectRoleSchemaMigrationContractTest.php
           php office-independent/tests/OfficeCrmDirectVpsPreflightContractTest.php
           php -l office-independent/src/Crm/OfficeCrmDirectProjectAcceptance.php
+      - name: Verify Kickstart status writes against native project schema on isolated MariaDB
+        env:
+          OFFICE_KICKSTART_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_kickstart_ci;charset=utf8mb4
+          OFFICE_KICKSTART_CI_USER: root
+          OFFICE_KICKSTART_CI_PASSWORD: report_ci_root
+        run: |
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_KICKSTART_CI_USER"), getenv("OFFICE_KICKSTART_CI_PASSWORD")); $db->exec("CREATE DATABASE office_kickstart_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeProjectKickstartNativeStatusMariaDbTest.php
       - name: Verify native planning Take-off release wiring
         run: |
           php office-independent/tests/test_project_planning_takeoff_gate.php
