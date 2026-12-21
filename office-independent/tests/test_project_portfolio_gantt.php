@@ -104,6 +104,31 @@ checkGantt(str_contains($compact,'Project &lt;compact&gt;')&&!str_contains($comp
 checkGantt(str_contains($compact,'Planning nog niet beschikbaar'),'missing source visible');
 checkGantt(str_contains($compact,'<td>1,0</td><td>0,0</td><td>—</td><td>2,0</td>'),'zero and unknown capacity distinct');
 checkGantt(!preg_match('/<style\b|\sstyle\s*=/i',$compact),'compact uses external CSS');
+$weekProject=['id'=>81,'title'=>'Weekproef','status'=>'active','planned_start'=>'2026-12-28',
+ 'planned_end'=>'2027-01-10','planning_source'=>'wbs','plan_items'=>[
+ ['starts_at'=>'2026-12-28 08:00:00','ends_at'=>'2026-12-28 16:00:00','status'=>'in_progress','planned_minutes'=>480],
+ ['starts_at'=>'2027-01-03 22:00:00','ends_at'=>'2027-01-04 02:00:00','status'=>'planned','planned_minutes'=>240]],
+ 'progress_summary'=>['available'=>true,'fresh'=>true,'actual_percent'=>25,'planned_percent'=>50,
+ 'delta_percent_points'=>-25,'observed_at'=>'2026-12-30 10:00:00']];
+$weekBoard=OfficeProjectPortfolioGantt::renderCompact([$weekProject],'/office-test',$window,null,false,null,false,
+ [[81=>21600,82=>72000],[],null,[]]);
+checkGantt(str_contains($weekBoard,'0,5 wk achter'),'Two inclusive ISO weeks across New Year');
+checkGantt(str_contains($weekBoard,'10,0<br>6,0<br><strong>4,0</strong>'),'Only own scheduled shifts count');
+checkGantt(str_contains($weekBoard,'2,0<br>0,0<br><strong>2,0</strong>'),'Split overnight work across weeks');
+checkGantt(str_contains($weekBoard,'0,0<br>—<br><strong>—</strong>'),'Unknown shifts do not imply zero');
+checkGantt(!str_contains(OfficeProjectPortfolioGantt::renderCompact([$weekProject],'/office-test',$fourYearWindow),'wk achter'),'Keep overall in percentages');
+$weekProject['plan_items'][0]['status']='draft';
+$weekProject['planning_draft_count']=1;
+$early=$weekProject;
+$early['plan_items'][1]['status']='draft';
+$early['planning_draft_count']=2;
+unset($early['progress_summary']);
+$earlyBoard=OfficeProjectPortfolioGantt::renderCompact([$early],'/office-test',$window);
+checkGantt(str_contains($earlyBoard,'overall-bar overall-preview')&&str_contains($earlyBoard,'12,0 uur begroot')&&str_contains($earlyBoard,'Concepturen</td><td>10,0</td><td>2,0</td>'),'Preview before release');
+$early['plan_items'][0]['planned_minutes']=0;
+checkGantt(!str_contains(OfficeProjectPortfolioGantt::renderCompact([$early],'/office-test',$window),'overall-bar overall-preview'),'Incomplete labor remains unknown');
+$draftBoard=OfficeProjectPortfolioGantt::renderCompact([$weekProject],'/office-test',$window,null,false,null,false,[[81=>21600]]);
+checkGantt(str_contains($draftBoard,'—<br>6,0<br><strong>—</strong>')&&!str_contains($draftBoard,'wk achter'),'Do not forecast from drafts');
 $open=OfficeProjectPortfolioGantt::window(['from'=>'2026-02-30','weeks'=>999],$today);
 checkGantt($open['range']==='4y'&&$open['weeks']===0&&$open['from']->format('Y-m-d')==='2026-01-01','invalid range falls back to safe four-year overview');
 checkGantt(!str_contains(OfficeProjectPortfolioGantt::renderCompact([['id'=>23,'title'=>'Afgerond project','status'=>'completed']],'/office-test',$open),'Afgerond project'),'closed excluded by default');
@@ -154,6 +179,8 @@ checkGantt(str_contains($progressBoard,'Werkelijk 62,5%')&&str_contains($progres
 checkGantt(str_contains($progressBoard,'procentpunt'),'show variance in percentage points');
 checkGantt(str_contains($progressBoard,'class="overall-actual-progress"'),'show actual progress as an inner progress bar');
 checkGantt(str_contains($progressBoard,'Voortgang niet beschikbaar'),'do not invent missing percentages');
+checkGantt(str_contains($progressBoard,'</details><span class="overall-progress-value">62,5% werkelijk'),'Keep actual progress visible beside the timeline');
+checkGantt(!preg_match('~<td[^>]*class="overall-track"[^>]*>[^<]*(?:(?!</td>).)*overall-progress-value~s',$progressBoard),'Progress must not overlap SVG bars');
 $completedEarlyBoard=OfficeProjectPortfolioGantt::renderCompact([
  ['id'=>45,'title'=>'Werk aantoonbaar op tijd afgerond','status'=>'active','planned_start'=>'2025-01-01','planned_end'=>'2025-12-31',
   'progress_summary'=>['available'=>true,'actual_percent'=>100.0,'planned_percent'=>100.0,'delta_percent_points'=>0.0,

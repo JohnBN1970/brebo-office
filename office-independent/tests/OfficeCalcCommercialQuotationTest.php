@@ -143,6 +143,11 @@ try {
     $expect($calls===0,'All denied proposals remain local');
     $result=OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,$provider);
     $expect($calls===1 && $result['snapshot_sha256']===$hash && isset($result['text']['scope']),'Proposal received for exact version');
+    $technicalProposal=OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,
+        static fn()=>['humanReviewRequired'=>true,'suggestedTools'=>[],'text'=>json_encode(['introduction'=>'Dank voor uw aanvraag.','scope'=>'Werkzaamheden aan de kozijnen.','technical'=>'Controleer de beschreven aansluiting.'],JSON_THROW_ON_ERROR)]);
+    $expect(isset($technicalProposal['text']['technical']),'Specialist may propose explicitly sourced technical text for review');
+    $reject(fn()=>OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,
+        static fn()=>['humanReviewRequired'=>true,'suggestedTools'=>[],'text'=>json_encode(['introduction'=>'Dank.','scope'=>'Kozijnen.','planning'=>'Morgen.'],JSON_THROW_ON_ERROR)]),'Specialist may not propose unconfirmed planning');
     $expect((int)$db->query('SELECT version FROM office_quotations')->fetchColumn()===4,'Proposal does not save or approve any quotation');
     $reject(fn()=>OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,
         static fn()=>['humanReviewRequired'=>true,'suggestedTools'=>['send'],'text'=>'{}']),'Reject AI tool suggestions');
