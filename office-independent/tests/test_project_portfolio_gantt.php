@@ -154,6 +154,8 @@ checkGantt(str_contains($progressBoard,'Werkelijk 62,5%')&&str_contains($progres
 checkGantt(str_contains($progressBoard,'procentpunt'),'show variance in percentage points');
 checkGantt(str_contains($progressBoard,'class="overall-actual-progress"'),'show actual progress as an inner progress bar');
 checkGantt(str_contains($progressBoard,'Voortgang niet beschikbaar'),'do not invent missing percentages');
+checkGantt(str_contains($progressBoard,'</details><span class="overall-progress-value">62,5% werkelijk'),'Keep actual progress visible beside the timeline');
+checkGantt(!preg_match('~<td[^>]*class="overall-track"[^>]*>[^<]*(?:(?!</td>).)*overall-progress-value~s',$progressBoard),'Progress must not overlap SVG bars');
 $completedEarlyBoard=OfficeProjectPortfolioGantt::renderCompact([
  ['id'=>45,'title'=>'Werk aantoonbaar op tijd afgerond','status'=>'active','planned_start'=>'2025-01-01','planned_end'=>'2025-12-31',
   'progress_summary'=>['available'=>true,'actual_percent'=>100.0,'planned_percent'=>100.0,'delta_percent_points'=>0.0,
