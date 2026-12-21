@@ -360,7 +360,11 @@ try {
             if (!is_string($bytes) || strlen($bytes) !== (int)$source['byte_size'] || !str_starts_with($bytes,'%PDF-') || !hash_equals($source['sha256'], hash('sha256',$bytes))) {
               throw new RuntimeException('Factuurbijlage gewijzigd.');
             }
-            $attachment = ['bytes'=>$bytes,'filename'=>$source['filename'],'sha256'=>$source['sha256']];
+            // The gateway requires an ASCII MIME filename. Preserve the verified source bytes.
+            $stem = pathinfo((string)$source['filename'], PATHINFO_FILENAME);
+            $stem = trim((string)preg_replace('/[^A-Za-z0-9._-]+/', '_', $stem), '._-');
+            $filename = substr($stem !== '' ? $stem : 'factuur', 0, 100).'.pdf';
+            $attachment = ['bytes'=>$bytes,'filename'=>$filename,'sha256'=>$source['sha256']];
             $send = static fn(array $message): string => $adapter->send($message + ['forward_pdf'=>$attachment]);
           }
           $result = $dispatcher->dispatch($operatorId, $mailboxId, $recipient, $subject, $bodyText, $key, $send, $pdf);
