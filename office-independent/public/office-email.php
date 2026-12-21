@@ -334,11 +334,10 @@ try {
             $key=hash('sha256','issued-quotation:'.$pdf['quotation_id'].':'.$pdf['quotation_version']);
           }
           $result = $dispatcher->dispatch($operatorId, $mailboxId, $recipient, $subject, $bodyText, $key, [$adapter, 'send'], $pdf);
-          echo "MAIL_SEND=ACCEPTED\nDELIVERY_ID=" . (int)$result['delivery_id'] . "\n";
+          header('Location: /office-test/email?folder=sent#delivery-'.(int)$result['delivery_id'],true,303);
         } catch (Throwable $sendError) {
           error_log('office_mail_send_failed: ' . $sendError::class);
-          http_response_code(422);
-          echo "MAIL_SEND=BLOCKED_OR_UNKNOWN\nCHECK_OUTBOUND_LEDGER=YES\n";
+          header('Location: /office-test/email?folder=sent&send_outcome=check#mailbord',true,303);
         }
         exit;
       }
@@ -949,16 +948,17 @@ $folderLabels=['inbox'=>'Postvak IN','unread'=>'Ongelezen','drafts'=>'Concepten'
   require_once dirname(__DIR__) . '/src/Mail/OfficeMailSentRepository.php';
   $sentLedger = new \Brebo\Office\Mail\OfficeMailOutboundDeliveryRepository($db);
   $sentRows = $sentLedger->schemaReady()
-    ? (new \Brebo\Office\Mail\OfficeMailSentRepository($db))->accepted($operatorId, 50, max(0, $mailPage - 1) * 50)
+    ? (new \Brebo\Office\Mail\OfficeMailSentRepository($db))->deliveries($operatorId, 50, max(0, $mailPage - 1) * 50)
     : [];
 ?>
-<div class="mail-inbox-heading"><div><strong>Verzonden</strong><small>Door transport geaccepteerde berichten; aflevering niet bevestigd</small></div></div>
+<div class="mail-inbox-heading"><div><strong>Verzendstatus</strong><small>Mailserveracceptatie is geen bewijs van aflevering of verwerking in Moneybird.</small></div></div>
+<?php if (($_GET['send_outcome'] ?? '') === 'check'): ?><p class="mail-feature-note" role="status">Controleer de verzendregistratie. Bij een onzekere uitkomst niet opnieuw verzenden.</p><?php endif; ?>
 <?php if (!$sentLedger->schemaReady()): ?><p class="mail-feature-note">Verzendregistratie is nog niet beschikbaar.</p><?php endif; ?>
 <div class="mail-inbox-list" aria-label="Verzonden berichten">
 <?php foreach ($sentRows as $sent): ?>
-<div class="mail-inbox-item"><strong><?= htmlspecialchars((string)$sent['subject'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></strong><span><?= htmlspecialchars((string)$sent['recipient'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></span><small><?= htmlspecialchars((string)$sent['updated_at'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small></div>
+<div class="mail-inbox-item" id="delivery-<?= (int)$sent['id'] ?>"><strong><?= htmlspecialchars((string)$sent['subject'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></strong><span><?= htmlspecialchars((string)$sent['recipient'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></span><span class="status"><?= htmlspecialchars(\Brebo\Office\Mail\OfficeMailSentRepository::statusLabel((string)$sent['status']),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></span><small>Verzendreferentie <?= (int)$sent['id'] ?> · <?= htmlspecialchars((string)$sent['updated_at'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?> UTC</small></div>
 <?php endforeach; ?>
-<?php if ($sentRows === []): ?><p class="mail-feature-note">Geen verzonden berichten gevonden.</p><?php endif; ?>
+<?php if ($sentRows === []): ?><p class="mail-feature-note">Geen verzendregistraties gevonden.</p><?php endif; ?>
 </div>
 <nav class="mail-pagination" aria-label="Bladeren door verzonden berichten">
 <?php if ($mailPage > 1): ?><a href="/office-test/email?folder=sent&amp;page=<?= $mailPage - 1 ?>">Vorige</a><?php endif; ?>
