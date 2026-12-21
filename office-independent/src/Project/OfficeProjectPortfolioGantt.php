@@ -264,6 +264,14 @@ final class OfficeProjectPortfolioGantt {
         .' · Werkelijke voortgang komt uit de bestaande projectuitvoering.</p>';
     }
     $gridClass = $weekly ? 'overall-weeks-'.$periodCount : 'overall-months-48';
+    $bulk=$liveProgress && is_string($nonce) && $nonce!=='';
+    if($bulk){
+      $html.='<details id="baseline-tools"><summary>Basisplanningen controleren en vaststellen</summary>'
+        .'<label>Planningstatus <select><option value="">Alle</option><option>Concept</option><option>Vastgesteld</option><option>Onvolledig</option><option>Onbekend</option></select></label> '
+        .'<label><input type="checkbox"> Alle zichtbare concepten</label> '
+        .'<button type="button" data-check>Controleer selectie</button> <output aria-live="polite"></output><ol></ol>'
+        .'<button type="button" data-publish hidden>Definitief vaststellen</button><button type="button" data-refresh hidden>Verversen</button></details>';
+    }
     $html .= '<div class="overall-scroll" role="region" aria-label="Overallplanning projecten" tabindex="0"><table class="overall-grid '.$gridClass.'"><colgroup><col class="overall-project-col"><col class="overall-date-col">';
     for ($i=0; $i<$periodCount; $i++) $html .= '<col>';
     $html .= '</colgroup><thead>';
@@ -378,8 +386,12 @@ final class OfficeProjectPortfolioGantt {
         $progressLink = '<br><a href="'.$e($detail.($hasEstablished ? '&tab=uitvoering' : '&tab=planning')).'">'
           .($hasEstablished ? 'Werkelijke voortgang bekijken / bijwerken' : 'Projectplanning openen').'</a>';
       }
-      $html .= '<tr class="overall-project-row" data-project-url="'.$e($detail).'" title="Dubbelklik om de projectregel te openen">'
-        .'<th scope="row" class="overall-project"><a class="overall-project-name" href="'.$e($detail).'">'.$e($project['title']).'</a>'
+      $state=($historicalDates || ($project['planning_source']??'')!=='wbs')?'Onbekend':((int)($project['planning_draft_count']??0)>0?'Concept':($conceptDates||!$valid?'Onvolledig':'Vastgesteld'));
+      $selection=$bulk && $state==='Concept' && !$closed($project)
+        ? '<input type="checkbox" data-plan-select aria-label="Selecteer '.$e($project['title']).'"> ' : '';
+      $html .= '<tr class="overall-project-row" data-project-url="'.$e($detail).'" data-plan-state="'.$state.'" title="Dubbelklik om de projectregel te openen">'
+        .'<th scope="row" class="overall-project">'.$selection.'<a class="overall-project-name" href="'.$e($detail).'">'.$e($project['title']).'</a>'
+        .($bulk?'<br><a href="'.$e($detail.'&tab=planning').'">Planning · '.$state.'</a>':'')
         .'<details class="overall-detail"><summary class="overall-key overall-'.$e($progressColor).'">'.$e($progressLabel).'</summary><div>'
         .$e($progressText).($sourceMode ? '<br>'.$e($snapshot['key'].' · Niet vastgesteld') : '<br>Projectbewaking: '.$e($light['label'].' · '.$light['reason']).'<br>'.$e(OfficeProjectPlanReader::laborLabel($project))).'<br><a href="'.$e($detail).'">Project openen →</a>'.$progressLink.'</div></details>'.$progressValue.'</th>'
         .'<td class="overall-dates">'.$e($dateLabel).'</td><td colspan="'.$periodCount.'" class="overall-track">';
@@ -447,6 +459,78 @@ final class OfficeProjectPortfolioGantt {
       $html .= '</tr></tfoot>';
     }
     $html .= '</table></div>';
+    if($bulk){
+      $html.='<script nonce="'.$e($nonce).'">'.<<<'JS'
+(()=>{
+ const panel=document.querySelector('#baseline-tools');
+ if(!panel)return;
+ const rows=Array.from(document.querySelectorAll('tr[data-plan-state]'));
+ const filter=panel.querySelector('select'), all=panel.querySelector('input');
+ const preview=panel.querySelector('[data-check]'), publish=panel.querySelector('[data-publish]');
+ const report=panel.querySelector('ol'), message=panel.querySelector('output');
+ const boxes=rows.flatMap(row=>Array.from(row.querySelectorAll('[data-plan-select]')));
+ let pending=[];
+ function reset(){
+   pending=[];publish.hidden=true;report.replaceChildren();
+   const n=boxes.filter(b=>b.checked).length;
+   all.checked=n>0&&n===boxes.filter(b=>!b.closest('tr').hidden).length;
+   preview.disabled=!n;message.textContent=n+' geselecteerd';
+ }
+ function busy(on){
+   for(const el of [filter,all,preview,publish,...boxes])el.disabled=on;
+ }
+ filter.onchange=()=>{
+   for(const row of rows)row.hidden=!!filter.value&&row.dataset.planState!==filter.value;
+   boxes.forEach(b=>b.checked=false);reset();
+ };
+ all.onchange=()=>{boxes.forEach(b=>b.checked=all.checked&&!b.closest('tr').hidden);reset()};
+ boxes.forEach(b=>b.onchange=reset);reset();
+ preview.onclick=async()=>{
+   reset();busy(true);
+   for(const box of boxes.filter(b=>b.checked)){
+     const row=box.closest('tr'),item=document.createElement('li');
+     const name=row.querySelector('.overall-project-name').textContent;
+     const link=document.createElement('a');
+     link.href=row.dataset.projectUrl+'&tab=planning';link.textContent=name;
+     const result=document.createElement('span');item.append(link,' — ',result);report.append(item);
+     result.textContent='Controleren…';
+     try{
+       const response=await fetch(link.href,{mode:'same-origin',cache:'no-store',redirect:'error'});
+       if(!response.ok)throw Error();
+       const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+       const form=doc.querySelector('input[name=planning_action][value=publish_baseline]')?.form;
+       const reasons=Array.from(doc.querySelectorAll('[data-baseline-blockers] li'),li=>li.textContent);
+       if(!form||doc.querySelector('[data-baseline-status]')?.textContent!=='Concept'){
+         result.textContent=reasons.join(' · ')||'Niet beschikbaar. Controleer status en beheerrecht.';continue;
+       }
+       if(new URL(form.getAttribute('action'),location.href).href!==link.href)throw Error();
+       const data=new FormData(form);
+       if(!data.get('csrf')||!data.get('baseline_revisions'))throw Error();
+       pending.push({url:link.href,data,result});result.textContent='Klaar voor vaststelling';
+     }catch{result.textContent='Controle mislukt. Open de basisplanning.'}
+   }
+   busy(false);publish.hidden=!pending.length;
+   publish.textContent='Definitief vaststellen ('+pending.length+')';
+   message.textContent=pending.length+' klaar. Vaststellen vergrendelt de conceptactiviteiten.';
+ };
+ publish.onclick=async()=>{
+   if(!pending.length||publish.disabled)return;
+   busy(true);let count=0;
+   for(const {url,data,result} of pending){
+     try{
+       const response=await fetch(url,{mode:'same-origin',method:'POST',body:data});
+       if(!response.ok||!response.redirected||response.url!==url+'&baseline_saved=1')throw Error();
+       result.textContent='Vastgesteld';count++;
+     }catch{result.textContent='Niet bevestigd. Controleer de projectstatus.'}
+   }
+   pending=[];publish.hidden=true;message.textContent=count+' vastgesteld. Ververs voor de actuele status en kleuren.';
+   panel.querySelector('[data-refresh]').hidden=false;
+ };
+ panel.querySelector('[data-refresh]').onclick=()=>location.reload();
+})();
+JS
+        .'</script>';
+    }
     if (is_string($nonce) && $nonce !== '') {
       $html .= '<script nonce="'.$e($nonce).'">(function(){'
         .'const pointer={type:""};'
@@ -459,7 +543,7 @@ final class OfficeProjectPortfolioGantt {
         .($liveProgress ? 'const region=document.querySelector(".overall-planning .overall-scroll");'
           .'const saved=history.state?.overallProgressScroll;if(region&&Array.isArray(saved)){region.scrollLeft=saved[0];region.scrollTop=saved[1];const state={...history.state};delete state.overallProgressScroll;try{history.replaceState(state,"");}catch{}}'
           .'let lastInteraction=Date.now();["pointerdown","keydown","wheel","touchstart"].forEach(type=>document.addEventListener(type,()=>{lastInteraction=Date.now();},{passive:true}));'
-          .'window.setInterval(()=>{if(document.hidden||Date.now()-lastInteraction<60000||document.querySelector(".overall-planning details[open]")||document.activeElement?.closest("input,textarea,select,button,a,[contenteditable=true]"))return;'
+          .'window.setInterval(()=>{if(document.querySelector("#baseline-tools[open], [data-plan-select]:checked, #baseline-tools ol li")||document.hidden||Date.now()-lastInteraction<60000||document.querySelector(".overall-planning details[open]")||document.activeElement?.closest("input,textarea,select,button,a,[contenteditable=true]"))return;'
           .'const search=document.querySelector(".overall-planning input[name=q]");if(search&&search.value!==search.defaultValue)return;'
           .'if(region){try{history.replaceState({...history.state,overallProgressScroll:[region.scrollLeft,region.scrollTop]},"");}catch{}}window.location.reload();},60000);' : '')
         .'})();</script>';
