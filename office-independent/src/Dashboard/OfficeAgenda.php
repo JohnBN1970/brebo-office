@@ -75,6 +75,16 @@ final class OfficeAgenda
         return $team;
     }
 
+    private function mayPublish(string $context,bool $lock=false): bool
+    {
+        if(!str_starts_with($context,'project:'))return false;
+        $suffix=$lock && $this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+        return (bool)$this->rows("SELECT 1 FROM office_project_memberships m
+            JOIN office_operator_accounts a ON a.id=m.operator_id AND a.active=1
+            WHERE m.project_id=? AND m.operator_id=? AND m.permission='manage'".$suffix,
+            [substr($context,8),$this->user->operatorId]);
+    }
+
     public static function time(string $value): Date
     {
         $date=Date::createFromFormat('!Y-m-d\TH:i',$value,new Zone('Europe/Amsterdam'));
@@ -119,7 +129,7 @@ final class OfficeAgenda
                 $day=self::time((string)$post['start']);
                 $end=self::time((string)$post['end']);
                 if(!isset($this->contexts()[$context]) || !in_array($visibility,['private','invited','team'],true)
-                    || ($visibility==='team'&&!str_starts_with($context,'project:'))
+                    || ($visibility==='team'&&!$this->mayPublish($context,true))
                     || !preg_match('/^.{1,160}$/uD',$subject) || $end<=$day || $end->getTimestamp()-$day->getTimestamp()>86400)
                     throw new DomainException('Controleer onderwerp, koppeling en tijden (maximaal 24 uur).');
                 $people=array_values(array_unique(array_map('intval',$post['people']??[])));
@@ -264,7 +274,7 @@ final class OfficeAgenda
             $html.='<p><label>'.$name.' <input type="datetime-local" required name="'.$key.'" value="'.($selected[$key]??$day->setTime($key==='start'?9:10,0))->format('Y-m-d\TH:i').'"></label></p>';
         $html.='<label>Zichtbaar voor <select name="visibility">';
         foreach(['invited'=>'Deelnemers','private'=>'Privé','team'=>'Projectteam'] as $k=>$label){
-            if($k==='team'&&!str_starts_with($ctx,'project:'))continue;
+            if($k==='team'&&!$this->mayPublish($ctx))continue;
             $html.='<option value="'.$k.'"'.(($selected['visibility']??'')===$k?' selected':'').'>'.$label.'</option>';
         }
         $html.='</select></label><fieldset><legend>Deelnemers · alleen na acceptatie wordt tijd gereserveerd. Wijzigingen vragen opnieuw om acceptatie. Zelf aangevinkt betekent direct akkoord.</legend>';

@@ -46,6 +46,8 @@ if(in_array('sqlite',PDO::getAvailableDrivers(),true)){
         $reject(['visibility'=>'private']+$event);
         $reject(['token'=>'invalid']+$event);
         $reject(['end'=>'2026-12-24T11:00']+$event);
+        $reject(['visibility'=>'team','people'=>[]]+$event);
+        if(str_contains($owner->render(['agenda'=>'2026-12-22','new'=>1,'context'=>'project:4']),'value="team"'))throw new RuntimeException('Read-only publication control');
         $owner->save($event);
         $answer=['token'=>hash_hmac('sha256','office-agenda:v1:session2',$secret),'event'=>$event['event']];
         $state=static fn()=>json_decode($db->query('SELECT responses FROM office_calendar_versions ORDER BY revision DESC LIMIT 1')->fetchColumn(),true);
@@ -57,6 +59,8 @@ if(in_array('sqlite',PDO::getAvailableDrivers(),true)){
         $reject($event);
         $visible=static fn($id,$view)=>str_contains($user($id)->render(['agenda'=>'2026-12-22','view'=>$view]),'Proefafspraak');
         if(!$visible(2,'mine')||$visible(3,'group'))throw new RuntimeException('Invitation scope');
+        $reject(['rev'=>3,'visibility'=>'team']+$event);
+        $db->exec("UPDATE office_project_memberships SET permission='manage' WHERE operator_id=1");
         $owner->save(['rev'=>3,'visibility'=>'team']+$event);
         if(!$visible(3,'group')||$visible(3,'mine')||$visible(4,'group'))throw new RuntimeException('Group scope');
         $owner->save(['rev'=>4,'cancel'=>1]+$event);
