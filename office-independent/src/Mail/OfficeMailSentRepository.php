@@ -39,7 +39,7 @@ final class OfficeMailSentRepository {
     }
     $limit = max(1, min(200, $limit));
     $offset = max(0, $offset);
-    $statusFilter = $acceptedOnly ? "d.status='accepted'" : "d.status IN ('reserved','accepted','unknown')";
+    $statusFilter = $acceptedOnly ? "d.status='accepted'" : "(d.status='accepted' OR (d.status IN ('reserved','unknown') AND d.operator_id=:delivery_operator))";
     $sql = "SELECT d.id,d.mailbox_id,d.recipient,d.subject,d.transport_reference,d.created_at,d.updated_at,
       d.status,b.address AS sender_address
       FROM office_mail_outbound_deliveries d
@@ -52,7 +52,9 @@ final class OfficeMailSentRepository {
       ORDER BY d.created_at DESC,d.id DESC
       LIMIT $limit OFFSET $offset";
     $stmt = $this->db->prepare($sql);
-    $stmt->execute([':owner'=>$operatorId,':operator'=>$operatorId]);
+    $params = [':owner'=>$operatorId,':operator'=>$operatorId];
+    if (!$acceptedOnly) $params[':delivery_operator'] = $operatorId;
+    $stmt->execute($params);
     return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
   }
 }
