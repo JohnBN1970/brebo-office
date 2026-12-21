@@ -143,6 +143,16 @@ try {
     $expect($calls===0,'All denied proposals remain local');
     $result=OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,$provider);
     $expect($calls===1 && $result['snapshot_sha256']===$hash && isset($result['text']['scope']),'Proposal received for exact version');
+    $reviewNotice='Dit concept is bedoeld voor menselijke beoordeling.';
+    $clean=OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,
+        static fn()=>['humanReviewRequired'=>true,'suggestedTools'=>[],'text'=>json_encode([
+            'introduction'=>'Dank voor uw aanvraag. '.$reviewNotice,'scope'=>'Werkzaamheden aan de kozijnen.',
+            'technical'=>'Controleer de aansluiting.'],JSON_THROW_ON_ERROR)]);
+    $expect($clean['text']['introduction']==='Dank voor uw aanvraag.' && $clean['text']['technical']==='Controleer de aansluiting.',
+        'Omit internal review notice while preserving technical instructions');
+    $reject(fn()=>OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,
+        static fn()=>['humanReviewRequired'=>true,'suggestedTools'=>[],'text'=>json_encode([
+            'introduction'=>'Dank voor uw aanvraag.','scope'=>$reviewNotice],JSON_THROW_ON_ERROR)]),'Reject empty cleaned scope');
     $technicalProposal=OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,
         static fn()=>['humanReviewRequired'=>true,'suggestedTools'=>[],'text'=>json_encode(['introduction'=>'Dank voor uw aanvraag.','scope'=>'Werkzaamheden aan de kozijnen.','technical'=>'Controleer de beschreven aansluiting.'],JSON_THROW_ON_ERROR)]);
     $expect(isset($technicalProposal['text']['technical']),'Specialist may propose explicitly sourced technical text for review');
