@@ -755,6 +755,7 @@ if ($kanbanView) {
       }
     }
     $window = \Brebo\Office\Project\OfficeProjectPortfolioGantt::window($windowQuery);
+    $weekAssignments = [];
     $capacity = null;
     if ($window['mode'] === 'capacity' && !$demo
       && getenv('OFFICE_TEST_INZET_SHIFTS_ENABLED') === 'enabled'
@@ -764,14 +765,16 @@ if ($kanbanView) {
         $capacity = [];
         for ($i=0; $i<$window['weeks']; $i++) {
           $weekStart = $window['from']->modify('+'.($i*7).' days');
-          $capacity[] = \Brebo\Office\Project\OfficeProjectPortfolioPlannedHours::forWeek(
+          $assigned = \Brebo\Office\Project\OfficeProjectPortfolioPlannedHours::secondsByProject(
             $db, (string)$operator->operatorId, (int)$weekStart->format('o'), (int)$weekStart->format('W')
           );
+          $weekAssignments[] = $assigned;
+          $capacity[] = $assigned === null ? null : array_sum($assigned);
         }
-      } catch (Throwable $unavailable) { $capacity = null; }
+      } catch (Throwable $unavailable) { $capacity = null; $weekAssignments = []; }
     }
     echo \Brebo\Office\Project\OfficeProjectPortfolioGantt::renderCompact($projects, $base, $window, $capacity, $demo, $liveClockNonce,
-      getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') === 'enabled');
+      getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') === 'enabled', $weekAssignments);
     if (!$demo && getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled') {
       require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
       echo \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce);
