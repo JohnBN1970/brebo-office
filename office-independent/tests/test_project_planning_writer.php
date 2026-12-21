@@ -208,3 +208,18 @@ if(($updated['available']??false)!==true||($updated['fresh']??false)!==true
   ||abs((float)($updated['actual_percent']??0)-66.7)>0.01||($updated['color']??null)!=='purple')
   throw new RuntimeException('Execution writer not reflected in current portfolio progress');
 echo "PROJECT_PORTFOLIO_WBS_AND_LABOR_SOURCE_PASS\\n";
+
+require_once dirname(__DIR__).'/src/Project/OfficeProjectPortfolioGantt.php';
+$portfolio=\Brebo\Office\Project\OfficeProjectPortfolioGantt::class;
+$period=$portfolio::window(['scope'=>'all','mode'=>'planning']);
+$sample=['id'=>9,'title'=>'Test & planning','planning_source'=>'wbs','planning_draft_count'=>1,'status'=>'active'];
+$bulkView=$portfolio::renderCompact([$sample],'/office-test',$period,null,false,'test');
+if(!str_contains($bulkView,'data-plan-state="Concept"')||!str_contains($bulkView,'<input type="checkbox" data-plan-select')
+   ||!str_contains($bulkView,'data-publish hidden')) throw new RuntimeException('Concept selection or confirmation missing');
+$sample['planning_draft_count']=0;
+if(str_contains($portfolio::renderCompact([$sample],'/office-test',$period,null,false,'test'),'<input type="checkbox" data-plan-select'))
+    throw new RuntimeException('Non-draft selected');
+foreach([['/office',false,'test'],['/office-test',true,'test'],['/office-test',false,null]] as [$mount,$demoMode,$scriptNonce]){
+    if(str_contains($portfolio::renderCompact([$sample],$mount,$period,null,$demoMode,$scriptNonce),'id="baseline-tools"'))
+        throw new RuntimeException('Bulk outside test context');
+}

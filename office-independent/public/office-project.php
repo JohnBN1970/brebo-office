@@ -2086,7 +2086,7 @@ $planningHtml = '';
 if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') !== 'enabled') {
   $planningHtml='<section class="project-panel"><h2>Planning</h2><p>Projectplanning nog niet geactiveerd.</p></section>';
 } elseif ($activeTab === 'planning') {
-  $planningHtml = '<section><h2>Projectplanning</h2><p>Activiteiten op basis van WBS-werkpakketten. Conceptplanning; geen uitvoeringsvrijgave.</p>';
+  $planningHtml = '<section class="project-panel project-baseline"><h2>Projectplanning</h2><p>Vaststellen van de planning geeft geen toestemming voor uitvoering.</p>';
   try {
     $planningSchema = $db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('office_project_plan_activities','office_project_plan_dependencies','office_project_plan_events')");
     if ((int)$planningSchema->fetchColumn() !== 3) {
@@ -2137,15 +2137,30 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
         $planningPersonnelAssigned,
         $planningWorkBudgetLocked // Canonical locked acceptance baseline.
       );
+      $states=array_unique(array_column($planningActivities,'status'));
+      $baselineLabel=match(true){
+        !$planningActivities=>'Geen activiteiten',
+        count($states)===1 && in_array('draft',$states,true)=>'Concept',
+        in_array('draft',$states,true)=>'Deels concept',
+        !array_diff($states,['planned','ready','in_progress','completed','done'])=>'Vastgesteld',
+        default=>'Controle nodig',
+      };
+      $planningHtml.='<p><strong>Planningstatus</strong> <output data-baseline-status>'.$baselineLabel.'</output></p>'
+        .'<p><strong>Uitvoeringsvoorwaarden</strong> '.($planningReadiness['ready']?'Voldaan':'Geblokkeerd')
+        .' · <a href="'.$escape($projectUrl.'&tab=werkvoorbereiding').'">Kickstart en vrijgave controleren</a></p>';
       $planningHtml .= '<h3>Uitvoeringsgereedheid (voorlopig)</h3>';
       $planningHtml .= '<p>Vrijgave wordt alleen beoordeeld op de projectgebonden Take-off, personeelsinzet, werkbegroting en volledige planningsgegevens.</p>';
-      $planningHtml .= '<ul>';
+      $planningHtml .= '<ul data-baseline-blockers>';
       foreach ($planningReadiness['blockers'] as $planningBlocker) {
         $planningHtml .= '<li>' . htmlspecialchars($planningBlocker, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</li>';
       }
       $planningHtml .= '</ul>';
       $allDraft=$planningActivities!==[] && count(array_filter($planningActivities,static fn(array $a):bool=>$a['status']==='draft'))===count($planningActivities);
       if(($_GET['baseline_saved']??'')==='1') $planningHtml.='<p role="status">Basisplanning vastgesteld.</p>';
+      if($allDraft && (!$planningReadiness['ready'] || !$canManage)){
+        $planningHtml.='<button type="button" disabled>Basisplanning definitief vaststellen</button>'
+          .(!$canManage?'<p>Beheerrecht vereist.</p>':'<p>Los eerst de bovenstaande blokkades op.</p>');
+      }
       if($allDraft && $planningReadiness['ready'] && $canManage){
         $revisionPairs=array_map(static fn(array $a):array=>[(int)$a['id'],(int)$a['revision']],$planningActivities);
         $planningHtml.='<form class="office-dossier-form" method="post" action="'.$escape($projectUrl.'&tab=planning').'">'
@@ -2156,6 +2171,13 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
         $planningHtml.='<p>Er zijn reeds vastgestelde activiteiten. Herziening van de basisplanning is nog niet beschikbaar.</p>';
       }
       require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanningGantt.php';
+      // Only remove the legacy import prefix in the display copy.
+      $originalActivities=$planningActivities;
+      foreach($planningActivities as $position=>$activity){
+        if(preg_match('/^PB25-\d+$/D',(string)$activity['code'])){
+          $planningActivities[$position]['title']=preg_replace('/^Bronplanning v25\s*[-–—]\s*/iu','',(string)$activity['title']);
+        }
+      }
       $planningHtml .= \Brebo\Office\Project\OfficeProjectPlanningGantt::render($planningActivities);
       try {
         require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanReader.php';
@@ -2193,7 +2215,7 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
       }
       if ($planningActivities !== []) {
         $planningHtml .= '<div class="project-table-scroll"><table><thead><tr><th>Activiteit</th><th>Omschrijving</th><th>WBS</th><th>Start</th><th>Einde</th><th>Minuten</th><th>Status</th><th>Revisie</th></tr></thead><tbody>';
-        foreach ($planningActivities as $planningRow) {
+        foreach ($planningActivities as $position=>$planningRow) {
           $planningHtml .= '<tr>';
           foreach (['code','title','wbs_code','starts_at','ends_at','planned_minutes','status','revision'] as $planningColumn) {
             $planningHtml .= '<td>'.$escape((string)($planningRow[$planningColumn] ?? '—')).'</td>';
@@ -2204,7 +2226,7 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
               .$planningFormStart.'<input type="hidden" name="planning_action" value="update_draft">'
               .'<input type="hidden" name="activity_id" value="'.(int)$planningRow['id'].'">'
               .'<input type="hidden" name="revision" value="'.(int)$planningRow['revision'].'">'
-              .$planningFields($planningRow).'</details></td></tr>';
+              .$planningFields($originalActivities[$position]).'</details></td></tr>';
           }
         }
         $planningHtml .= '</tbody></table></div>';
