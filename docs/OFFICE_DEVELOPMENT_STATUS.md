@@ -1,3 +1,5 @@
+**21 december 2026 — CRM contractinvoer in controle.** #2748 uitgerold op 13b402b, 36 blauwe conceptplanningen en drie nachtpanelen geverifieerd. Contractinvoer en vrije fasekeuze met historie op Office-test. Directe overdracht gebruikt bestaande controles. Geen offerteacceptatie uit fasewijziging. Praktijkacceptatie nog open.
+
 **21 december 2026 — Projectthema.** #2747 uitgerold op 1a13d5c, status en kostenpaneel gecontroleerd. De 40 concepten zijn gecontroleerd zonder vaststelling. Vervolg: geneste projectsecties gebruiken de centrale achtergrond- en randkleuren. Controle op Kickstart en Engineering nog open.
 
 **21 december 2026 — Basisplanning, in controle.** Status en blokkades, selectie en controle in Overallplanning op Office-test. Vaststellen via bestaande individuele POST met revisies en vrijgavevoorwaarden. Financiële planning toont geautoriseerde werkbegroting en geboekte kosten inclusief gewaardeerde arbeid. Geen projectmutaties voor acceptatie zonder fictieve testselectie. CI, reviews en praktijkproef nog open.

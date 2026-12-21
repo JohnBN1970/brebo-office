@@ -92,11 +92,39 @@ $calcConfirmAccess=$calcPreviewAccess
     && getenv('OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED')==='enabled'
     && getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
     && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled';
+require_once dirname(__DIR__).'/src/Crm/OfficeDealContract.php';
+$contracts=new \Brebo\Office\Crm\OfficeDealContract($db);
+$manualFlow=$operator->canEditCrm && $contracts::enabled() && in_array($storedStage,$contracts::PHASES,true);
+if($manualFlow)$next=array_values(array_diff($contracts::PHASES,[$item['stage']]));
 if ($method==='POST') {
     if (!is_string($_POST['csrf']??null) || !hash_equals((string)$_SESSION['crm_opportunity_csrf'],$_POST['csrf'])) {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
+    if(in_array($action,['contract_draft','contract_confirm'],true)){
+        if(!$manualFlow){http_response_code(403);exit('Geen toegang tot contractinvoer.');}
+        $confirm=$action==='contract_confirm';
+        $actor=(int)$operator->operatorId;
+        try{
+            $data=$contracts->save($item,$actor,$_POST,$_FILES['contract_pdf']??null,$confirm);
+        }catch(Throwable $e){
+            http_response_code(422);exit('Contract niet opgeslagen. Controleer de actuele revisie, opdrachtgever, datum, bedrag, bevestiging en eventuele PDF. Ga terug naar de deal.');
+        }
+        $notice=$confirm?'Contract bevestigd · Gegund. Projectoverdracht nog te controleren.':'Contractconcept opgeslagen. De fase is behouden.';
+        if($confirm && $directEnabled && !str_contains((string)$item['description'],'PLANBOARD_V25_FICTITIOUS')){
+            try{
+                $accept=new \Brebo\Office\Crm\OfficeCrmDirectProjectAcceptance($db);
+                if($data['document']!==null)$accept->transferForOperator($actor,$id,$data['document'],$data['amount']);
+                else $accept->transferManuallyConfirmedForOperator($actor,$id,$data['amount']);
+                $notice='Contract bevestigd · Gegund. Directe projectoverdracht geregistreerd.';
+            }catch(Throwable $e){
+                $notice='Contract bevestigd · Gegund. Controleer de projectkoppeling op Overzicht. Gebruik bij een calculatie of uitgebrachte offerte de bestaande offerteoverdracht.';
+            }
+        }
+        $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
+        $_SESSION['contract_notice'][$id]=$notice;
+        header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=contract',true,303);exit;
+    }
     if ($action==='preview_quotation_pdf') {
         $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
         $fetchSite=(string)($_SERVER['HTTP_SEC_FETCH_SITE']??'');
@@ -743,11 +771,12 @@ if ($method==='POST') {
     }
     if ($action!=='') { http_response_code(400); exit('Ongeldige opdracht.'); }
     if (!$operator->canEditCrm) { http_response_code(403); exit('Geen CRM-schrijfrecht.'); }
-    if ($item['status'] !== 'open') { http_response_code(409); exit('Afgesloten deal kan niet worden gewijzigd.'); }
+    if ($manualFlow && ($_POST['phase_revision']??null)!==(string)$item['revision']) { http_response_code(409); exit('Ververs de deal.'); }
+    if (!$manualFlow && $item['status'] !== 'open') { http_response_code(409); exit('Afgesloten deal kan niet worden gewijzigd.'); }
     $to=is_string($_POST['stage']??null)?$_POST['stage']:'';
     if (!in_array($to,$next,true)) { http_response_code(400); exit('Ongeldige faseovergang.'); }
     try {
-        $ok=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->transition($id,(string)($item['stored_stage']??$storedStage),$to,(int)$operator->operatorId,$to==='lost'?['primary'=>$_POST['loss_primary']??null,'reasons'=>array_merge(is_string($_POST['loss_primary']??null)?[$_POST['loss_primary']]:[],is_string($_POST['loss_secondary']??null)&&$_POST['loss_secondary']!==''?[$_POST['loss_secondary']]:[]),'explanation'=>$_POST['loss_explanation']??'']:null,(string)$item['stage']);
+        $ok=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->transition($id,(string)($item['stored_stage']??$storedStage),$to,(int)$operator->operatorId,$to==='lost'?['primary'=>$_POST['loss_primary']??null,'reasons'=>array_merge(is_string($_POST['loss_primary']??null)?[$_POST['loss_primary']]:[],is_string($_POST['loss_secondary']??null)&&$_POST['loss_secondary']!==''?[$_POST['loss_secondary']]:[]),'explanation'=>$_POST['loss_explanation']??'']:null,(string)$item['stage'],$manualFlow?(int)$item['revision']:null);
         if (!$ok) { http_response_code(409); exit('De deal is intussen gewijzigd. Vernieuw de pagina.'); }
         $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
         header('Location: /office-test/crm/verkoopkansen?updated='.$id,true,303); exit;
@@ -755,7 +784,7 @@ if ($method==='POST') {
 }
 }
 header('Content-Type: text/html; charset=utf-8');
-$tabs=['overzicht'=>'Overzicht','gebouwen'=>'Gebouwen','engineering'=>'Engineering','calculaties'=>'Calculaties','offertes'=>'Offertes','communicatie'=>'Communicatie','historie'=>'Historie'];
+$tabs=['overzicht'=>'Overzicht','gebouwen'=>'Gebouwen','engineering'=>'Engineering','calculaties'=>'Calculaties','offertes'=>'Offertes','contract'=>'Contractgegevens','communicatie'=>'Communicatie','historie'=>'Historie'];
 if (getenv('OFFICE_CRM_DEAL_FORMAL_REVISION_SCHEMA_VERIFIED')==='enabled') $tabs['wijzigingen']='Wijzigingsverzoeken';
 $tab=is_string($_GET['tab']??null)&&isset($tabs[$_GET['tab']])?$_GET['tab']:'overzicht';
 if ($method==='POST' && in_array($action??'', ['create_building','replace_buildings'],true)) $tab='gebouwen';
@@ -788,12 +817,54 @@ require_once dirname(__DIR__).'/src/Intake/OfficePhaseChevronView.php';
 $dealPhases=[];
 foreach (['prospect','opportunity','proposal','negotiation','onhold','won','lost'] as $phase) $dealPhases[$phase]=\Brebo\Office\Crm\OfficeCrmFunnel::label($phase);
 echo \Brebo\Office\Intake\OfficePhaseChevronView::render($dealPhases,(string)$item['stage'],'Dealfasen');
-if (!empty($item['workflow_status'])) echo '<p class="crm-progress-status" role="status"><strong>Actuele voortgang:</strong> '.$h($item['workflow_status']).'</p>';
-if (!empty($item['workflow_status'])) echo '<p class="crm-progress-status" role="status"><strong>Actuele voortgang:</strong> '.$h($item['workflow_status']).' <span>· Fase volgt automatisch uit calculatie en offerte.</span></p>';
+
+if (!empty($item['workflow_status'])) echo '<p class="crm-progress-status" role="status"><strong>Actuele voortgang:</strong> '.$h($item['workflow_status']).' <span>· Handmatig wijzigen via Overzicht.</span></p>';
 echo '<div class="metrics"><div><small>Status</small><strong>'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label((string)$item['stage'])).'</strong></div><div><small>Dataversie</small><strong>'.(int)$item['revision'].'</strong></div></div><nav class="tabs" aria-label="Dealwerkruimte">';
 foreach ($tabs as $key=>$label) echo '<a href="'.$h($dealUrl.'&tab='.$key).'"'.($tab===$key?' class="active" aria-current="page"':'').'>'.$h($label).'</a>';
 echo '</nav></header><section class="workspace-body">';
 if ($error!=='') echo '<p role="alert">'.$h($error).'</p>';
+if ($tab==='contract'){
+    echo '<article class="panel"><h2>Contractgegevens</h2>';
+    if(!$manualFlow)echo '<p>Contractinvoer vereist CRM-schrijfrecht en actieve fase- en wijzigingshistorie.</p>';
+    else try{
+        $terms=$contracts->latest($id);
+        if(isset($_SESSION['contract_notice'][$id])){
+            echo '<p role="status">'.$h($_SESSION['contract_notice'][$id]).'</p>';unset($_SESSION['contract_notice'][$id]);
+        }
+        $fixed=!empty($terms['confirmed']);
+        $fields=['reference'=>'Contractnummer','amount'=>'Aanneemsom excl. btw (EUR)','date'=>'Opdrachtdatum','start'=>'Start uitvoering','end'=>'Opleverdatum','terms'=>'Omvang, betalingstermijnen en overige afspraken'];
+        echo '<p>Opdrachtgever · relatie #'.(int)$item['relation_id'].' · '.($fixed?'Bevestigd':'Concept').'</p>';
+        if(!$fixed){
+            try{$proposals=$contracts->suggestions($id,(int)$operator->operatorId);}catch(Throwable){$proposals=[];}
+            foreach($proposals as $mid=>$suggestion){
+                echo '<p>Voorstel uit gekoppelde zakelijke e-mail #'.(int)$mid.' · '.$h(implode(' · ',$suggestion)).' <a href="'.$h($dealUrl.'&tab=contract&proposal='.$mid).'">Bekijken in formulier</a></p>';
+            }
+            $selected=filter_var($_GET['proposal']??0,FILTER_VALIDATE_INT);
+            if(isset($proposals[$selected])){
+                $terms=array_replace($terms,$proposals[$selected]);
+                echo '<p role="alert">Voorstel uit e-mail. Controleer het oorspronkelijke bericht, de opdrachtgever en het bedrag voor bevestiging.</p>';
+            }
+            echo '<form method="post" class="office-dossier-form" enctype="multipart/form-data" action="'.$h($dealUrl.'&tab=contract').'">'
+                .'<input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
+        }
+        foreach($fields as $key=>$label){
+            $value=$h((string)($terms[$key]??''));
+            if($fixed){echo '<p><strong>'.$h($label).'</strong> '.($value===''?'—':$value).'</p>';continue;}
+            echo '<label>'.$h($label).($key==='terms'?'<textarea name="terms" maxlength="2000">'.$value.'</textarea>':
+                '<input type="'.(in_array($key,['date','start','end'],true)?'date':'text').'" name="'.$key.'" value="'.$value.'">').'</label>';
+        }
+        if(!empty($terms['document']))echo '<p>Opdrachtbewijs in relatiedossier #'.(int)$terms['document'].'</p>';
+        if(!$fixed){
+            if($directEnabled)echo '<label>Contract uploaden (PDF, max. 25 MB, optioneel)<input type="file" name="contract_pdf" accept=".pdf,application/pdf"></label>';
+            echo '<button name="action" value="contract_draft">Concept opslaan</button>'
+                .'<p>Vul voor gunning minimaal de opdrachtdatum en de aanneemsom in. Bij directe opdrachten start ook de projectoverdracht. Een offerteacceptatie blijft afzonderlijk vereist voor de offerteoverdracht.</p>'
+                .'<label><input type="checkbox" name="confirmed" value="1"> Ik bevestig deze opdracht en de overeengekomen waarde.</label>'
+                .'<button type="submit" name="action" value="contract_confirm">Contract bevestigen en gunnen</button></form>';
+        }
+        echo '<a href="'.$h($dealUrl.'&tab=overzicht').'">Fase en projectoverdracht bekijken</a>';
+    }catch(Throwable $e){echo '<p>Contractgegevens tijdelijk niet beschikbaar.</p>';}
+    echo '</article>';
+}
 if ($tab==='wijzigingen') {
     echo '<h2>Externe wijzigingsverzoeken</h2>';
     if (isset($_SESSION['external_change_notice'])) {echo '<p role="status">'.$h($_SESSION['external_change_notice']).'</p>';unset($_SESSION['external_change_notice']);}
@@ -839,6 +910,7 @@ if ($tab==='historie') {
             };
             if (!$rows) echo '<p>Nog geen geregistreerde mutaties.</p>';
             foreach ($rows as $row) {
+                if($row['field_code']==='deal_contract'){echo '<p>Contractgegevens bijgewerkt · '.$h($row['changed_at']).' · Account #'.(int)$row['actor_id'].'</p>';continue;}
                 echo '<div class="office-dossier-history-row"><strong>'.$h($labels[$row['field_code']]??$row['field_code']).'</strong><p><del>'.$h($format($row['old_value'])).'</del> → '.$h($format($row['new_value'])).'</p><small>'.$h($row['changed_at']).' · Account #'.(int)$row['actor_id'].' · Dataversie '.(int)$row['data_version'].' · '.$h($row['source']).'</small></div>';
             }
             if (count($rows)===100) echo '<p>Laatste 100 mutaties weergegeven.</p>';
@@ -1156,7 +1228,7 @@ if ($tab==='overzicht') {
 echo '<div class="panel"><h2>Faseovergang</h2>';
 if ($next===[]) echo '<p>Geen volgende fase beschikbaar.</p>';
 else {
-    echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><label>Volgende fase<select name="stage">';
+    echo '<form class="office-dossier-form" method="post"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="phase_revision" value="'.(int)$item['revision'].'"><label>Volgende fase<select name="stage"><option value="">Kies een fase</option>';
     foreach ($next as $stage) echo '<option value="'.$h($stage).'">'.$h(\Brebo\Office\Crm\OfficeCrmFunnel::label($stage)).'</option>';
     echo '</select></label>';
     if (in_array('lost',$next,true) && getenv('OFFICE_CRM_DEAL_EVALUATION_SCHEMA_VERIFIED')==='enabled') {

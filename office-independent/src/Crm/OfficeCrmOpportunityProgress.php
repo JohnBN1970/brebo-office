@@ -18,6 +18,9 @@ final class OfficeCrmOpportunityProgress
         $resumeSelect=getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')==='enabled'
             ? "(SELECT e.old_stage FROM office_crm_opportunity_stage_events e WHERE e.opportunity_id=o.id AND e.new_stage='onhold' ORDER BY e.id DESC LIMIT 1) AS onhold_resume_stage,"
             : "NULL AS onhold_resume_stage,";
+        if (getenv('OFFICE_CRM_DEAL_MUTATION_HISTORY_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_BASE_PATH')==='/office-test') {
+            $resumeSelect.="(SELECT m.new_value FROM office_crm_deal_mutation_history m WHERE m.opportunity_id=o.id AND m.field_code='manual_phase' ORDER BY m.data_version DESC LIMIT 1) AS chosen_phase,";
+        }
         $sql="SELECT o.id,o.stage AS stored_stage,o.status AS deal_status,$resumeSelect
           $latestDraft AS calc_draft_id,
           (SELECT MAX(cv.version_no) FROM office_calc_crm_drafts d JOIN calculations c ON c.office_calculation_id=d.calculation_id JOIN calculation_versions cv ON cv.calculation_id=c.id AND cv.status<>'external_history' WHERE d.id=$latestDraft) AS calc_revision,
@@ -29,7 +32,16 @@ final class OfficeCrmOpportunityProgress
           EXISTS(SELECT 1 FROM office_calc_crm_drafts ds JOIN office_quotations qs ON qs.opportunity_id=ds.opportunity_id JOIN office_issued_quotation_deliveries sent ON sent.quotation_id=qs.id WHERE ds.opportunity_id=o.id) AS quotation_ever_sent
           FROM office_crm_opportunities o WHERE o.id IN ($marks)";
         $q=$db->prepare($sql);$q->execute($ids);$map=[];
-        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)$map[(int)$row['id']]=self::resolve($row);
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+            $result=self::resolve($row);
+            if(isset($row['chosen_phase']) && $row['chosen_phase']===json_encode($row['stored_stage'])
+                && $result['stage']!==$row['stored_stage']){
+                $result['stage']=$row['stored_stage'];
+                $result['status']='Handmatige fase · '.$result['status'];
+                $result['automatic']=false;
+            }
+            $map[(int)$row['id']]=$result;
+        }
         foreach($items as &$item){
             $id=(int)($item['id']??0);
             if(isset($map[$id])){
