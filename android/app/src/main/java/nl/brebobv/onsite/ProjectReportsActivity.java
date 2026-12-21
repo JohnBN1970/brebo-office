@@ -111,7 +111,9 @@ public final class ProjectReportsActivity extends Activity {
         label(root,"Mijn meldingen",20);receipts=column(root);
         button(root,"Ontvangsten vernieuwen",this::loadReceipts);
         refreshPending();loadReceipts();
-        if(state==null&&getIntent().getBooleanExtra("start_with_voice",false))
+        if(state==null&&getIntent().getBooleanExtra("start_with_camera",false))
+            root.post(()->{if(!isFinishing()&&sameDevice()&&composer.getVisibility()==View.VISIBLE)takePhoto();});
+        else if(state==null&&getIntent().getBooleanExtra("start_with_voice",false))
             root.post(()->{if(!isFinishing()&&sameDevice()&&composer.getVisibility()==View.VISIBLE)openSpeech();});
     }
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
