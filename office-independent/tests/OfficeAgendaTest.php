@@ -65,6 +65,8 @@ if(in_array('sqlite',PDO::getAvailableDrivers(),true)){
         if(!$visible(3,'group')||$visible(3,'mine')||$visible(4,'group'))throw new RuntimeException('Group scope');
         $owner->save(['rev'=>4,'cancel'=>1]+$event);
         if($visible(2,'mine'))throw new RuntimeException('Cancelled event');
+        for($i=0;$i<18;$i++)$owner->save(['event'=>bin2hex(random_bytes(16))]+$event);
+        $reject(['event'=>bin2hex(random_bytes(16))]+$event);
         putenv('OFFICE_TEST_INZET_CSRF_SECRET'.($previous===false?'':'='.$previous));
     })();
 }

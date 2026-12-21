@@ -105,6 +105,9 @@ final class OfficeAgenda
         if(!preg_match('/^[a-f0-9]{32}$/D',$key))throw new DomainException('Ongeldige afspraak.');
         $this->db->beginTransaction();
         try {
+            $mysql=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+            if(!$this->rows('SELECT id FROM office_operator_accounts WHERE id=? AND active=1'.($mysql?' FOR UPDATE':''),[$this->user->operatorId]))
+                throw new DomainException('Account niet actief.');
             $old=$this->rows(self::CURRENT.' AND v.event_key=?'.($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''),[$key])[0]??null;
             $reply=$old && isset($post['reply']);
             if(($old && ((!$reply && (string)$old['organizer']!==$this->user->operatorId) || $old['cancelled']))
@@ -135,6 +138,13 @@ final class OfficeAgenda
                 $people=array_values(array_unique(array_map('intval',$post['people']??[])));
                 if(array_diff($people,array_keys($this->team($context))) || ($visibility==='private' && array_diff($people,[$this->person])))
                     throw new DomainException('Controleer de deelnemers. Privé is alleen voor jezelf.');
+                if(count($people)>50)throw new DomainException('Kies maximaal 50 deelnemers.');
+                if(array_diff($people,[$this->person]) || $visibility==='team'){
+                    $since=$mysql?'CURRENT_TIMESTAMP - INTERVAL 24 HOUR':"datetime('now','-1 day')";
+                    $volume=$this->rows("SELECT COUNT(*) AS n FROM office_calendar_versions
+                        WHERE organizer=? AND changed_by=organizer AND cancelled=0 AND recorded_at>=$since",[$this->user->operatorId]);
+                    if((int)$volume[0]['n']>=20)throw new DomainException('Daglimiet voor gedeelde afspraken bereikt.');
+                }
                 if(in_array($this->person,$people,true))$responses[$this->person]='yes';
                 [$type,$id]=explode(':',$context);
                 $data=[$subject,self::utc($day),self::utc($end),$type,$id,$visibility,json_encode($people,JSON_THROW_ON_ERROR)];
@@ -157,6 +167,7 @@ final class OfficeAgenda
             [self::utc($end),self::utc($start)]);
         $result=[];
         $teams=[];
+        $pending=[];
         foreach($rows as $v){
             $owner=(string)$v['organizer']===$this->user->operatorId;
             $project=$v['context_type']==='project';
@@ -165,12 +176,17 @@ final class OfficeAgenda
             $invited=in_array($this->person,json_decode($v['people'],true),true) && (!$project || $member);
             if(!$owner && ($v['visibility']==='private' || (!$invited && !($member && $v['visibility']==='team'))))continue;
             $v['response']=json_decode($v['responses'],true)[$this->person]??'pending';
+            if(!$owner && $v['response']==='pending' && $v['visibility']!=='team'){
+                $pending[$v['organizer']]=1+($pending[$v['organizer']]??0);
+                if($pending[$v['organizer']]>20)continue;
+            }
             $v['mine']=$invited||$owner;
             $v['invited']=$invited;
             $v['owner']=$owner;
             $v['start']=(new Date($v['starts_at'],new Zone('UTC')))->setTimezone($this->zone);
             $v['end']=(new Date($v['ends_at'],new Zone('UTC')))->setTimezone($this->zone);
             $result[]=$v;
+            if(count($result)>=200)break;
         }
         return $result;
     }
@@ -180,6 +196,7 @@ final class OfficeAgenda
         $now=new Date('now',$this->zone);
         $items=[];
         foreach($this->period($now,$now->modify('+24 hours')) as $v){
+            if(count($items)>=10)break;
             if($v['invited'] && $v['response']!=='no')$items[]=['day'=>$v['start']->format('Y-m-d'),'key'=>$v['event_key'],
                 'text'=>$v['start']->format('d-m H:i').' · '.$v['subject']];
         }
@@ -221,6 +238,7 @@ final class OfficeAgenda
         $html.='<a href="'.$base.'&amp;new=1#appointment">+ Afspraak</a></nav>';
         if($full)$html.='<p><a href="'.$url($start->modify('-7 days'),$group).'#agenda">← Vorige</a> · Week '.$start->format('W / o').' · <a href="'.$url($today,$group).'#agenda">Vandaag</a> · <a href="'.$url($start->modify('+7 days'),$group).'#agenda">Volgende →</a></p>';
         $options=$full?$this->contexts():[];
+        if(count($events)>=200)$html.='<p>Maximaal 200 afspraken zichtbaar. Per organisator worden maximaal 20 open uitnodigingen getoond.</p>';
         $selected=null;
         $filter=$get['filter']??'';
         if($full){
