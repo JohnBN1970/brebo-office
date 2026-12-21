@@ -119,6 +119,14 @@ checkGantt(str_contains($weekBoard,'0,0<br>—<br><strong>—</strong>'),'Unknow
 checkGantt(!str_contains(OfficeProjectPortfolioGantt::renderCompact([$weekProject],'/office-test',$fourYearWindow),'wk achter'),'Keep overall in percentages');
 $weekProject['plan_items'][0]['status']='draft';
 $weekProject['planning_draft_count']=1;
+$early=$weekProject;
+$early['plan_items'][1]['status']='draft';
+$early['planning_draft_count']=2;
+unset($early['progress_summary']);
+$earlyBoard=OfficeProjectPortfolioGantt::renderCompact([$early],'/office-test',$window);
+checkGantt(str_contains($earlyBoard,'overall-bar overall-preview')&&str_contains($earlyBoard,'12,0 uur begroot')&&str_contains($earlyBoard,'Concepturen</td><td>10,0</td><td>2,0</td>'),'Preview before release');
+$early['plan_items'][0]['planned_minutes']=0;
+checkGantt(!str_contains(OfficeProjectPortfolioGantt::renderCompact([$early],'/office-test',$window),'overall-bar overall-preview'),'Incomplete labor remains unknown');
 $draftBoard=OfficeProjectPortfolioGantt::renderCompact([$weekProject],'/office-test',$window,null,false,null,false,[[81=>21600]]);
 checkGantt(str_contains($draftBoard,'—<br>6,0<br><strong>—</strong>')&&!str_contains($draftBoard,'wk achter'),'Do not forecast from drafts');
 $open=OfficeProjectPortfolioGantt::window(['from'=>'2026-02-30','weeks'=>999],$today);

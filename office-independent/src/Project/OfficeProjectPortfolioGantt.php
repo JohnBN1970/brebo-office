@@ -135,7 +135,7 @@ final class OfficeProjectPortfolioGantt {
   }
 
   /** Spread each confirmed WBS budget across its actual interval, clipping at local ISO weeks. */
-  private static function weeklyDemand(array $project, \DateTimeImmutable $from, int $weeks): ?array {
+  private static function weeklyDemand(array $project, \DateTimeImmutable $from, int $weeks, bool $draftOnly=false): ?array {
     if (($project['planning_source'] ?? '') !== 'wbs' || empty($project['plan_items'])) return null;
     $totals = array_fill(0, $weeks, 0.0);
     $bounds = [];
@@ -143,7 +143,7 @@ final class OfficeProjectPortfolioGantt {
     $known = false;
     foreach ($project['plan_items'] as $item) {
       if (($item['status'] ?? '') === 'cancelled') continue;
-      if (!in_array($item['status'] ?? '', ['planned','ready','in_progress','done'], true)) return null;
+      if (!in_array($item['status'] ?? '', $draftOnly ? ['draft'] : ['planned','ready','in_progress','done'], true)) return null;
       $minutes = filter_var($item['planned_minutes'] ?? null, FILTER_VALIDATE_INT);
       $times = [];
       foreach (['starts_at','ends_at'] as $key) {
@@ -258,6 +258,9 @@ final class OfficeProjectPortfolioGantt {
        .(!$sourceMode ? '<span class="overall-key overall-red">Kritieke melding</span>' : '')
       .'<span class="overall-key overall-today-key">'.$e($referenceLabel.' · '.$today->format('d-m-Y')).'</span></div>';
 
+    if ($base==='/office-test' && !$demo && !$sourceMode) {
+      $html.='<span class="overall-key overall-preview">Concept met begrote uren · nog niet vrijgegeven</span>';
+    }
     if ($liveProgress) {
       $html .= '<p class="portfolio-gantt-note"><a href="'.$e($url()).'">Nu verversen</a>'
         .(is_string($nonce) && $nonce !== '' ? ' · Automatische verversing elke minuut, tijdens gebruik gepauzeerd.' : '')
@@ -323,8 +326,11 @@ final class OfficeProjectPortfolioGantt {
       $dateLabel = $valid ? $startDate->format('d-m-Y').' / '.$finishDate->format('d-m-Y') : 'Niet vastgesteld';
       $conceptDates = !$sourceMode && !$historicalDates && ($project['planning_source'] ?? '') === 'wbs'
         && ((int)($project['planning_draft_count'] ?? 0) > 0 || (int)($project['planning_missing_dates'] ?? 0) > 0);
+      $preview = $base==='/office-test' && !$demo && $conceptDates && $valid
+        && (int)($project['planning_draft_count']??0)>0 && (int)($project['planning_missing_dates']??0)===0
+        ? self::weeklyDemand($project,$from,$weekly?$periodCount:1,true) : null;
       $dateNote = $historicalDates ? 'Historische datumreferentie; actuele planning niet vastgesteld'
-        : ($conceptDates ? 'Conceptplanning / onvolledig' : '');
+        : ($preview!==null ? 'Concept · '.number_format(array_sum(array_map(static fn($row)=>($row['status']??'')==='draft'?(int)$row['planned_minutes']:0,$project['plan_items']))/60,1,',','.').' uur begroot' : ($conceptDates ? 'Conceptplanning / onvolledig' : ''));
       $progress = is_array($project['progress_summary'] ?? null) ? $project['progress_summary'] : null;
       $verifiedCompletedOnTime = ($progress['available'] ?? false) === true
         && ($progress['all_done'] ?? false) === true && ($progress['overdue'] ?? true) === false;
@@ -422,7 +428,7 @@ final class OfficeProjectPortfolioGantt {
             $actualWidth = max(0.0,$actualRight-$actualLeft);
           }
           $barLabel = $progressText.'; '.$progressLabel;
-          $html .= '<a class="overall-bar overall-'.$e($progressColor).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$barLabel).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round($barWidth*100,3).'" height="14"/>';
+          $html .= '<a class="overall-bar overall-'. $e($preview!==null && $progressColor==='gray'?'preview':$progressColor).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$barLabel).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round($barWidth*100,3).'" height="14"/>';
           if ($actualWidth > 0) $html .= '<rect class="overall-actual-progress" x="'.round($actualLeft*100,3).'" y="12" width="'.round($actualWidth*100,3).'" height="8"/>';
           if (!$sourceMode && $actualEnd !== null && $actualEnd >= 0 && $actualEnd <= $periodCount) {
             $point = round($actualEnd*100,3);
@@ -439,6 +445,11 @@ final class OfficeProjectPortfolioGantt {
       elseif ($outsidePeriod) $html .= '<span class="overall-empty">Buiten periode</span>';
       $html .= '</td></tr>';
       if ($window['mode'] === 'capacity' && $base === '/office-test' && !$demo) {
+        if($preview!==null){
+          $html.='<tr><th scope="row" class="overall-project">'.$e($project['title']).'</th><td>Concepturen</td>';
+          foreach($preview as $estimate)$html.='<td>'.number_format($estimate,1,',','.').'</td>';
+          $html.='</tr>';
+        }
         $demand = self::weeklyDemand($project, $from, $periodCount);
         $hours = static fn(?float $value): string => $value === null ? '—' : number_format($value,1,',','.');
         $html .= '<tr><th scope="row" class="overall-project">'.$e($project['title']).'<br>Weekuren</th><td>WBS<br>Inzet<br>Tekort</td>';
