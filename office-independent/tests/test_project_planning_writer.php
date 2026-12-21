@@ -223,3 +223,14 @@ foreach([['/office',false,'test'],['/office-test',true,'test'],['/office-test',f
     if(str_contains($portfolio::renderCompact([$sample],$mount,$period,null,$demoMode,$scriptNonce),'id="baseline-tools"'))
         throw new RuntimeException('Bulk outside test context');
 }
+
+$sample['source_snapshot']=['start'=>'2026-01-01','end'=>'2026-03-01'];
+if(str_contains($portfolio::renderCompact([$sample],'/office-test',$period,null,false,'test'),'data-plan-state="Vastgesteld"'))
+    throw new RuntimeException('Historical dates treated as established');
+require_once dirname(__DIR__).'/src/Project/OfficeProjectDashboardSources.php';
+$sourceClass=\Brebo\Office\Project\OfficeProjectDashboardSources::class;
+$entries=['manual_labor_entries'=>0,'legacy_hours_entries'=>0,'purchase_cents'=>12500,'manual_cents'=>500];
+if($sourceClass::visibleCostTotal($entries,['cents'=>7000])!==20000 || $sourceClass::visibleCostTotal($entries,null)!==null)
+    throw new RuntimeException('Planning labor valuation missing or guessed');
+$entries['manual_labor_entries']=1;
+if($sourceClass::visibleCostTotal($entries,['cents'=>7000])!==null)throw new RuntimeException('Double labor count');

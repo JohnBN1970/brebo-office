@@ -386,7 +386,7 @@ final class OfficeProjectPortfolioGantt {
         $progressLink = '<br><a href="'.$e($detail.($hasEstablished ? '&tab=uitvoering' : '&tab=planning')).'">'
           .($hasEstablished ? 'Werkelijke voortgang bekijken / bijwerken' : 'Projectplanning openen').'</a>';
       }
-      $state=($project['planning_source']??'')!=='wbs'?'Onbekend':((int)($project['planning_draft_count']??0)>0?'Concept':($conceptDates||!$valid?'Onvolledig':'Vastgesteld'));
+      $state=($historicalDates || ($project['planning_source']??'')!=='wbs')?'Onbekend':((int)($project['planning_draft_count']??0)>0?'Concept':($conceptDates||!$valid?'Onvolledig':'Vastgesteld'));
       $selection=$bulk && $state==='Concept' && !$closed($project)
         ? '<input type="checkbox" data-plan-select aria-label="Selecteer '.$e($project['title']).'"> ' : '';
       $html .= '<tr class="overall-project-row" data-project-url="'.$e($detail).'" data-plan-state="'.$state.'" title="Dubbelklik om de projectregel te openen">'

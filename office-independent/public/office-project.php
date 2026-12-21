@@ -2198,6 +2198,38 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
           .'<button type="submit">Concept opslaan</button></form>';
       };
       if (($_GET['saved'] ?? '') === '1') $planningHtml .= '<p role="status">Conceptactiviteit opgeslagen.</p>';
+      if ($simpleWorkspace && \Brebo\Office\Intake\OfficeMount::isTest()
+          && is_array($financeContracts) && \Brebo\Office\Intake\OfficeNavigation::financeVisible()) {
+        require_once dirname(__DIR__).'/src/Project/OfficeProjectDashboardSources.php';
+        require_once dirname(__DIR__).'/src/Project/OfficeProjectDashboardView.php';
+        $sources=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,(string)$operator->operatorId);
+        $asOf=(new \DateTimeImmutable('today',new \DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
+        $costBookings=$laborValue=$combined=null;
+        if(getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'
+            && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/finance/administratie')){
+          try{$costBookings=$sources->bookedCosts((int)$projectId,$asOf);}
+          catch(\Throwable $error){error_log('Planning costs unavailable: '.$error::class);}
+        }
+        if(getenv('OFFICE_TEST_ACTUAL_LABOUR_COSTS_SCHEMA_VERIFIED')==='enabled'){
+          try{$laborValue=$sources->valuedLabor((int)$projectId,$asOf);}
+          catch(\Throwable $error){error_log('Planning labor unavailable: '.$error::class);}
+        }
+        try{
+          $combined=$sources::visibleCostTotal($costBookings,$laborValue);
+          $planBudget=($workBudgetView['currency']??'EUR')==='EUR'?($workBudgetView['kpis']['baseline_cents']??null):null;
+          $laborBudget=null;
+          if(is_int($planBudget)){
+            foreach(($workBudgetView['cost_lines']??[]) as $line){
+              if($line['cost_type']==='labor')$laborBudget=($laborBudget??0)+$line['baseline_cents'];
+            }
+          }
+          $planningHtml.='<section class="project-panel"><h3>Budget en kosten in euro’s</h3>'
+            .'<p>Begrote arbeid binnen de werkbegroting excl. btw: <strong>'
+            .(is_int($laborBudget)?'€ '.number_format($laborBudget/100,2,',','.'):'—').'</strong></p>'
+            .\Brebo\Office\Project\OfficeProjectDashboardView::costSummary($planBudget,$costBookings,$laborValue,$combined)
+            .'<p>— betekent onbekend. Geplande uren tellen niet mee als gemaakte kosten.</p></section>';
+        }catch(\Throwable $error){$planningHtml.='<p>Kostenoverzicht tijdelijk niet beschikbaar.</p>';}
+      }
       if ($canManage && ($planningActivities===[] || $allDraft)) {
         $nodes = $db->prepare('SELECT id,code,title FROM office_project_wbs_nodes WHERE project_id=? ORDER BY sort_order,code,id');
         $nodes->execute([(int)$projectId]);
