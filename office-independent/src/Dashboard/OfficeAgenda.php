@@ -1,0 +1,254 @@
+<?php
+declare(strict_types=1);
+namespace Brebo\Office\Dashboard;
+
+use DateTimeImmutable as Date;
+use DateTimeZone as Zone;
+use DomainException;
+use PDO;
+
+final class OfficeAgenda
+{
+    private const CURRENT = 'SELECT v.* FROM office_calendar_versions v WHERE NOT EXISTS
+        (SELECT 1 FROM office_calendar_versions n WHERE n.event_key=v.event_key AND n.revision>v.revision)';
+    private const TEAM = "SELECT DISTINCT p.id,p.display_name FROM office_inzet_people p
+        JOIN office_inzet_project_team t ON t.person_id=p.id
+        JOIN office_project_memberships m ON m.project_id=t.project_id
+        JOIN office_operator_accounts a ON a.id=m.operator_id AND a.active=1
+        WHERE p.active=1 AND m.permission IN ('read','manage') AND m.operator_id=?";
+    private Zone $zone;
+    private int $person;
+    private string $token;
+
+    public static function enabled(PDO $db): bool
+    {
+        if (getenv('OFFICE_BASE_PATH')!=='/office-test' || ($_SERVER['HTTP_HOST']??'')!=='office-test.brebobv.nl') return false;
+        return $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'
+            && $db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+                AND DATABASE()='brebo_office_test' AND table_name='office_calendar_versions'")->fetchColumn()==1;
+    }
+
+    private function rows(string $sql,array $args=[]): array
+    {
+        $q=$this->db->prepare($sql);
+        $q->execute($args);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function __construct(private PDO $db,private object $user)
+    {
+        $this->zone=new Zone('Europe/Amsterdam');
+        $secret=(string)getenv('OFFICE_TEST_INZET_CSRF_SECRET');
+        $this->token=strlen($secret)>=32 && $user->sessionId!==''
+            ?hash_hmac('sha256','office-agenda:v1:'.$user->sessionId,$secret):'';
+        $ids=$this->rows('SELECT p.id FROM office_account_personnel_links l JOIN office_inzet_people p ON p.id=l.person_id AND p.active=1 WHERE l.operator_id=?',[$user->operatorId]);
+        $this->person=count($ids)===1?(int)$ids[0]['id']:0;
+    }
+
+    private function contexts(): array
+    {
+        $options=['none:0'=>'Losse afspraak'];
+        foreach($this->rows("SELECT p.id,p.title FROM office_projects p JOIN office_project_memberships m ON m.project_id=p.id
+            WHERE m.operator_id=? AND m.permission IN ('read','manage') ORDER BY p.title",[$this->user->operatorId]) as $p)
+            $options['project:'.$p['id']]='Project · '.$p['title'];
+        if($this->user->canEditCrm){
+            foreach($this->rows('SELECT id,title FROM office_crm_opportunities ORDER BY title') as $d)
+                $options['deal:'.$d['id']]='Deal · '.$d['title'];
+            foreach($this->rows('SELECT id,display_name FROM office_crm_relations ORDER BY display_name') as $r)
+                $options['relation:'.$r['id']]='Relatie · '.$r['display_name'];
+        }
+        return $options;
+    }
+
+    private function team(string $context): array
+    {
+        $project=str_starts_with($context,'project:');
+        $args=[$this->user->operatorId];
+        if($project)$args[]=substr($context,8);
+        $team=array_column($this->rows(self::TEAM.($project?' AND t.project_id=?':'').' ORDER BY p.display_name',$args),'display_name','id');
+        if(!$project && $this->person && !isset($team[$this->person]))$team[$this->person]='Ikzelf';
+        return $team;
+    }
+
+    public static function time(string $value): Date
+    {
+        $date=Date::createFromFormat('!Y-m-d\TH:i',$value,new Zone('Europe/Amsterdam'));
+        if(!$date || $date->format('Y-m-d\TH:i')!==$value || (int)$date->format('Y')<2020 || (int)$date->format('Y')>2100)
+            throw new DomainException('Controleer datum en tijd.');
+        return $date;
+    }
+
+    private static function utc(Date $date): string
+    {
+        return $date->setTimezone(new Zone('UTC'))->format('Y-m-d H:i:s');
+    }
+
+    public function save(array $post): string
+    {
+        if($this->token==='' || !hash_equals($this->token,(string)($post['token']??'')))throw new DomainException('Ververs de agenda.');
+        $key=(string)$post['event'];
+        if(!preg_match('/^[a-f0-9]{32}$/D',$key))throw new DomainException('Ongeldige afspraak.');
+        $this->db->beginTransaction();
+        try {
+            $old=$this->rows(self::CURRENT.' AND v.event_key=? FOR UPDATE',[$key])[0]??null;
+            if(($old && ((string)$old['organizer']!==$this->user->operatorId || $old['cancelled']))
+              || (string)($old['revision']??0)!==(string)$post['rev'])throw new DomainException('Afspraak gewijzigd. Ververs de agenda.');
+            $cancel=$old && isset($post['cancel']);
+            if($cancel){
+                $data=[$old['subject'],$old['starts_at'],$old['ends_at'],$old['context_type'],$old['context_id'],$old['visibility'],$old['people']];
+                $day=(new Date($old['starts_at'],new Zone('UTC')))->setTimezone($this->zone);
+            }else{
+                $context=(string)$post['context'];
+                $visibility=(string)$post['visibility'];
+                $subject=trim((string)$post['subject']);
+                $day=self::time((string)$post['start']);
+                $end=self::time((string)$post['end']);
+                if(!isset($this->contexts()[$context]) || !in_array($visibility,['private','invited','team'],true)
+                    || ($visibility==='team'&&!str_starts_with($context,'project:'))
+                    || !preg_match('/^.{1,160}$/uD',$subject) || $end<=$day)
+                    throw new DomainException('Controleer onderwerp, koppeling, zichtbaarheid en eindtijd.');
+                $people=array_values(array_unique(array_map('intval',$post['people']??[])));
+                if(array_diff($people,array_keys($this->team($context))) || ($visibility==='private' && array_diff($people,[$this->person])))
+                    throw new DomainException('Controleer de deelnemers. Privé is alleen voor jezelf.');
+                [$type,$id]=explode(':',$context);
+                $data=[$subject,self::utc($day),self::utc($end),$type,$id,$visibility,json_encode($people,JSON_THROW_ON_ERROR)];
+            }
+            $q=$this->db->prepare('INSERT INTO office_calendar_versions
+                (event_key,revision,organizer,subject,starts_at,ends_at,context_type,context_id,visibility,people,cancelled)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+            $q->execute([$key,1+(int)$post['rev'],$this->user->operatorId,...$data,(int)$cancel]);
+            $this->db->commit();
+            return '/office-test/?agenda='.$day->format('Y-m-d').'&view=group#agenda';
+        }catch(\Throwable $e){
+            if($this->db->inTransaction())$this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    private function period(Date $start,Date $end): array
+    {
+        $rows=$this->rows(self::CURRENT.' AND v.cancelled=0 AND v.starts_at<? AND v.ends_at>? ORDER BY v.starts_at',
+            [self::utc($end),self::utc($start)]);
+        $result=[];
+        $teams=[];
+        foreach($rows as $v){
+            $owner=(string)$v['organizer']===$this->user->operatorId;
+            $project=$v['context_type']==='project';
+            $ctx=$v['context_type'].':'.$v['context_id'];
+            $member=$project && array_key_exists($this->person,($teams[$ctx]??=$this->team($ctx)));
+            $invited=in_array($this->person,json_decode($v['people'],true),true) && (!$project || $member);
+            if(!$owner && ($v['visibility']==='private' || (!$invited && !($member && $v['visibility']==='team'))))continue;
+            $v['mine']=$invited||$owner;
+            $v['invited']=$invited;
+            $v['owner']=$owner;
+            $v['start']=(new Date($v['starts_at'],new Zone('UTC')))->setTimezone($this->zone);
+            $v['end']=(new Date($v['ends_at'],new Zone('UTC')))->setTimezone($this->zone);
+            $result[]=$v;
+        }
+        return $result;
+    }
+
+    public function reminders(): array
+    {
+        $now=new Date('now',$this->zone);
+        $items=[];
+        foreach($this->period($now,$now->modify('+24 hours')) as $v){
+            if($v['invited'])$items[]=['day'=>$v['start']->format('Y-m-d'),'key'=>$v['event_key'],
+                'text'=>$v['start']->format('d-m H:i').' · '.$v['subject']];
+        }
+        return $items;
+    }
+
+    public static function reserve(PDO $db,Date $start,array $team,array &$availability): void
+    {
+        if(!$team || !self::enabled($db))return;
+        $q=$db->prepare(self::CURRENT.' AND v.cancelled=0 AND v.starts_at<? AND v.ends_at>?');
+        $q->execute([self::utc($start->modify('+7 days')),self::utc($start)]);
+        $member=$db->prepare('SELECT 1 FROM office_inzet_project_team WHERE project_id=? AND person_id=?');
+        while($v=$q->fetch(PDO::FETCH_ASSOC)){
+            foreach(array_intersect($team,json_decode($v['people'],true,512,JSON_THROW_ON_ERROR)) as $person){
+                if($v['context_type']==='project'){
+                    $member->execute([$v['context_id'],$person]);
+                    if(!$member->fetchColumn())continue;
+                }
+                $availability[$person][]=['availability_kind'=>'appointment','starts_at'=>$v['starts_at'],'ends_at'=>$v['ends_at']];
+            }
+        }
+    }
+
+    public function render(array $get): string
+    {
+        $e=static fn($s)=>htmlspecialchars((string)$s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+        $today=new Date('today',$this->zone);
+        $full=isset($get['agenda']);
+        $day=$full?self::time($get['agenda'].'T00:00'):$today;
+        $start=$full?$day->modify('monday this week'):$today;
+        $group=($get['view']??'')==='group';
+        $url=static fn($d,$g)=>'/office-test/?agenda='.$d->format('Y-m-d').'&amp;view='.($g?'group':'mine');
+        $base=$url($day,$group);
+        $events=$this->period($start,$start->modify('+7 days'));
+        $html='<section class="panel" id="agenda"><h2>'.($group?'Groepsagenda':'Mijn agenda').'</h2><nav class="quicklinks">';
+        foreach(['Mijn agenda'=>false,'Groepsagenda'=>true] as $name=>$mode)
+            $html.='<a href="'.$url($day,$mode).'#agenda">'.$name.'</a>';
+        $html.='<a href="'.$base.'&amp;new=1#appointment">+ Afspraak</a></nav>';
+        if($full)$html.='<p><a href="'.$url($start->modify('-7 days'),$group).'#agenda">← Vorige</a> · Week '.$start->format('W / o').' · <a href="'.$url($today,$group).'#agenda">Vandaag</a> · <a href="'.$url($start->modify('+7 days'),$group).'#agenda">Volgende →</a></p>';
+        $options=$full?$this->contexts():[];
+        $selected=null;
+        $filter=$get['filter']??'';
+        if($full){
+            $html.='<form method="get" action="/office-test/#agenda"><input type="hidden" name="agenda" value="'.$day->format('Y-m-d').'"><input type="hidden" name="view" value="'.($group?'group':'mine').'"><label>Filter <select name="filter"><option value="">Alle afspraken</option>';
+            foreach($options as $key=>$name)$html.='<option value="'.$key.'"'.($key===$filter?' selected':'').'>'.$e($name).'</option>';
+            $html.='</select></label> <button>Toon</button></form>';
+        }
+        $count=0;
+        for($i=0;$i<7;$i++){
+            $date=$start->modify("+$i days");
+            $list='';
+            foreach($events as $v){
+                $ctx=$v['context_type'].':'.$v['context_id'];
+                if((!$group&&!$v['mine']) || ($filter!==''&&$ctx!==$filter) || $v['end']<=$date || $v['start']>=$date->modify('+1 day'))continue;
+                $key=$v['event_key'];
+                if(($get['event']??'')===$key)$selected=$v;
+                $list.='<li><a href="'.$base.'&amp;event='.$key.'#appointment">'.$v['start']->format('d-m H:i').' – '.$v['end']->format('d-m H:i').' · '.$e($v['subject']).'</a> '.$e($options[$ctx]??'').'</li>';
+                $count++;
+            }
+            if($full||$list!=='')$html.='<h3>'.['Ma','Di','Wo','Do','Vr','Za','Zo'][$date->format('N')-1].' '.$date->format('d-m').'</h3>'.($list?'<ul>'.$list.'</ul>':'Geen afspraken');
+        }
+        if(!$count&&!$full)$html.='<p>Geen afspraken in de komende zeven dagen.</p>';
+        if(!$full || (!$selected&&!isset($get['new'])))return $html.'</section>';
+        $html.='<article id="appointment"><h3>'.$e($selected['subject']??'Nieuwe afspraak').'</h3>';
+        $ctx=$selected?$selected['context_type'].':'.$selected['context_id']:($get['context']??'none:0');
+        if(!isset($options[$ctx]))return $html.'Koppeling niet toegankelijk.</article></section>';
+        $people=$selected?json_decode($selected['people'],true):[];
+        $team=$this->team($ctx);
+        if($selected){
+            $html.='<p>'.$selected['start']->format('d-m-Y H:i').' – '.$selected['end']->format('d-m-Y H:i').' · '.$e($options[$ctx]).'</p><p>Deelnemers · '.$e(implode(', ',array_intersect_key($team,array_flip($people)))).'</p>';
+            if(!$selected['owner'])return $html.'</article></section>';
+            $html.='<details><summary>Wijzigingshistorie</summary>';
+            foreach($this->rows('SELECT revision,subject,recorded_at FROM office_calendar_versions WHERE event_key=? ORDER BY revision DESC',[$selected['event_key']]) as $r)
+                $html.='<p>Versie '.$r['revision'].' · '.$r['recorded_at'].' UTC · '.$e($r['subject']).'</p>';
+            $html.='</details>';
+        }else{
+            $html.='<form action="/office-test/#appointment"><input type="hidden" name="agenda" value="'.$day->format('Y-m-d').'"><input type="hidden" name="new" value="1"><label>Koppeling <select name="context">';
+            foreach($options as $key=>$name)$html.='<option value="'.$key.'"'.($key===$ctx?' selected':'').'>'.$e($name).'</option>';
+            $html.='</select></label> <button>Deelnemers ophalen</button></form>';
+        }
+        if(!$selected && !isset($get['context']))return $html.'Kies een koppeling of losse afspraak en haal de deelnemers op.</article></section>';
+        if(!$this->token)return $html.'Opslaan niet beschikbaar.</article></section>';
+        $html.='<form method="post" action="/office-test/?agenda_save=1">';
+        foreach(['token'=>$this->token,'event'=>$selected['event_key']??bin2hex(random_bytes(16)),'rev'=>$selected['revision']??0,'context'=>$ctx] as $key=>$val)
+            $html.='<input type="hidden" name="'.$key.'" value="'.$e($val).'">';
+        $html.='<p><strong>'.$e($options[$ctx]).'</strong></p><label>Onderwerp <input name="subject" required maxlength="160" value="'.$e($selected['subject']??'').'"></label>';
+        foreach(['start'=>'Van','end'=>'Tot'] as $key=>$name)
+            $html.='<p><label>'.$name.' <input type="datetime-local" required name="'.$key.'" value="'.($selected[$key]??$day->setTime($key==='start'?9:10,0))->format('Y-m-d\TH:i').'"></label></p>';
+        $html.='<label>Zichtbaar voor <select name="visibility">';
+        foreach(['invited'=>'Deelnemers','private'=>'Privé','team'=>'Projectteam'] as $k=>$label){
+            if($k==='team'&&!str_starts_with($ctx,'project:'))continue;
+            $html.='<option value="'.$k.'"'.(($selected['visibility']??'')===$k?' selected':'').'>'.$label.'</option>';
+        }
+        $html.='</select></label><fieldset><legend>Deelnemers · alleen aangevinkte personen reserveren tijd</legend>';
+        foreach($team as $id=>$name)$html.='<label><input type="checkbox" name="people[]" value="'.$id.'"'.(in_array($id,$people,true)?' checked':'').'> '.$e($name).($id===$this->person?' (ik)':'').'</label><br>';
+        if(!$team)$html.='Geen beschikbare teamleden.';
+        return $html.'</fieldset><button>Afspraak opslaan</button>'.($selected?' <button name="cancel" value="1" formnovalidate>Afspraak annuleren</button>':'').'</form></article></section>';
+    }
+}
