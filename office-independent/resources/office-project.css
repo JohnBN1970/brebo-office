@@ -420,10 +420,10 @@ html[data-office-theme=night] .office-project-page .project-workspace-tile[aria-
 .office-project-page .office-planning-gantt :is(th,td){padding:8px;text-align:left;border-bottom:1px solid var(--office-line,#dbe1e8)}
 .office-project-page .office-planning-gantt td:nth-child(2){min-width:260px;width:45%}
 .office-project-page .project-plan-track{display:block;width:100%;height:24px;background:var(--office-raised,#edf0f3);border-radius:4px}
-.office-project-page .project-plan-unknown{fill:#64748b}
-.office-project-page .project-plan-late{fill:#9333b7}
-.office-project-page .project-plan-on-track{fill:#22a559}
-.office-project-page .project-plan-ahead{fill:#166534}
+.office-project-page .project-plan-track .project-plan-bar.project-plan-unknown{fill:#64748b}
+.office-project-page .project-plan-track .project-plan-bar.project-plan-late{fill:#9333b7}
+.office-project-page .project-plan-track .project-plan-bar.project-plan-on-track{fill:#22a559}
+.office-project-page .project-plan-track .project-plan-bar.project-plan-ahead{fill:#166534}
 .office-project-page .project-plan-actual{fill:#fff;stroke:#172c45;stroke-width:1;vector-effect:non-scaling-stroke}
 .office-project-page .project-plan-today{stroke:var(--office-ink,#172c45);stroke-width:2;stroke-dasharray:3 2;vector-effect:non-scaling-stroke}
 
@@ -457,11 +457,10 @@ html[data-office-theme=night] .office-project-page .project-workspace-tile[aria-
 .office-portfolio-page .overall-detail{font-weight:400;margin:2px 0}
 .office-portfolio-page .overall-detail summary{cursor:pointer;color:var(--office-muted,#526278)}
 .office-portfolio-page .overall-detail div{padding:5px 0;line-height:1.4;font-size:12px}
-.office-portfolio-page .overall-dates{font-size:11px;font-variant-numeric:tabular-nums;color:var(--office-muted,#526278)}
+.office-portfolio-page .overall-dates{word-break:normal;overflow-wrap:normal;font-size:11px;font-variant-numeric:tabular-nums;color:var(--office-muted,#526278)}
 .office-portfolio-page .overall-grid .overall-track{position:relative;padding:0;min-height:32px;background:var(--office-raised,#f8fafc)}
 .office-portfolio-page .overall-geometry{display:block;position:absolute;inset:0;width:100%;height:100%;min-height:32px}
 .office-portfolio-page .overall-week-line{stroke:var(--office-line,#dbe1e8);stroke-width:1;vector-effect:non-scaling-stroke}
-.office-portfolio-page .overall-bar rect{fill:var(--overall-status,#64748b)}
 .office-portfolio-page .overall-bar:focus-visible rect{stroke:var(--office-ink,#14243c);stroke-width:2;vector-effect:non-scaling-stroke}
 .office-portfolio-page .overall-standline{stroke:#ca8a04;stroke-width:2;vector-effect:non-scaling-stroke;pointer-events:none}
 .office-portfolio-page .overall-empty{position:relative;display:inline-block;margin:8px;font-size:12px;color:var(--office-muted,#526278);pointer-events:none}
@@ -489,7 +488,7 @@ html[data-office-theme=night] .office-project-page .project-workspace-tile[aria-
 .office-portfolio-page .overall-darkgreen{--overall-status:#166534}
 .office-portfolio-page .overall-red{--overall-status:#b91c1c}
 .office-portfolio-page .overall-gray{--overall-status:#64748b}
-.office-portfolio-page .overall-bar rect{fill:var(--overall-status,#64748b)}
+.office-portfolio-page .overall-geometry .overall-bar rect:where(:not(.overall-actual-progress)){fill:var(--overall-status,#64748b)}
 .office-portfolio-page .overall-bar .overall-actual-progress{fill:#fff;stroke:#172c45;stroke-width:1;vector-effect:non-scaling-stroke}
 .office-portfolio-page .overall-progress-label{font-size:7px;fill:var(--office-ink,#14243c);font-weight:700}
 .office-portfolio-page .overall-progress-value{display:block;font-size:11px;color:var(--office-muted,#526278);margin:2px 0 6px}
