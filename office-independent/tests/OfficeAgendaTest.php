@@ -30,7 +30,7 @@ if(in_array('sqlite',PDO::getAvailableDrivers(),true)){
             INSERT INTO office_account_personnel_links VALUES(1,11),(2,22),(3,33),(4,44);
             INSERT INTO office_operator_accounts VALUES(1,1),(2,1),(3,1),(4,1);
             INSERT INTO office_inzet_project_team VALUES(4,11),(4,22),(4,33);
-            INSERT INTO office_project_memberships VALUES(4,1,'manage'),(4,2,'read'),(4,3,'read'),(4,4,'read')");
+            INSERT INTO office_project_memberships VALUES(4,1,'read'),(4,2,'read'),(4,3,'read'),(4,4,'read')");
         $previous=getenv('OFFICE_TEST_INZET_CSRF_SECRET');
         $secret=bin2hex(random_bytes(32));
         putenv('OFFICE_TEST_INZET_CSRF_SECRET='.$secret);
