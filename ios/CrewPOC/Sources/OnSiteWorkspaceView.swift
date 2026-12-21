@@ -53,13 +53,18 @@ struct OnSiteWorkspaceView: View {
             }
             if OnSiteConfiguration.isOfficeTest, automaticPresence, activeProjects.count == 1, let project = activeProjects.first {
                 Section(project.name) {
-                    NavigationLink { OnSiteReportView(projects: [project], startWithVoice: true) } label: {
-                        Label("Werk inspreken", systemImage: "mic.fill")
+                    HStack(spacing: 16) {
+                        NavigationLink { OnSiteReportView(projects: [project], startWithVoice: true) } label: {
+                            Image(systemName: "mic.fill").font(.title).frame(maxWidth: .infinity, minHeight: 52)
+                        }
+                        .accessibilityLabel("Werk inspreken")
+                        .accessibilityIdentifier("onsite.voice-report.today.\(project.id)")
+                        NavigationLink { OnSiteReportView(projects: [project], startWithCamera: true) } label: {
+                            Image(systemName: "camera.fill").font(.title).frame(maxWidth: .infinity, minHeight: 52)
+                        }
+                        .accessibilityLabel("Foto maken")
                     }
-                    .accessibilityIdentifier("onsite.voice-report.today.\(project.id)")
-                    NavigationLink { OnSiteReportView(projects: [project]) } label: {
-                        Label("Foto toevoegen", systemImage: "camera")
-                    }
+                    .buttonStyle(.bordered)
                 }
             }
             Section("Aanwezigheid") {
