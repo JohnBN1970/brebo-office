@@ -321,6 +321,13 @@ final class OfficeProjectPortfolioGantt {
           .' · bronstatus '.$snapshot['status'].' · peildatum 24-11-2026';
         $progress = ['available'=>$snapshot['actual'] !== null,'actual_percent'=>$snapshot['actual']];
       }
+      if ($sourceMode) {
+        $progressValue = '<span class="overall-progress-value">'.$e($formatSource($snapshot['actual']).' werkelijk · '.$formatSource($snapshot['plan']).' gepland (bron)').'</span>';
+      } elseif (($progress['available'] ?? false) === true) {
+        $progressValue = '<span class="overall-progress-value">'.$e(number_format((float)$progress['actual_percent'],1,',','.').'% werkelijk · '.number_format((float)$progress['planned_percent'],1,',','.') .'% lineaire kalenderreferentie'.(($progress['fresh'] ?? true) === false ? ' · Actualisatie nodig' : '')).'</span>';
+      } else {
+        $progressValue = '<span class="overall-progress-value">'.$e($dateNote !== '' ? $dateNote : 'Voortgang niet beschikbaar').'</span>';
+      }
       $progressLink = '';
       if ($liveProgress && $progressEntryEnabled && !$closed($project)) {
         $hasEstablished = ($project['planning_source'] ?? '') === 'wbs'
@@ -333,8 +340,8 @@ final class OfficeProjectPortfolioGantt {
       $html .= '<tr class="overall-project-row" data-project-url="'.$e($detail).'" title="Dubbelklik om de projectregel te openen">'
         .'<th scope="row" class="overall-project"><a class="overall-project-name" href="'.$e($detail).'">'.$e($project['title']).'</a>'
         .'<details class="overall-detail"><summary class="overall-key overall-'.$e($progressColor).'">'.$e($progressLabel).'</summary><div>'
-        .$e($progressText).($sourceMode ? '<br>'.$e($snapshot['key'].' · Niet vastgesteld') : '<br>Projectbewaking: '.$e($light['label'].' · '.$light['reason']).'<br>'.$e(OfficeProjectPlanReader::laborLabel($project))).'<br><a href="'.$e($detail).'">Project openen →</a>'.$progressLink.'</div></details></th>'
-        .'<td class="overall-dates">'.$e($dateLabel).($dateNote !== '' ? '<small class="portfolio-gantt-note">'.$e($dateNote).'</small>' : '').'</td><td colspan="'.$periodCount.'" class="overall-track">';
+        .$e($progressText).($sourceMode ? '<br>'.$e($snapshot['key'].' · Niet vastgesteld') : '<br>Projectbewaking: '.$e($light['label'].' · '.$light['reason']).'<br>'.$e(OfficeProjectPlanReader::laborLabel($project))).'<br><a href="'.$e($detail).'">Project openen →</a>'.$progressLink.'</div></details>'.$progressValue.'</th>'
+        .'<td class="overall-dates">'.$e($dateLabel).'</td><td colspan="'.$periodCount.'" class="overall-track">';
       $html .= '<svg class="overall-geometry" viewBox="0 0 '.($periodCount*100).' 32" preserveAspectRatio="none" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$progressText.'; '.$light['label'].' '.$light['reason']).'">';
       for ($i=1; $i<$periodCount; $i++) {
         $lineClass = !$weekly && $i % 12 === 0 ? 'overall-year-line' : ($weekly ? 'overall-week-line' : 'overall-month-line');
@@ -377,13 +384,6 @@ final class OfficeProjectPortfolioGantt {
       $html .= '</svg>';
       if (!$valid) $html .= '<span class="overall-empty">Planning nog niet beschikbaar</span>';
       elseif ($outsidePeriod) $html .= '<span class="overall-empty">Buiten periode</span>';
-      if ($sourceMode) {
-        $html .= '<span class="overall-progress-value">'.$e($formatSource($snapshot['actual']).' werkelijk · '.$formatSource($snapshot['plan']).' gepland (bron)').'</span>';
-      } elseif (($progress['available'] ?? false) === true) {
-        $html .= '<span class="overall-progress-value">'.$e(number_format((float)$progress['actual_percent'],1,',','.').'% werkelijk · '.number_format((float)$progress['planned_percent'],1,',','.') .'% lineaire kalenderreferentie'.(($progress['fresh'] ?? true) === false ? ' · Actualisatie nodig' : '')).'</span>';
-      } else {
-        $html .= '<span class="overall-progress-value">Voortgang niet beschikbaar</span>';
-      }
       $html .= '</td></tr>';
     }
     if ($visible === []) $html .= '<tr><td colspan="'.($periodCount+2).'">Geen projecten voor deze selectie.</td></tr>';
