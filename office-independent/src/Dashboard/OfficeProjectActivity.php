@@ -51,7 +51,7 @@ final class OfficeProjectActivity
                 WHERE m.project_id=p.id AND m.operator_id=? AND m.permission='manage' AND a.active=1)
             ORDER BY r.received_at DESC,r.event_id DESC LIMIT 20");
         $q->execute([$operator]);
-        $labels=['progress'=>'Voortgangsmelding','question'=>'Vraag','defect'=>'Gebrekmelding','safety'=>'Veiligheidsmelding','material_request'=>'Materiaalaanvraag','ready'=>'Gereedmelding'];
+        $labels=['progress'=>'Projectmelding','question'=>'Vraag','defect'=>'Gebrekmelding','safety'=>'Veiligheidsmelding','material_request'=>'Materiaalaanvraag','ready'=>'Gereedmelding'];
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
             $result['pending']=(int)$row['pending_count'];
             $result['items'][]=['event'=>(string)$row['event_id'],'project'=>(string)$row['project_id'],
@@ -64,7 +64,7 @@ final class OfficeProjectActivity
     public static function render(array $rows, string $panel='panel'): string
     {
         $e=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
-        $labels=['progress'=>'Voortgangsmelding','question'=>'Vraag','defect'=>'Gebrekmelding','safety'=>'Veiligheidsmelding','material_request'=>'Materiaalaanvraag','ready'=>'Gereedmelding'];
+        $labels=['progress'=>'Projectmelding','question'=>'Vraag','defect'=>'Gebrekmelding','safety'=>'Veiligheidsmelding','material_request'=>'Materiaalaanvraag','ready'=>'Gereedmelding'];
         $pending=count(array_filter($rows,static fn(array $r):bool=>$r['reviewed_at']===null));
         $html='<section class="'.$e($panel).' office-activity-panel" aria-label="Nieuwe activiteiten"><h2>Nieuwe activiteiten</h2>'
             .'<p>Recente OnSite-meldingen van jouw beheerprojecten, maximaal 20. '.$pending.' van de getoonde meldingen nog te beoordelen.</p><ul class="office-activity-list">';
