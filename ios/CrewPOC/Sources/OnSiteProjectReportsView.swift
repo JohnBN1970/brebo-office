@@ -289,6 +289,7 @@ final class OnSiteReportDelivery: ObservableObject {
 struct OnSiteReportView: View {
     let projects: [OnSiteBootstrapProject]
     var package: OnSiteWorkPackage? = nil
+    var startWithCamera = false
     var startWithVoice = false
     @ObservedObject private var delivery = OnSiteReportDelivery.shared
     @State private var project = ""
@@ -431,10 +432,13 @@ struct OnSiteReportView: View {
         .task {
             if project.isEmpty { project = package?.projectId ?? (projects.count == 1 ? projects.first?.id ?? "" : "") }
             delivery.refresh()
-            if startWithVoice && !initialVoicePresented && !delivery.pending && !delivery.busy
+            if (startWithVoice || startWithCamera) && !initialVoicePresented && !delivery.pending && !delivery.busy
                 && !(package?.projectId ?? project).isEmpty {
                 initialVoicePresented = true
-                voice = true
+                if startWithCamera {
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) { camera = true }
+                    else { error = "Camera niet beschikbaar. Kies een foto uit je bibliotheek." }
+                } else { voice = true }
             }
             await loadReceipts()
         }
