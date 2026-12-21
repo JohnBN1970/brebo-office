@@ -84,13 +84,13 @@ function dealHttp(string $office, PDO $db, int $deal, string $dsn): Closure
     check($socket !== false, 'Deal HTTP fixture available');
     $url = 'http://'.$address.'/office-test/crm/verkoopkansen/fase?id='.$deal.'&tab=offertes';
     return static function (int $operator, ?array $form, int $expected, string $marker='') use ($tokens, $url): string {
-        $send = static function (?array $body, string $cookie) use ($url, $tokens, $operator): array {
+        $send = static function (?array $body, string $cookie, ?string $pageUrl=null) use ($url, $tokens, $operator): array {
             $context = stream_context_create(['http'=>[
                 'method'=>$body===null?'GET':'POST', 'follow_location'=>0, 'ignore_errors'=>true, 'timeout'=>5,
                 'header'=>"Content-Type: application/x-www-form-urlencoded\r\nCookie: office_test_session=".$tokens[$operator].$cookie."\r\n",
                 'content'=>$body===null?'':http_build_query($body),
             ]]);
-            $result = file_get_contents($url, false, $context);
+            $result = file_get_contents($pageUrl??$url, false, $context);
             check(is_string($result), 'Deal HTTP fixture response');
             return [$result, $http_response_header];
         };
@@ -98,9 +98,15 @@ function dealHttp(string $office, PDO $db, int $deal, string $dsn): Closure
         check(str_contains($headers[0], ' 200 '), 'Authenticated Deal form');
         check(preg_match('/^Referrer-Policy: same-origin\s*$/mi', implode("\n", $headers))===1, 'Quotation form preserves same-origin browser context');
         if ($form===null) return $page;
-        check(preg_match('/name="csrf" value="([a-f0-9]{64})"/', $page, $csrf)===1,
-            'Deal CSRF field: '.mb_substr(trim(strip_tags($page)),0,1600));
         check(preg_match('/^Set-Cookie: (BREBO_CRM_OPPORTUNITY_FORM=[^;\r\n]+)/mi', implode("\n", $headers), $cookie)===1, 'Deal form session cookie');
+        if (preg_match('/name="csrf" value="([a-f0-9]{64})"/', $page, $csrf)!==1) {
+            // Access-restricted studio pages have no mutation form. Keep the existing
+            // server-side rejection assertions independent of the hidden UI.
+            check($expected>=400, 'A successful quotation action requires a visible form');
+            [$overview,$overviewHeaders]=$send(null,'; '.$cookie[1],str_replace('&tab=offertes','&tab=overzicht',$url));
+            check(str_contains($overviewHeaders[0],' 200 '), 'Authenticated Deal overview fixture');
+            check(preg_match('/name="csrf" value="([a-f0-9]{64})"/',$overview,$csrf)===1,'Deal overview form session');
+        }
         [$result, $headers] = $send($form + ['csrf'=>$csrf[1]], '; '.$cookie[1]);
         check(str_contains($headers[0], ' '.$expected.' ') && str_contains($result.implode("\n", $headers), $marker),
             'Unexpected Deal HTTP result for '.($form['action'] ?? 'transition').': '.$headers[0].' '.strip_tags($result));
@@ -233,6 +239,19 @@ $http(8, ['action'=>'approve_quotation','quotation_id'=>$quotation,'quotation_ve
 $http(7, array_replace($priceForm, ['term_schedule'=>'80% Onvolledig']), 409, '100%');
 $http(7, $priceForm, 303, 'tab=offertes');
 $http(7, $priceForm, 409, 'Actuele conceptofferte');
+$studioPage=$http(7,null,200);
+check(str_contains($studioPage,'quotation-studio-grid') && str_contains($studioPage,'quotation-studio-paper')
+    && str_contains($studioPage,'quotation-studio-history') && str_contains($studioPage,'125,67')
+    && str_contains($studioPage,'PDF-preview bekijken'),'Offertestudio shows the current saved draft, preview, investment and collapsed history');
+$collaboratorPage=$http(8,null,200);
+check(str_contains($collaboratorPage,'quotation-studio-paper') && str_contains($collaboratorPage,'PDF-preview bekijken'),
+    'Assigned collaborator retains access to the saved concept preview');
+$unassignedPage=$http(9,null,200);
+check(str_contains($unassignedPage,'Conceptinhoud niet beschikbaar')
+    && !str_contains($unassignedPage,'quotation-studio-grid')
+    && !str_contains($unassignedPage,'quotation-studio-paper')
+    && !str_contains($unassignedPage,'Gemengde regel'),
+    'Private concept content is restricted to authorised draft participants');
 $preview=$http(7, ['action'=>'preview_quotation_pdf','quotation_id'=>$quotation,'quotation_version'=>2], 200, 'Content-Type: application/pdf');
 check(str_starts_with($preview,'%PDF-'), 'Priced quotation concept has a real PDF preview');
 $http(7, $approvalForm, 409, 'andere bevoegde medewerker');
