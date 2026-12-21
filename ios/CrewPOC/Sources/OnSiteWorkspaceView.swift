@@ -51,6 +51,17 @@ struct OnSiteWorkspaceView: View {
                 }
                 .padding(.vertical, 8)
             }
+            if OnSiteConfiguration.isOfficeTest, automaticPresence, activeProjects.count == 1, let project = activeProjects.first {
+                Section(project.name) {
+                    NavigationLink { OnSiteReportView(projects: [project], startWithVoice: true) } label: {
+                        Label("Werk inspreken", systemImage: "mic.fill")
+                    }
+                    .accessibilityIdentifier("onsite.voice-report.today.\(project.id)")
+                    NavigationLink { OnSiteReportView(projects: [project]) } label: {
+                        Label("Foto toevoegen", systemImage: "camera")
+                    }
+                }
+            }
             Section("Aanwezigheid") {
                 if !automaticPresence {
                     Label("Automatische aanwezigheid uit", systemImage: "location.slash")
@@ -109,7 +120,7 @@ struct OnSiteWorkspaceView: View {
                 }
             }
             Section(OnSiteConfiguration.isOfficeTest ? "Spraakmelding naar CompanyControl" : "Inspreken (lokale opname)") {
-                ForEach(projects) { project in
+                ForEach(OnSiteConfiguration.isOfficeTest && automaticPresence && activeProjects.count == 1 ? [] : projects) { project in
                     if OnSiteConfiguration.isOfficeTest {
                         NavigationLink { OnSiteReportView(projects: [project], startWithVoice: true) } label: {
                             Label(project.name, systemImage: "mic.circle")
