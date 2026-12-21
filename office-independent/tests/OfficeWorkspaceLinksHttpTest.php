@@ -48,6 +48,7 @@ $socket=stream_socket_server('tcp://127.0.0.1:0');
 $address=stream_socket_get_name($socket,false);
 fclose($socket);
 $env=array_merge(getenv(),[
+  'OFFICE_AGENDA_HTTP_FIXTURE'=>'isolated','OFFICE_TEST_INZET_CSRF_SECRET'=>bin2hex(random_bytes(32)),
   'OFFICE_BASE_PATH'=>'/office-test','OFFICE_PUBLIC_HOST'=>$address,'OFFICE_PRIVATE_ROOT'=>$root,
   'OFFICE_CRM_SESSION_MODE'=>'enabled','OFFICE_INTAKE_PDO_DSN'=>'sqlite:'.$dir.'/fixture.sqlite',
   'OFFICE_INTAKE_DB_USER'=>'','OFFICE_INTAKE_DB_PASSWORD'=>'',
@@ -353,6 +354,22 @@ try{
     $fixture=str_replace('</head>','<!-- COMPANYCONTROL TEST FIXTURE: isolated authorized Inzet roster --></head>',$inzet);
     $must(file_put_contents($argv[2].'/inzet-planning.html',$fixture)!==false,'Cannot write Inzet browser fixture');
   }
+  $db->exec("CREATE TABLE office_calendar_versions(event_key, revision INTEGER, organizer, subject, starts_at, ends_at, context_type, context_id, visibility, people, cancelled INTEGER, recorded_at DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(event_key,revision));
+    CREATE TABLE office_account_personnel_links(operator_id INTEGER PRIMARY KEY,person_id INTEGER UNIQUE);
+    INSERT INTO office_account_personnel_links VALUES(19,701),(18,702)");
+  $agendaPath='/office-test/?agenda=2026-12-08&new=1&context=project%3A103';
+  [$status,$form]=$request($agendaPath,$inzetToken);
+  $must($status===200 && str_contains($form,'name="people[]" value="701"') && !str_contains($form,'name="people[]" value="702"'),'Agenda project participants');
+  preg_match('/name="token" value="([a-f0-9]{64})"/',$form,$match);
+  $save='/office-test/?agenda_save=1';
+  $entry=['token'=>$match[1]??'','event'=>bin2hex(random_bytes(16)),'rev'=>0,'subject'=>'Agenda HTTP proef','context'=>'project:103',
+    'start'=>'2026-12-08T09:00','end'=>'2026-12-08T11:00','people'=>[701],'visibility'=>'invited'];
+  $must($request($save,$inzetToken,'',['people'=>[702]]+$entry)[0]===422,'Unexpected participant');
+  $must($request($save,$inzetToken,'',$entry)[0]===303,'Agenda create');
+  $must(str_contains($request($agendaPath,$inzetToken)[1],'Agenda HTTP proef'),'Agenda read');
+  $must($request($save,$inzetToken,'',['rev'=>1,'subject'=>'Gewijzigde afspraak']+$entry)[0]===303,'Agenda edit');
+  $must($request($save,$inzetToken,'',['rev'=>2,'cancel'=>1]+$entry)[0]===303,'Agenda cancellation');
+  $must(!str_contains($request($agendaPath,$inzetToken)[1],'Gewijzigde afspraak'),'Cancellation visible');
   echo "Office workspace HTTP links, scope isolation, Inzet layout and source availability OK\n";
 }finally{
   proc_terminate($process);proc_close($process);

@@ -22,7 +22,12 @@ final class OfficeAgenda
 
     public static function enabled(PDO $db): bool
     {
-        if (getenv('OFFICE_BASE_PATH')!=='/office-test' || ($_SERVER['HTTP_HOST']??'')!=='office-test.brebobv.nl') return false;
+        if (getenv('OFFICE_BASE_PATH')!=='/office-test') return false;
+        if(PHP_SAPI==='cli-server' && ($_SERVER['SERVER_ADDR']??'127.0.0.1')==='127.0.0.1'
+            && ($_SERVER['REMOTE_ADDR']??'')==='127.0.0.1' && getenv('OFFICE_AGENDA_HTTP_FIXTURE')==='isolated'
+            && $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite')
+            return (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='office_calendar_versions'")->fetchColumn();
+        if(($_SERVER['HTTP_HOST']??'')!=='office-test.brebobv.nl') return false;
         return $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'
             && $db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
                 AND DATABASE()='brebo_office_test' AND table_name='office_calendar_versions'")->fetchColumn()==1;
@@ -209,7 +214,7 @@ final class OfficeAgenda
                 if((!$group&&!$v['mine']) || ($filter!==''&&$ctx!==$filter) || $v['end']<=$date || $v['start']>=$date->modify('+1 day'))continue;
                 $key=$v['event_key'];
                 if(($get['event']??'')===$key)$selected=$v;
-                $list.='<li><a href="'.$base.'&amp;event='.$key.'#appointment">'.$v['start']->format('d-m H:i').' – '.$v['end']->format('d-m H:i').' · '.$e($v['subject']).'</a> '.$e($options[$ctx]??'').'</li>';
+                $list.='<li><a href="'.$url($date,$group).'&amp;event='.$key.'#appointment">'.$v['start']->format('d-m H:i').' – '.$v['end']->format('d-m H:i').' · '.$e($v['subject']).'</a> '.$e($options[$ctx]??'').'</li>';
                 $count++;
             }
             if($full||$list!=='')$html.='<h3>'.['Ma','Di','Wo','Do','Vr','Za','Zo'][$date->format('N')-1].' '.$date->format('d-m').'</h3>'.($list?'<ul>'.$list.'</ul>':'Geen afspraken');
