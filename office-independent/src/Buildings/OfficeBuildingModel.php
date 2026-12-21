@@ -98,6 +98,45 @@ final class OfficeBuildingModel
         return $result;
     }
 
+    private static function envelopeView(mixed $raw): array
+    {
+        if (!is_array($raw)) throw new DomainException('Ongeldige bron voor de gebouwmaat.');
+        $face=$raw['face']??null;$label=$raw['source_label']??null;$w=$raw['image_width_px']??null;$h=$raw['image_height_px']??null;
+        $axis=$raw['reference_axis']??null;$known=$raw['reference_mm']??null;
+        if (!in_array($face,['front','back','left','right'],true)||!is_string($label)||trim($label)===''||strlen($label)>160
+            ||!is_int($w)||!is_int($h)||$w<40||$h<40||$w>750000||$h>750000||$w*$h>30000000
+            ||!in_array($axis,['horizontal','vertical'],true)) throw new DomainException('Ongeldige bron voor de gebouwmaat.');
+        $known=self::millimetres($known,true);
+        $points=[];
+        foreach(['reference','bounds'] as $key) {
+            $p=$raw[$key]??null;
+            if (!is_array($p)||!array_is_list($p)||count($p)!==4) throw new DomainException('Ongeldige beeldmarkering.');
+            foreach($p as $i=>$v) if (!is_int($v)||$v<0||$v>($i%2?$h:$w)) throw new DomainException('Ongeldige beeldmarkering.');
+            $points[$key]=$p;
+        }
+        [$x1,$y1,$x2,$y2]=$points['bounds'];$span=$x2-$x1;$height=$y2-$y1;
+        [$x1,$y1,$x2,$y2]=$points['reference'];$dx=abs($x2-$x1);$dy=abs($y2-$y1);
+        $length=$axis==='horizontal'?$dx:$dy;$deviation=$axis==='horizontal'?$dy:$dx;
+        if ($span<20||$height<20||$length<20||$length*10<($axis==='horizontal'?$span:$height)||$deviation>max(2,round($length*0.02)))
+            throw new DomainException('Markeer de volledige gevel en een voldoende lange rechte maatlijn.');
+        $spanMm=self::millimetres((int)round($known*$span/$length),true);
+        $heightMm=self::millimetres((int)round($known*$height/$length),true);
+        return ['evidence'=>['face'=>$face,'source_label'=>$label,'image_width_px'=>$w,'image_height_px'=>$h,'reference_axis'=>$axis,'reference_mm'=>$known]+$points,
+            'span'=>$spanMm,'height'=>$heightMm];
+    }
+
+    private static function envelopeSource(mixed $source,array $envelope): array
+    {
+        if (!is_array($source)||($source['method']??null)!=='orthogonal_image_reference') throw new DomainException('Ongeldige bron van de omhulling.');
+        $a=self::envelopeView($source['width_view']??null);$b=self::envelopeView($source['depth_view']??null);
+        if (!in_array($a['evidence']['face'],['front','back'],true)||!in_array($b['evidence']['face'],['left','right'],true))
+            throw new DomainException('Gebruik één voor- of achtergevel en één zijgevel.');
+        if (abs($a['height']-$b['height'])>max(50,round(min($a['height'],$b['height'])*0.02))) throw new DomainException('Afgeleide hoogten verschillen te veel.');
+        if ($envelope!==['width'=>$a['span'],'depth'=>$b['span'],'height'=>(int)round(($a['height']+$b['height'])/2)])
+            throw new DomainException('Gebouwmaten komen niet overeen met beeldbronnen.');
+        return ['method'=>'orthogonal_image_reference','width_view'=>$a['evidence'],'depth_view'=>$b['evidence']];
+    }
+
     public static function normalize(array $input,array $elements): array
     {
         if (($input['unit']??null)!=='mm'||!is_array($input['envelope']??null)||!is_array($input['positions']??null)||!array_is_list($input['positions'])||count($input['positions'])>500)
@@ -127,7 +166,8 @@ final class OfficeBuildingModel
             }
             $positions[]=['position'=>$p['position'],'element_id'=>$id,'element_revision'=>$rev]+$geometry+['measure'=>self::measure($p['measure']??null),'placement_source'=>$source,'source_label'=>$sourceLabel]+$reference;
         }
-        return ['unit'=>'mm','envelope'=>$envelope,'positions'=>$positions];
+        $source=array_key_exists('envelope_source',$input)?['envelope_source'=>self::envelopeSource($input['envelope_source'],$envelope)]:[];
+        return ['unit'=>'mm','envelope'=>$envelope,'positions'=>$positions]+$source;
     }
 
     public function latest(int $building,bool $lock=false): array

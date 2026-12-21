@@ -1,9 +1,25 @@
 const assert=require('node:assert/strict');
-const {normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions,facadeProjection,facadeGeometry,facadeDetection}=require('../resources/office-building-model.js');
+const {normalize,applyPosition,measurement,projection,corners,edges,traceOpening,placeInView,measureProposal,detectOpenings,detectedGeometry,addDetectedPositions,facadeProjection,facadeGeometry,facadeDetection,envelopeView,envelopeProposal,visibleInView}=require('../resources/office-building-model.js');
 const elements=new Map([[7,{revision:2}]]);
 const p={position:'K01-01',element_id:7,element_revision:2,x:0,y:0,z:500,width:1200,depth:80,height:1300,measure:null,placement_source:'manual',source_label:''};
 const model={unit:'mm',envelope:{width:10000,depth:5000,height:3000},positions:[p]};
 assert.deepEqual(normalize(model,elements),model);
+const frontEvidence={face:'front',source_label:'front.png',image_width_px:320,image_height_px:240,reference_axis:'horizontal',reference_mm:2000,reference:[20,15,80,15],bounds:[10,30,310,120]};
+const sideEvidence={face:'right',source_label:'right.png',image_width_px:320,image_height_px:240,reference_axis:'vertical',reference_mm:2000,reference:[10,40,10,120],bounds:[20,40,220,160]};
+assert.equal(envelopeView(frontEvidence).span,10000);
+assert.equal(envelopeView(sideEvidence).span,5000);
+const proposal=envelopeProposal(frontEvidence,sideEvidence);
+assert.deepEqual(proposal.envelope,model.envelope);
+assert.deepEqual(normalize({...model,envelope_source:proposal.source},elements),{...model,envelope_source:proposal.source});
+assert.deepEqual(envelopeProposal({...frontEvidence,face:'back'},{...sideEvidence,face:'left'}).envelope,model.envelope);
+for(const bad of [{reference:[20,15,80,23]},{reference:[20,15,25,15]},{bounds:[310,30,10,120]},{bounds:[10,30,321,120]},{reference_mm:0},{image_width_px:1000000},{source_label:''},{reference_axis:'diagonal'},{bounds:[10,30,310,121.5]},{reference_mm:10000000}])assert.throws(()=>envelopeView({...frontEvidence,...bad}));
+assert.throws(()=>envelopeProposal(frontEvidence,{...sideEvidence,face:'front'}));
+assert.throws(()=>envelopeProposal(frontEvidence,{...sideEvidence,bounds:[20,40,220,170]}));
+assert.equal(envelopeProposal(frontEvidence,{...sideEvidence,bounds:[20,40,220,162]}).envelope.height,3025);
+assert.throws(()=>normalize({...model,envelope:{...model.envelope,width:10001},envelope_source:proposal.source},elements));
+assert.throws(()=>normalize({...model,envelope_source:null},elements));
+assert.deepEqual(normalize({unit:'mm',envelope:proposal.envelope,positions:[],envelope_source:proposal.source},elements).envelope,model.envelope);
+
 for (const bad of [{element_id:0,element_revision:undefined},{element_id:8,element_revision:undefined},{element_id:8},{element_revision:undefined},{element_revision:1},{height:3000},{x:-1},{width:0},{y:.5}])assert.throws(()=>normalize({...model,positions:[{...p,...bad}]},elements));
 assert.throws(()=>normalize({...model,positions:[p,{...p,position:'k01-01'}]},elements));
 const m=['width','height'].map(k=>({key:'opening.'+k+'.middle',provenance:'measured',method:'manual_tape',value:{value:1234.5,unit:'mm'},confidence:.8,uncertaintyMm:3}));
@@ -28,7 +44,7 @@ assert.throws(()=>normalize(model,new Map([[7,{revision:undefined}]])));
 // Graphic placement uses the same fixed-view projection at every zoom.
 const env=model.envelope, center=[env.width/2,env.depth/2,env.height/2], w=960,h=600;
 const measured={...p,x:2500,y:1500,z:1000,measure:m,source_label:'Meetstaat 1'};
-const views={front:[0,0,'y'],side:[Math.PI/2,0,'x'],top:[0,Math.PI/2,'z']};
+const views={front:[0,0,'y'],back:[Math.PI,0,'y'],right:[-Math.PI/2,0,'x'],left:[Math.PI/2,0,'x'],side:[Math.PI/2,0,'x'],top:[0,Math.PI/2,'z']};
 for(const [view,[yaw,pitch,hidden]] of Object.entries(views)){
   for(const s of [.025,.05,.1]){
     const target={...measured,x:3100,y:2200,z:900,[hidden]:measured[hidden]};
@@ -50,6 +66,23 @@ assert.throws(()=>placeInView(measured,env,'front',[480,300],0,w,h));
 assert.throws(()=>placeInView(measured,env,'front',[Infinity,300],.05,w,h));
 assert.deepEqual(placeInView(measured,env,'front',projection([measured.width/2,0,measured.height/2],center,0,0,.05,w,h),.05,w,h),{...measured,x:0,z:0});
 assert.equal(measured.x,2500);
+// Exterior views use contact with the actual outer plane, not a projected
+// silhouette of every position nor potentially stale source metadata.
+const exteriorPositions=[
+  {...p,position:'FRONT',x:2000,y:0,z:500},
+  {...p,position:'BACK',x:3000,y:env.depth-p.depth,z:500},
+  {...p,position:'LEFT',x:0,y:2000,z:500},
+  {...p,position:'RIGHT',x:env.width-p.width,y:2000,z:500},
+  {...p,position:'ROOF',x:2000,y:2000,z:env.height-p.height},
+  {...p,position:'INSIDE',x:2000,y:2000,z:500,source_face:'front',source_label:'Oude bron'},
+];
+for(const [view,code] of Object.entries({front:'FRONT',back:'BACK',left:'LEFT',right:'RIGHT',top:'ROOF',side:'LEFT'}))
+  assert.deepEqual(exteriorPositions.filter(q=>visibleInView(q,env,view)).map(q=>q.position),[code]);
+assert.equal(exteriorPositions.filter(q=>visibleInView(q,env,'iso')).length,6);
+assert.equal(exteriorPositions.filter(q=>visibleInView(q,env,'free')).length,6);
+assert.equal(visibleInView({...p,x:0,y:0},env,'front'),true);
+assert.equal(visibleInView({...p,x:0,y:0},env,'left'),true);
+
 const apiObservations=m.map(({uncertaintyMm,...obs})=>({...obs,uncertainty_mm:uncertaintyMm}));
 assert.deepEqual(measureProposal({observations:apiObservations}),m);
 assert.deepEqual(measureProposal(m),m);
@@ -176,18 +209,18 @@ const node=()=>{
     append(...children){this.children.push(...children);},
     replaceChildren(){this.children=[];}};
 };
-async function interactionTest(manage){
-  const names=['model-canvas','model-notice','position-list','save-button','position','element','source-label','measure','measure-status','envelope-apply','position-apply','position-new','place-graphic','measure-apply','measure-clear','measure-file','model-export','model-import','reference-file','reference-image','reference-face','trace-status','trace-calibrate','trace-opening','model-save','model-json','detect-openings','detection-panel','detection-preview','detection-list','detection-element','detection-prefix','detection-depth','detection-label','detection-apply','detection-status'];
+async function interactionTest(manage,surface=false){
+  const names=['model-canvas','model-notice','position-list','save-button','position','element','source-label','measure','measure-status','envelope-apply','position-apply','position-new','place-graphic','measure-apply','measure-clear','measure-file','model-export','model-import','reference-file','reference-image','reference-face','trace-status','trace-calibrate','trace-opening','model-save','model-json','detect-openings','detection-panel','detection-preview','detection-list','detection-element','detection-prefix','detection-depth','detection-label','detection-apply','detection-status','envelope-source-summary','envelope-view-status','envelope-proposal-status','envelope-reference-axis','envelope-reference-mm','envelope-capture','envelope-proposal-apply','envelope-proposal-clear','view-status'];
   const fields=Object.fromEntries(names.map(k=>[k,node()]));
   const geometryFields=Object.fromEntries(['x','y','z','width','depth','height'].map(k=>[k,node()]));
   const envelopeFields=Object.fromEntries(['width','depth','height'].map(k=>[k,node()]));
-  const buttons=Object.fromEntries(['iso','front','side','top'].map(k=>[k,Object.assign(node(),{dataset:{view:k}})]));
-  const canvas=fields['model-canvas'];
-  Object.assign(canvas,{width:960,height:600,setPointerCapture(){},getBoundingClientRect:()=>({left:10,top:20,width:480,height:300}),
-    getContext:()=>Object.fromEntries(['clearRect','fillText','beginPath','moveTo','lineTo','stroke'].map(k=>[k,()=>{}]))});
+  const buttons=Object.fromEntries(['iso','front','right','back','left','side','top'].map(k=>[k,Object.assign(node(),{dataset:{view:k}})]));
+  const canvas=fields['model-canvas'],drawCalls=[];
+  const context=Object.fromEntries(['clearRect','fillText','fillRect','strokeRect','beginPath','moveTo','lineTo','stroke'].map(k=>[k,(...args)=>{if(k==='clearRect')drawCalls.length=0;drawCalls.push([k,...args]);}]));
+  Object.assign(canvas,{width:960,height:600,setPointerCapture(){},getBoundingClientRect:()=>({left:10,top:20,width:480,height:300}),getContext:()=>context});
   Object.assign(fields['reference-image'],{hidden:false,complete:true,naturalWidth:iw,naturalHeight:ih,getBoundingClientRect:()=>({left:0,top:0,width:iw,height:ih})});
   Object.assign(fields['detection-preview'],{width:iw,height:ih,getContext:()=>({...Object.fromEntries(['drawImage','strokeRect','fillRect','fillText'].map(k=>[k,()=>{}])),getImageData:()=>({data:picture()})})});
-  const root={dataset:{model:JSON.stringify({...model,positions:[measured]}),elements:JSON.stringify([{id:7,revision:2,code:'K01'}]),manage:manage?'1':'0'},
+  const root={dataset:{model:JSON.stringify({...model,positions:surface?exteriorPositions:[measured]}),elements:JSON.stringify([{id:7,revision:2,code:'K01'}]),manage:manage?'1':'0'},
     querySelector(selector){
       const field=selector.match(/^\[data-(geometry|envelope)="([^"]+)"\]$/);
       if(field)return (field[1]==='geometry'?geometryFields:envelopeFields)[field[2]];
@@ -203,7 +236,35 @@ async function interactionTest(manage){
     }};
   fields['reference-face'].value='front';
   class LocalReader{readAsDataURL(){this.result='data:image/png;base64,fixture';this.onload();}}
-  vm.runInNewContext(source,{document:{querySelector:()=>root,createElement:node,createTextNode:text=>text},getComputedStyle:()=>({color:'#fff'}),TextEncoder,FileReader:LocalReader});
+  vm.runInNewContext(source,{document:{querySelector:()=>root,createElement:node,createTextNode:text=>text},getComputedStyle:()=>({color:'#fff',getPropertyValue:()=> '#e7e7e7'}),TextEncoder,FileReader:LocalReader});
+  if(surface){
+    const labels=()=>drawCalls.filter(c=>c[0]==='fillText').map(c=>c[1]);
+    assert.deepEqual(labels(),exteriorPositions.map(p=>p.position));
+    assert.equal(drawCalls.filter(c=>c[0]==='fillRect').length,0);
+    for(const [view,code] of Object.entries({front:'FRONT',back:'BACK',right:'RIGHT',left:'LEFT',top:'ROOF'})){
+      await buttons[view].dispatch('click');
+      assert.deepEqual(labels(),[code]);
+      assert.equal(drawCalls.filter(c=>c[0]==='fillRect').length,1);
+      assert.equal(drawCalls.filter(c=>c[0]==='strokeRect').length,2);
+      assert.equal(drawCalls.filter(c=>c[0]==='lineTo').length,0);
+      assert.equal(buttons[view].attrs['aria-pressed'],'true');
+      assert.match(fields['view-status'].textContent,/1 van 6 posities/);
+      assert.equal(fields['position-list'].children.length,6);
+    }
+    await canvas.dispatch('pointerdown',{isPrimary:true,button:0,pointerId:1,clientX:150,clientY:160});
+    await canvas.dispatch('pointermove',{pointerId:1,clientX:200,clientY:190});
+    await canvas.dispatch('pointerup',{pointerId:1,clientX:200,clientY:190});
+    assert.deepEqual(labels(),exteriorPositions.map(p=>p.position));
+    assert.equal(drawCalls.filter(c=>c[0]==='fillRect').length,0);
+    assert.equal(fields['view-status'].textContent,'');
+    await buttons.front.dispatch('click');
+    await fields['position-list'].children[5].children[0].dispatch('click'); // selecting interior is not an x-ray override
+    assert.deepEqual(labels(),['FRONT']);
+    await buttons.iso.dispatch('click');
+    assert.deepEqual(labels(),exteriorPositions.map(p=>p.position));
+    assert.equal(fields['position-list'].children.length,6);
+    return;
+  }
   const original=fields['position-list'].children[0].children[1];
   assert.match(original,/XYZ 2500 \/ 1500 \/ 1000/);
   const event=(x,y)=>({isPrimary:true,button:0,pointerId:1,clientX:x,clientY:y});
@@ -227,6 +288,7 @@ async function interactionTest(manage){
   await canvas.dispatch('pointerdown',click);
   await canvas.dispatch('pointerup',click);
   assert.match(fields['position-list'].children[0].children[1],/XYZ 3100 \/ 1500 \/ 900 · Measure-concept/);
+  assert.match(fields['model-notice'].textContent,/achter het gekozen buitenvlak/);
   let prevented=false;
   await fields['model-save'].dispatch('submit',{preventDefault(){prevented=true;}});
   assert.equal(prevented,false);
@@ -323,6 +385,45 @@ async function interactionTest(manage){
   assert.equal(manualTrace.placement_source,'drawing_trace');
   assert.deepEqual(Object.fromEntries(Object.keys(expectedFaces.left).map(k=>[k,manualTrace[k]])),expectedFaces.left);
   assert.equal(prevented,false);
+  const oldSnapshot=JSON.parse(fields['model-json'].value);
+  const mark=async evidence=>{
+    fields['reference-face'].value=evidence.face;await fields['reference-face'].dispatch('change');
+    fields['reference-file'].files=[{name:evidence.source_label,type:'image/png',size:100}];await fields['reference-file'].dispatch('change');
+    fields['envelope-reference-axis'].value=evidence.reference_axis;fields['envelope-reference-mm'].value=evidence.reference_mm;
+    await fields['envelope-capture'].dispatch('click');
+    const points=[...evidence.reference,...evidence.bounds];
+    for(let i=0;i<points.length;i+=2)await fields['reference-image'].dispatch('click',{clientX:points[i],clientY:points[i+1]});
+  };
+  await mark(frontEvidence);
+  assert.equal(fields['envelope-proposal-apply'].disabled,true);
+  await mark({...sideEvidence,bounds:[20,40,220,170]});
+  assert.equal(fields['envelope-proposal-apply'].disabled,true);
+  assert.match(fields['envelope-proposal-status'].textContent,/hoogten verschillen/);
+  await mark({...sideEvidence,bounds:[20,40,210,160]});
+  assert.equal(fields['envelope-proposal-apply'].disabled,false);
+  await fields['envelope-proposal-apply'].dispatch('click');
+  assert.match(fields['model-notice'].textContent,/bestaande posities/);
+  await mark(sideEvidence);
+  assert.match(fields['envelope-proposal-status'].textContent,/10000 × 5000 × 3000/);
+  await fields['model-save'].dispatch('submit',{preventDefault(){prevented=true;}});
+  assert.deepEqual(JSON.parse(fields['model-json'].value),oldSnapshot); // not yet applied
+  await fields['envelope-proposal-apply'].dispatch('click');
+  await fields['model-save'].dispatch('submit',{preventDefault(){prevented=true;}});
+  assert.deepEqual(JSON.parse(fields['model-json'].value),{...oldSnapshot,envelope_source:proposal.source});
+  assert.match(fields['envelope-source-summary'].textContent,/front.png.*right.png/);
+  assert.equal(fields['envelope-proposal-apply'].disabled,true);
+  // A changed source input cancels a partial mark. Manual changed dimensions invalidate the evidence.
+  await fields['envelope-capture'].dispatch('click');
+  await fields['reference-image'].dispatch('click',{clientX:10,clientY:40});
+  fields['envelope-reference-mm'].value=3000;
+  await fields['envelope-reference-mm'].dispatch('input');
+  assert.match(fields['envelope-view-status'].textContent,/geannuleerd/);
+  envelopeFields.width.value=11000;
+  await fields['envelope-apply'].dispatch('click');
+  await fields['model-save'].dispatch('submit',{preventDefault(){prevented=true;}});
+  assert.equal(JSON.parse(fields['model-json'].value).envelope_source,undefined);
+  assert.deepEqual(JSON.parse(fields['model-json'].value).positions,oldSnapshot.positions);
+  assert.equal(prevented,false);
 }
-Promise.all([interactionTest(true),interactionTest(false)]).then(()=>console.log('BUILDING_MODEL_INTERACTION=PASS')).catch(err=>{console.error(err);process.exitCode=1;});
+Promise.all([interactionTest(true),interactionTest(false),interactionTest(false,true),interactionTest(true,true)]).then(()=>console.log('BUILDING_MODEL_INTERACTION=PASS')).catch(err=>{console.error(err);process.exitCode=1;});
 console.log('BUILDING_MODEL_JS=PASS');
