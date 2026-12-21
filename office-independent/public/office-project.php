@@ -2672,7 +2672,7 @@ if ($simpleWorkspace && $activeTab==='overzicht') {
   if ($onsiteReportsAvailable) {
     try {
       $communicationRows=\Brebo\Office\Inzet\OnSiteProjectReportRuntime::reports($db)->overviewForManager((int)$operator->operatorId,(int)$projectId);
-      $communicationKinds=['progress'=>'Voortgang','question'=>'Vraag','defect'=>'Gebrek','safety'=>'Veiligheid','material_request'=>'Materiaalaanvraag','ready'=>'Gereedmelding'];
+      $communicationKinds=['progress'=>'Projectmelding','question'=>'Vraag','defect'=>'Gebrek','safety'=>'Veiligheid','material_request'=>'Materiaalaanvraag','ready'=>'Gereedmelding'];
       if ($communicationRows===[]) $communicationHtml.='<p>Geen meldingen te beoordelen.</p>';
       else {
         $communicationHtml.='<ul>';
