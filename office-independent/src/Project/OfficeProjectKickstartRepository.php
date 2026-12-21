@@ -263,8 +263,8 @@ final class OfficeProjectKickstartRepository
         if ($projectId < 1 || $scopeId < 0 || !in_array($scopeType, ['project','building','zone','phase'], true)) {
             throw new DomainException('Invalid start scope');
         }
-        // A status flag alone is insufficient: require both independent
-        // approvals on the currently released dossier revision.
+        // A status flag alone is insufficient: verify approval evidence on
+        // the current revision according to the trusted server-side mode.
         $q = $this->db->prepare("SELECT id, revision, project_leader_user_id, items_json, critical_open_points FROM office_project_start_dossiers WHERE project_id = ? AND scope_type = ? AND scope_id = ? AND status = 'released' LIMIT 1");
         $q->execute([$projectId,$scopeType,$scopeId]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
@@ -283,12 +283,16 @@ final class OfficeProjectKickstartRepository
             if ($approval['decision'] === 'approved_first') $first = (int)$approval['actor_user_id'];
             if ($approval['decision'] === 'approved_second') $second = (int)$approval['actor_user_id'];
         }
-        if (!$first || !$second || $first === $second || $first !== (int)$row['project_leader_user_id']) {
+        if (!$first || $first !== (int)$row['project_leader_user_id']) {
+            throw new DomainException('Execution blocked: first approval missing');
+        }
+        if ($this->approvalMode === 'four_eyes' && (!$second || $first === $second)) {
             throw new DomainException('Execution blocked: independent approvals missing');
         }
-        // Both approvers must remain active project managers at execution time.
+        // Required approvers must remain active project managers at execution time.
         $access = $this->db->prepare("SELECT 1 FROM office_project_memberships m JOIN office_operator_accounts a ON a.id = m.operator_id WHERE m.project_id = ? AND m.operator_id = ? AND m.permission = 'manage' AND a.active = 1 LIMIT 1");
-        foreach ([$first, $second] as $approverId) {
+        $requiredApprovers = $this->approvalMode === 'single' ? [$first] : [$first, $second];
+        foreach ($requiredApprovers as $approverId) {
             $access->execute([$projectId, (string)$approverId]);
             if (!$access->fetchColumn()) {
                 throw new DomainException('Execution blocked: approver no longer authorized');
