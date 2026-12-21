@@ -502,3 +502,5 @@ html[data-office-theme=night] .office-project-page .project-workspace-tile[aria-
 .office-project-page .project-dashboard-details .project-chart-panel{margin-bottom:12px}
 
 .office-portfolio-page .overall-actual-marker{stroke:var(--office-ink,#14243c);stroke-width:2;vector-effect:non-scaling-stroke;pointer-events:none}
+
+.office-portfolio-page .overall-preview{--overall-status:#3087d4}
