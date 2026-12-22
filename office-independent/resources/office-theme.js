@@ -460,7 +460,7 @@
       return a;
     }
     function slot(day,m){
-      const url=new URL(day.dataset.new);
+      const url=new URL(day.dataset.new,document.baseURI);
       url.searchParams.set('hour',String(Math.floor(m/60)));
       url.searchParams.set('half',String(m%60===30?1:0));
       const a=el('a','cal-slot','+');
