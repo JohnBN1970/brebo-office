@@ -1,0 +1,10 @@
+[Unit]
+Description=Office-test single invoice worker socket
+[Socket]
+ListenStream=/run/brebo-office-test-moneybird-source.sock
+SocketUser=brebo-deploy
+SocketMode=0600
+Accept=yes
+MaxConnections=1
+[Install]
+WantedBy=sockets.target
