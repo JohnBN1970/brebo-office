@@ -16,6 +16,10 @@ on:
         required: false
         default: false
         type: boolean
+      configure_cc_2752_01:
+        description: "With isolated round-trip publication, open the CC-2752-01 source for one hour"
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -1055,3 +1059,29 @@ jobs:
           done
           echo ROUNDTRIP_CLOSED_DENIAL=PASS
           echo "No provider credentials, source or activation window provisioned by this job."
+
+      - name: Configure isolated Worker for CC-2752-01
+        if: inputs.configure_cc_2752_01 == true
+        shell: bash
+        env:
+          VERIFIED_DOWNLOAD_HOST: ${{ vars.MONEYBIRD_DOCUMENT_DOWNLOAD_HOST }}
+          MB_ADMIN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ADMINISTRATION_ID }}
+          MB_TOKEN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ACCESS_TOKEN }}
+          CC_SECRET: ${{ secrets.BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET }}
+        run: |
+          set -euo pipefail
+          [[ "$MB_ADMIN" =~ ^[0-9]{1,32}$ && -n "$MB_TOKEN" && ${#CC_SECRET} -ge 24 ]]
+          [[ "$VERIFIED_DOWNLOAD_HOST" =~ ^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$ ]] || { echo "::error::Verified Moneybird download hostname required"; exit 2; }
+          config=wrangler.moneybird-roundtrip-acceptance.jsonc
+          printf '%s' "$MB_TOKEN" | npx --no-install wrangler secret put MONEYBIRD_ACCESS_TOKEN --config "$config"
+          printf '%s' "$CC_SECRET" | npx --no-install wrangler secret put BREBO_SHARED_SECRET --config "$config"
+          from=$(date -u +%FT%TZ)
+          until=$(date -u -d '+1 hour' +%FT%TZ)
+          npx --no-install wrangler deploy --config "$config" \
+            --var "MONEYBIRD_ADMINISTRATION_ID:$MB_ADMIN" \
+            --var "ROUNDTRIP_ACCEPTANCE_ADMINISTRATION_ID:$MB_ADMIN" \
+            --var "ROUNDTRIP_ACCEPTANCE_SOURCE_SHA256:ff48f4e6e8a65d55c325bd04391fe6590bebc109787d2ec634373304aa70c8ad" \
+            --var "MONEYBIRD_DOCUMENT_DOWNLOAD_HOST:$VERIFIED_DOWNLOAD_HOST" \
+            --var "ROUNDTRIP_ACCEPTANCE_FROM:$from" --var "ROUNDTRIP_ACCEPTANCE_UNTIL:$until" \
+            --var ROUNDTRIP_ACCEPTANCE_ENABLED:enabled --var MONEYBIRD_DOCUMENT_INTAKE_ENABLED:enabled \
+            --var MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED:enabled --var MONEYBIRD_DOCUMENT_RESULT_ENABLED:enabled
