@@ -202,9 +202,9 @@ final class OfficeIssuedQuotationPdf
                     'adjustable'=>'Verrekenbaar: ',
                     default=>'',
                 };
-                $text=$prefix.$entry['quantity'].' x '.$entry['description'];
+                $text=$prefix.OfficeCalculationQuotationDraft::displayQuantity($entry['quantity']).' x '.$entry['description'];
                 if ($type==='adjustable' && bccomp($entry['quantity'],$entry['contract_quantity'],4)!==0)
-                    $text.=' (contracthoeveelheid '.$entry['contract_quantity'].')';
+                    $text.=' (contracthoeveelheid '.OfficeCalculationQuotationDraft::displayQuantity($entry['contract_quantity']).')';
                 if (isset($entry['vat_percent'])) $text.=' · btw '.str_replace('.',',',$entry['vat_percent']).'%';
                 $line($text);
             }
