@@ -1064,12 +1064,14 @@ jobs:
         if: inputs.configure_cc_2752_01 == true
         shell: bash
         env:
+          VERIFIED_DOWNLOAD_HOST: ${{ vars.MONEYBIRD_DOCUMENT_DOWNLOAD_HOST }}
           MB_ADMIN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ADMINISTRATION_ID }}
           MB_TOKEN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ACCESS_TOKEN }}
           CC_SECRET: ${{ secrets.BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET }}
         run: |
           set -euo pipefail
           [[ "$MB_ADMIN" =~ ^[0-9]{1,32}$ && -n "$MB_TOKEN" && ${#CC_SECRET} -ge 24 ]]
+          [[ "$VERIFIED_DOWNLOAD_HOST" =~ ^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$ ]] || { echo "::error::Verified Moneybird download hostname required"; exit 2; }
           config=wrangler.moneybird-roundtrip-acceptance.jsonc
           printf '%s' "$MB_TOKEN" | npx --no-install wrangler secret put MONEYBIRD_ACCESS_TOKEN --config "$config"
           printf '%s' "$CC_SECRET" | npx --no-install wrangler secret put BREBO_SHARED_SECRET --config "$config"
@@ -1078,7 +1080,8 @@ jobs:
           npx --no-install wrangler deploy --config "$config" \
             --var "MONEYBIRD_ADMINISTRATION_ID:$MB_ADMIN" \
             --var "ROUNDTRIP_ACCEPTANCE_ADMINISTRATION_ID:$MB_ADMIN" \
-            --var "ROUNDTRIP_ACCEPTANCE_SOURCE_SHA256:ed2659c84124d702b68fe2ea286e64d5f8e2ff32d94253f1cd0ea5962e58cf98" \
+            --var "ROUNDTRIP_ACCEPTANCE_SOURCE_SHA256:ff48f4e6e8a65d55c325bd04391fe6590bebc109787d2ec634373304aa70c8ad" \
+            --var "MONEYBIRD_DOCUMENT_DOWNLOAD_HOST:$VERIFIED_DOWNLOAD_HOST" \
             --var "ROUNDTRIP_ACCEPTANCE_FROM:$from" --var "ROUNDTRIP_ACCEPTANCE_UNTIL:$until" \
             --var ROUNDTRIP_ACCEPTANCE_ENABLED:enabled --var MONEYBIRD_DOCUMENT_INTAKE_ENABLED:enabled \
             --var MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED:enabled --var MONEYBIRD_DOCUMENT_RESULT_ENABLED:enabled
