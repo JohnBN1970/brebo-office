@@ -70,12 +70,13 @@ final class OfficeInzetCalendar
         $holiday=self::holidays((int)$day->format('Y'))[$day->format('Y-m-d')]??['codes'=>[],'labels'=>[]];
         $weekend=(int)$day->format('N')>=6;
         $closed=$closedCodes===null?null:($weekend || array_intersect($holiday['codes'],$closedCodes)!==[]);
-        $pieces=[];$labels=[];
+        $reserved=[];$pieces=[];$labels=[];
         foreach ($periods as $period) {
             $label=self::absenceLabel((string)($period['availability_kind']??''));
             if ($label===null) continue;
             $a=self::timestamp((string)$period['starts_at']); $b=self::timestamp((string)$period['ends_at']);
             if ($a>=$b || $a>=$end || $b<=$start) continue;
+            if (($period['availability_kind']??'')==='appointment')$reserved[]=[max($a,$start),min($b,$end)];
             $pieces[]=[max($a,$start),min($b,$end)];$labels[$label]=true;
         }
         usort($pieces,static fn($a,$b)=>$a[0]<=>$b[0]);
@@ -85,12 +86,19 @@ final class OfficeInzetCalendar
             $covered=max($covered,$b);
         }
         $full=$covered>=$end;
-        return ['capacity'=>$closed===null?null:($closed||$full?0:480),'closed'=>$closed,'full_absence'=>$full,
+        sort($reserved);
+        $until=$start;$seconds=0;
+        foreach($reserved as [$a,$b]){
+            $seconds+=max(0,$b-max($a,$until));
+            $until=max($until,$b);
+        }
+        return ['capacity'=>$closed===null?null:($closed||$full?0:max(0,480-(int)ceil($seconds/60))),'closed'=>$closed,'full_absence'=>$full,
             'holiday'=>implode(' / ',$holiday['labels']),'absence'=>implode(' / ',array_keys($labels)),'weekend'=>$weekend];
     }
     public static function absenceLabel(string $kind): ?string
     {
         return match(strtolower(trim($kind))) {
+            'appointment'=>'Afspraak',
             'leave','vacation','verlof','vakantie'=>'Vakantie / verlof',
             'unavailable','niet beschikbaar','holiday'=>'Niet beschikbaar',
             default=>null,

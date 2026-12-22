@@ -349,6 +349,22 @@
         detail.textContent = item.title+' · '+dateFormat.format(new Date(item.received_at));
         li.append(a,detail); fragment.append(li);
       }
+      if (Array.isArray(data.agenda) && data.agenda.length) {
+        const group = document.createElement('details'), heading = document.createElement('summary');
+        const row = document.createElement('li');
+        heading.textContent = 'Afspraken komende 24 uur ('+data.agenda.length+')';
+        group.append(heading);
+        for (const appointment of data.agenda) {
+          const link = document.createElement('a');
+          link.href = '/office-test/?agenda='+encodeURIComponent(appointment.day)+'&event='+encodeURIComponent(appointment.key)+'#appointment';
+          link.textContent = appointment.text;
+          group.append(link,document.createElement('br'));
+        }
+        row.append(group); fragment.prepend(row);
+        badge.hidden = false;
+        badge.textContent = String(data.pending + data.agenda.length);
+        summary.setAttribute('aria-label','Meldingen en afspraken: '+badge.textContent);
+      }
       list.replaceChildren(fragment);
       if (fresh && !bell.open) ring();
     };

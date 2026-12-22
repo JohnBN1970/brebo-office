@@ -145,6 +145,15 @@ final class OfficeInzetWeekSnapshot
                 return $result;
             });
         }
+        if($data['team'] && is_array($data['availability']) && getenv('OFFICE_BASE_PATH')==='/office-test'){
+            try{
+                require_once __DIR__.'/../Dashboard/OfficeAgenda.php';
+                \Brebo\Office\Dashboard\OfficeAgenda::reserve($db,$monday,$data['team'],$data['availability']);
+            }catch(\Throwable $error){
+                $data['availability']=null;
+                $data['warnings'][]='Agenda niet beschikbaar. Capaciteit onbekend.';
+            }
+        }
         return $data;
     }
 
