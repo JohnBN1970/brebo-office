@@ -29,7 +29,7 @@ $id=static function(mixed $v): int {
     return (int)$v;
 };
 $h=static fn(mixed $v):string=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
-$kinds=['progress'=>'Voortgang','question'=>'Vraag','defect'=>'Gebrek','safety'=>'Veiligheid',
+$kinds=['review'=>'Te beoordelen','progress'=>'Voortgang','question'=>'Vraag','defect'=>'Gebrek','safety'=>'Veiligheid',
     'material_request'=>'Materiaalaanvraag','ready'=>'Gereedmelding'];
 try{
     $db=Runtime::connect();
@@ -184,7 +184,7 @@ try{
     echo '<p class="project-muted" role="status">'.$h($languageNotice).'</p>';
     if($rows===[])echo '<p>Geen meldingen ontvangen.</p>';
     foreach($rows as $row){
-        echo '<article class="project-panel" id="melding-'.$h($row['event_id']).'"><h2>'.$h($kinds[$row['kind']]??$row['kind']).' · '.$h($row['display_name']).'</h2>';
+        echo '<article class="project-panel" id="melding-'.$h($row['event_id']).'"><h2>'.$h(implode(' · ',array_map(static fn($category)=>$kinds[$category]??$category,$row['categories']))).' · '.$h($row['display_name']).'</h2>';
         echo '<p class="project-muted">'.$h($row['received_at']).' UTC · '.$h($row['source_language']??'Taal onbekend').' · '.$h($row['package_code']??'Algemeen project');
         if($row['release_revision']!==null)echo ' · revisie '.$h($row['release_revision']);
         echo '</p><p><strong>Originele tekst</strong></p><p>'.(trim($row['original_text'])===''?'Geen tekst meegestuurd.':nl2br($h($row['original_text']),false)).'</p>';

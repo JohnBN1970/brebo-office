@@ -245,6 +245,33 @@ final class OnSiteProjectReports
             ORDER BY r.received_at DESC,r.event_id DESC LIMIT 6',[$project])->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    /** Categories refer to the same event, including after a voice translation arrives. */
+    public static function categories(array $row): array {
+        $parts = [$row['original_text']];
+        foreach ($row['automatic_language'] ?? [] as $projection) {
+            if ($projection['status'] === 'translated') {
+                $parts[] = $projection['translated_text'] ?? '';
+                $parts[] = $projection['transcript'] ?? '';
+            }
+        }
+        $message = implode("\n", $parts);
+        $patterns = [
+            'progress' => '/\b(geplaatst|gemonteerd|geschilderd|aangebracht|gestart)\b/iu',
+            'question' => '/\?|\b(hoeveel|wanneer|mogen we|kunnen we)\b/iu',
+            'defect' => '/\b(gebarsten|gebroken|beschadigd|kapot|lekkage|defect)\b/iu',
+            'safety' => '/\b(onveilig|gevaarlijk|valgevaar|steigerleuning|veiligheidsmelding)\b/iu',
+            'material_request' => '/\b(nodig|bijbestellen|nabestellen|materiaaltekort)\b/iu',
+            'ready' => '/\b(afgerond|opgeleverd|gereed|klaar)\b/iu',
+        ];
+        $categories = $row['kind'] === 'progress' ? [] : [$row['kind']];
+        foreach ($patterns as $category => $pattern) {
+            if (preg_match($pattern, $message) && !in_array($category, $categories, true)) {
+                $categories[] = $category;
+            }
+        }
+        return $categories ?: ['review'];
+    }
+
     public function forManager(int $operator,int $project): array {
         $this->requireManager($operator,$project);
         $rows=$this->execute('SELECT r.event_id,r.kind,r.original_text,r.source_language,r.material_request_json,r.received_at,
@@ -265,6 +292,7 @@ final class OnSiteProjectReports
                 require_once __DIR__.'/OnSiteAutomaticLanguage.php';
                 $row['automatic_language']=(new OnSiteAutomaticLanguage($this->db))->forReport($row['event_id']);
             }catch(\Throwable){$row['automatic_language']=[];}
+            $row['categories']=self::categories($row);
         }
         unset($row);return $rows;
     }
