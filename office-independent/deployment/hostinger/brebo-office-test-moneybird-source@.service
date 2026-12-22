@@ -1,0 +1,11 @@
+[Unit]
+Description=Office-test single invoice worker
+[Service]
+User=brebo-office-test
+EnvironmentFile=/etc/brebo/office-test-finance-worker.env
+ExecStart=/usr/bin/php /srv/brebo/office-test/current/bin/office-finance-source-session.php
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+RuntimeMaxSec=180
