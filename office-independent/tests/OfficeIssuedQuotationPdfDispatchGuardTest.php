@@ -46,7 +46,7 @@ $native=['document_number'=>'O-000123-01','quotation_version'=>2,'deal_id'=>7,
 $rendered=$render->invoke(null,$native);
 if (!str_starts_with($rendered,'%PDF-')
     || !str_contains($rendered,'O-000123-01')
-    || !str_contains($rendered,'1.2345')
+    || !str_contains($rendered,'1,2345')
     || !str_contains($rendered,'HR++ beglazing')) {
     throw new RuntimeException('Native Calc quotation did not render as issued customer PDF');
 }
