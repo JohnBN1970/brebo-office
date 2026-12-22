@@ -67,6 +67,9 @@ check($service->save(1,10,0,$json($model))===1,'first_save');
 check($service->latest(10)===['revision'=>1,'model'=>$model],'save_read_roundtrip');
 reject(fn()=>$service->save(1,10,0,$json($model)),'stale_model_revision');
 $updated=$model;$updated['positions'][1]['x']=2500;
+$updated['positions'][]=array_replace($positions[1],['position'=>'K01-RECHTS','x'=>9850,'y'=>500,'width'=>150,'depth'=>1200,'source_label'=>'FICTIEVE RECHTERGEVEL','source_face'=>'right']);
+$invalidFace=$updated;$invalidFace['positions'][2]['source_face']='top';
+reject(fn()=>$service->save(1,10,1,$json($invalidFace)),'invalid_source_face');
 check($service->save(1,10,1,$json($updated))===2,'second_revision');
 check($service->latest(10)===['revision'=>2,'model'=>$updated],'latest_revision');
 check((int)$db->query('SELECT COUNT(*) FROM office_building_model_revisions WHERE building_id=10')->fetchColumn()===2,'history_count');
@@ -84,5 +87,5 @@ check($service->latest(10)['revision']===3&&$service->latest(20)['revision']===0
 $render=OfficeBuildingModelView::render(10,$service->latest(10),$service->elements(10),false,true,'');
 check(str_contains($render,'data-manage="0"')&&!str_contains($render,'data-model-save')&&!str_contains($render,'data-detect-openings'),'reader_view');
 $render=OfficeBuildingModelView::render(10,$service->latest(10),$service->elements(10),true,true,str_repeat('a',64));
-check(str_contains($render,'data-model-save')&&str_contains($render,'data-detect-openings')&&str_contains($render,'Kozijn &amp; deur'),'manager_view_html');
+check(str_contains($render,'data-model-save')&&str_contains($render,'data-detect-openings')&&str_contains($render,'data-reference-face')&&str_contains($render,'value="right"')&&str_contains($render,'Kozijn &amp; deur'),'manager_view_html');
 echo "BUILDING_MODEL_MARIADB=PASS\n";

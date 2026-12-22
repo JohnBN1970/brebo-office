@@ -134,8 +134,38 @@ final class OfficeProjectPortfolioGantt {
     ];
   }
 
+  /** Spread each confirmed WBS budget across its actual interval, clipping at local ISO weeks. */
+  private static function weeklyDemand(array $project, \DateTimeImmutable $from, int $weeks, bool $draftOnly=false): ?array {
+    if (($project['planning_source'] ?? '') !== 'wbs' || empty($project['plan_items'])) return null;
+    $totals = array_fill(0, $weeks, 0.0);
+    $bounds = [];
+    for ($i=0; $i<=$weeks; ++$i) $bounds[] = $from->modify('+'.$i.' weeks')->getTimestamp();
+    $known = false;
+    foreach ($project['plan_items'] as $item) {
+      if (($item['status'] ?? '') === 'cancelled') continue;
+      if (!in_array($item['status'] ?? '', $draftOnly ? ['draft'] : ['planned','ready','in_progress','done'], true)) return null;
+      $minutes = filter_var($item['planned_minutes'] ?? null, FILTER_VALIDATE_INT);
+      $times = [];
+      foreach (['starts_at','ends_at'] as $key) {
+        $raw = $item[$key] ?? null;
+        if (!is_string($raw) || !preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $raw)) return null;
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $raw, $from->getTimezone());
+        if (!$date || $date->format('Y-m-d H:i:s') !== $raw) return null;
+        $times[] = $date->getTimestamp();
+      }
+      [$start,$end] = $times;
+      if ($end <= $start || !is_int($minutes) || $minutes <= 0) return null;
+      $known = true;
+      for ($i=0; $i<$weeks; ++$i) {
+        $overlap = max(0, min($end,$bounds[$i+1])-max($start,$bounds[$i]));
+        $totals[$i] += ($minutes/60)*($overlap/($end-$start));
+      }
+    }
+    return $known ? $totals : null;
+  }
+
   /** Portfolio-specific compact view; existing dashboard and legacy view unchanged. */
-  public static function renderCompact(array $projects, string $base, array $window, ?array $capacity = null, bool $demo = false, ?string $nonce = null, bool $progressEntryEnabled = false): string {
+  public static function renderCompact(array $projects, string $base, array $window, ?array $capacity = null, bool $demo = false, ?string $nonce = null, bool $progressEntryEnabled = false, array $weekAssignments = []): string {
     require_once __DIR__.'/OfficeProjectTrafficLight.php';
     require_once __DIR__.'/OfficeProjectPlanReader.php';
     $e = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -191,7 +221,7 @@ final class OfficeProjectPortfolioGantt {
     if ($sourceMode) $html .= '<p role="status" class="office-portfolio-test-notice"><strong>Historische stand · 24-11-2026.</strong> Historische brongegevens, geen vastgestelde basisplanning of actuele voortgang. </p>';
     $html .= '<div class="overall-toolbar"><nav class="office-view-switch" aria-label="Informatie">'
       .$link('Overallplanning', ['mode'=>'planning','from'=>$sourceMode?'':$from->format('Y-m-d')], $window['mode']==='planning')
-      .$link('Geplande uren', ['mode'=>'capacity','range'=>'13','from'=>$sourceMode?'':$currentWeekFrom->format('Y-m-d')], $window['mode']==='capacity').'</nav>'
+      .$link($base === '/office-test' && !$demo ? 'Capaciteitsplanning · Geplande uren' : 'Geplande uren', ['mode'=>'capacity','range'=>'13','from'=>$sourceMode?'':$currentWeekFrom->format('Y-m-d')], $window['mode']==='capacity').'</nav>'
       .'<nav class="office-view-switch" aria-label="Periode">'
       .$link('← Vorige', ['from'=>$previousFrom->format('Y-m-d')])
       .$link($referenceLabel, ['from'=>$sourceMode && !$weekly ? '' : $todayFrom->format('Y-m-d')])
@@ -228,12 +258,23 @@ final class OfficeProjectPortfolioGantt {
        .(!$sourceMode ? '<span class="overall-key overall-red">Kritieke melding</span>' : '')
       .'<span class="overall-key overall-today-key">'.$e($referenceLabel.' · '.$today->format('d-m-Y')).'</span></div>';
 
+    if ($base==='/office-test' && !$demo && !$sourceMode) {
+      $html.='<span class="overall-key overall-preview">Concept met begrote uren · nog niet vrijgegeven</span>';
+    }
     if ($liveProgress) {
       $html .= '<p class="portfolio-gantt-note"><a href="'.$e($url()).'">Nu verversen</a>'
         .(is_string($nonce) && $nonce !== '' ? ' · Automatische verversing elke minuut, tijdens gebruik gepauzeerd.' : '')
         .' · Werkelijke voortgang komt uit de bestaande projectuitvoering.</p>';
     }
     $gridClass = $weekly ? 'overall-weeks-'.$periodCount : 'overall-months-48';
+    $bulk=$liveProgress && is_string($nonce) && $nonce!=='';
+    if($bulk){
+      $html.='<details id="baseline-tools"><summary>Basisplanningen controleren en vaststellen</summary>'
+        .'<label>Planningstatus <select><option value="">Alle</option><option>Concept</option><option>Vastgesteld</option><option>Onvolledig</option><option>Onbekend</option></select></label> '
+        .'<label><input type="checkbox"> Alle zichtbare concepten</label> '
+        .'<button type="button" data-check>Controleer selectie</button> <output aria-live="polite"></output><ol></ol>'
+        .'<button type="button" data-publish hidden>Definitief vaststellen</button><button type="button" data-refresh hidden>Verversen</button></details>';
+    }
     $html .= '<div class="overall-scroll" role="region" aria-label="Overallplanning projecten" tabindex="0"><table class="overall-grid '.$gridClass.'"><colgroup><col class="overall-project-col"><col class="overall-date-col">';
     for ($i=0; $i<$periodCount; $i++) $html .= '<col>';
     $html .= '</colgroup><thead>';
@@ -285,8 +326,11 @@ final class OfficeProjectPortfolioGantt {
       $dateLabel = $valid ? $startDate->format('d-m-Y').' / '.$finishDate->format('d-m-Y') : 'Niet vastgesteld';
       $conceptDates = !$sourceMode && !$historicalDates && ($project['planning_source'] ?? '') === 'wbs'
         && ((int)($project['planning_draft_count'] ?? 0) > 0 || (int)($project['planning_missing_dates'] ?? 0) > 0);
+      $preview = $base==='/office-test' && !$demo && $conceptDates && $valid
+        && (int)($project['planning_draft_count']??0)>0 && (int)($project['planning_missing_dates']??0)===0
+        ? self::weeklyDemand($project,$from,$weekly?$periodCount:1,true) : null;
       $dateNote = $historicalDates ? 'Historische datumreferentie; actuele planning niet vastgesteld'
-        : ($conceptDates ? 'Conceptplanning / onvolledig' : '');
+        : ($preview!==null ? 'Concept · '.number_format(array_sum(array_map(static fn($row)=>($row['status']??'')==='draft'?(int)$row['planned_minutes']:0,$project['plan_items']))/60,1,',','.').' uur begroot' : ($conceptDates ? 'Conceptplanning / onvolledig' : ''));
       $progress = is_array($project['progress_summary'] ?? null) ? $project['progress_summary'] : null;
       $verifiedCompletedOnTime = ($progress['available'] ?? false) === true
         && ($progress['all_done'] ?? false) === true && ($progress['overdue'] ?? true) === false;
@@ -321,6 +365,24 @@ final class OfficeProjectPortfolioGantt {
           .' · bronstatus '.$snapshot['status'].' · peildatum 24-11-2026';
         $progress = ['available'=>$snapshot['actual'] !== null,'actual_percent'=>$snapshot['actual']];
       }
+      if ($sourceMode) {
+        $progressValue = '<span class="overall-progress-value">'.$e($formatSource($snapshot['actual']).' werkelijk · '.$formatSource($snapshot['plan']).' gepland (bron)').'</span>';
+      } elseif (($progress['available'] ?? false) === true) {
+        $progressValue = '<span class="overall-progress-value">'.$e(number_format((float)$progress['actual_percent'],1,',','.').'% werkelijk · '.number_format((float)$progress['planned_percent'],1,',','.') .'% lineaire kalenderreferentie'.(($progress['fresh'] ?? true) === false ? ' · Actualisatie nodig' : '')).'</span>';
+      } else {
+        $progressValue = '<span class="overall-progress-value">'.$e($dateNote !== '' ? $dateNote : 'Voortgang niet beschikbaar').'</span>';
+      }
+      if ($window['mode'] === 'capacity' && $base === '/office-test' && !$demo && $valid
+          && ($project['planning_source'] ?? '') === 'wbs' && ($progress['available'] ?? false) === true
+          && ($progress['fresh'] ?? false) === true && !($progress['all_done'] ?? false)
+          && isset($progress['actual_percent'], $progress['planned_percent'])) {
+        $firstWeek = $startDate->modify('monday this week');
+        $lastWeek = $finishDate->modify('monday this week');
+        $span = 1 + intdiv((int)$firstWeek->diff($lastWeek)->days, 7);
+        $variance = round(($progress['actual_percent']-$progress['planned_percent'])*$span/100, 1);
+        $progressValue .= '<strong>'.number_format(abs($variance),1,',','.').' wk '
+          .($variance < 0 ? 'achter' : ($variance > 0 ? 'voor' : 'op schema')).'</strong>';
+      }
       $progressLink = '';
       if ($liveProgress && $progressEntryEnabled && !$closed($project)) {
         $hasEstablished = ($project['planning_source'] ?? '') === 'wbs'
@@ -330,11 +392,15 @@ final class OfficeProjectPortfolioGantt {
         $progressLink = '<br><a href="'.$e($detail.($hasEstablished ? '&tab=uitvoering' : '&tab=planning')).'">'
           .($hasEstablished ? 'Werkelijke voortgang bekijken / bijwerken' : 'Projectplanning openen').'</a>';
       }
-      $html .= '<tr class="overall-project-row" data-project-url="'.$e($detail).'" title="Dubbelklik om de projectregel te openen">'
-        .'<th scope="row" class="overall-project"><a class="overall-project-name" href="'.$e($detail).'">'.$e($project['title']).'</a>'
+      $state=($historicalDates || ($project['planning_source']??'')!=='wbs')?'Onbekend':((int)($project['planning_draft_count']??0)>0?'Concept':($conceptDates||!$valid?'Onvolledig':'Vastgesteld'));
+      $selection=$bulk && $state==='Concept' && !$closed($project)
+        ? '<input type="checkbox" data-plan-select aria-label="Selecteer '.$e($project['title']).'"> ' : '';
+      $html .= '<tr class="overall-project-row" data-project-url="'.$e($detail).'" data-plan-state="'.$state.'" title="Dubbelklik om de projectregel te openen">'
+        .'<th scope="row" class="overall-project">'.$selection.'<a class="overall-project-name" href="'.$e($detail).'">'.$e($project['title']).'</a>'
+        .($bulk?'<br><a href="'.$e($detail.'&tab=planning').'">Planning · '.$state.'</a>':'')
         .'<details class="overall-detail"><summary class="overall-key overall-'.$e($progressColor).'">'.$e($progressLabel).'</summary><div>'
-        .$e($progressText).($sourceMode ? '<br>'.$e($snapshot['key'].' · Niet vastgesteld') : '<br>Projectbewaking: '.$e($light['label'].' · '.$light['reason']).'<br>'.$e(OfficeProjectPlanReader::laborLabel($project))).'<br><a href="'.$e($detail).'">Project openen →</a>'.$progressLink.'</div></details></th>'
-        .'<td class="overall-dates">'.$e($dateLabel).($dateNote !== '' ? '<small class="portfolio-gantt-note">'.$e($dateNote).'</small>' : '').'</td><td colspan="'.$periodCount.'" class="overall-track">';
+        .$e($progressText).($sourceMode ? '<br>'.$e($snapshot['key'].' · Niet vastgesteld') : '<br>Projectbewaking: '.$e($light['label'].' · '.$light['reason']).'<br>'.$e(OfficeProjectPlanReader::laborLabel($project))).'<br><a href="'.$e($detail).'">Project openen →</a>'.$progressLink.'</div></details>'.$progressValue.'</th>'
+        .'<td class="overall-dates">'.$e($dateLabel).'</td><td colspan="'.$periodCount.'" class="overall-track">';
       $html .= '<svg class="overall-geometry" viewBox="0 0 '.($periodCount*100).' 32" preserveAspectRatio="none" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$progressText.'; '.$light['label'].' '.$light['reason']).'">';
       for ($i=1; $i<$periodCount; $i++) {
         $lineClass = !$weekly && $i % 12 === 0 ? 'overall-year-line' : ($weekly ? 'overall-week-line' : 'overall-month-line');
@@ -362,7 +428,7 @@ final class OfficeProjectPortfolioGantt {
             $actualWidth = max(0.0,$actualRight-$actualLeft);
           }
           $barLabel = $progressText.'; '.$progressLabel;
-          $html .= '<a class="overall-bar overall-'.$e($progressColor).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$barLabel).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round($barWidth*100,3).'" height="14"/>';
+          $html .= '<a class="overall-bar overall-'. $e($preview!==null && $progressColor==='gray'?'preview':$progressColor).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$barLabel).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round($barWidth*100,3).'" height="14"/>';
           if ($actualWidth > 0) $html .= '<rect class="overall-actual-progress" x="'.round($actualLeft*100,3).'" y="12" width="'.round($actualWidth*100,3).'" height="8"/>';
           if (!$sourceMode && $actualEnd !== null && $actualEnd >= 0 && $actualEnd <= $periodCount) {
             $point = round($actualEnd*100,3);
@@ -377,14 +443,24 @@ final class OfficeProjectPortfolioGantt {
       $html .= '</svg>';
       if (!$valid) $html .= '<span class="overall-empty">Planning nog niet beschikbaar</span>';
       elseif ($outsidePeriod) $html .= '<span class="overall-empty">Buiten periode</span>';
-      if ($sourceMode) {
-        $html .= '<span class="overall-progress-value">'.$e($formatSource($snapshot['actual']).' werkelijk · '.$formatSource($snapshot['plan']).' gepland (bron)').'</span>';
-      } elseif (($progress['available'] ?? false) === true) {
-        $html .= '<span class="overall-progress-value">'.$e(number_format((float)$progress['actual_percent'],1,',','.').'% werkelijk · '.number_format((float)$progress['planned_percent'],1,',','.') .'% lineaire kalenderreferentie'.(($progress['fresh'] ?? true) === false ? ' · Actualisatie nodig' : '')).'</span>';
-      } else {
-        $html .= '<span class="overall-progress-value">Voortgang niet beschikbaar</span>';
-      }
       $html .= '</td></tr>';
+      if ($window['mode'] === 'capacity' && $base === '/office-test' && !$demo) {
+        if($preview!==null){
+          $html.='<tr><th scope="row" class="overall-project">'.$e($project['title']).'</th><td>Concepturen</td>';
+          foreach($preview as $estimate)$html.='<td>'.number_format($estimate,1,',','.').'</td>';
+          $html.='</tr>';
+        }
+        $demand = self::weeklyDemand($project, $from, $periodCount);
+        $hours = static fn(?float $value): string => $value === null ? '—' : number_format($value,1,',','.');
+        $html .= '<tr><th scope="row" class="overall-project">'.$e($project['title']).'<br>Weekuren</th><td>WBS<br>Inzet<br>Tekort</td>';
+        for ($i=0; $i<$periodCount; ++$i) {
+          $need = $demand[$i] ?? null;
+          $assigned = isset($weekAssignments[$i]) ? ($weekAssignments[$i][(int)$project['id']] ?? 0)/3600 : null;
+          $gap = ($need === null || $assigned === null) ? null : max(0.0,$need-$assigned);
+          $html .= '<td>'.$hours($need).'<br>'.$hours($assigned).'<br><strong>'.$hours($gap).'</strong></td>';
+        }
+        $html .= '</tr>';
+      }
     }
     if ($visible === []) $html .= '<tr><td colspan="'.($periodCount+2).'">Geen projecten voor deze selectie.</td></tr>';
     $html .= '</tbody>';
@@ -394,6 +470,78 @@ final class OfficeProjectPortfolioGantt {
       $html .= '</tr></tfoot>';
     }
     $html .= '</table></div>';
+    if($bulk){
+      $html.='<script nonce="'.$e($nonce).'">'.<<<'JS'
+(()=>{
+ const panel=document.querySelector('#baseline-tools');
+ if(!panel)return;
+ const rows=Array.from(document.querySelectorAll('tr[data-plan-state]'));
+ const filter=panel.querySelector('select'), all=panel.querySelector('input');
+ const preview=panel.querySelector('[data-check]'), publish=panel.querySelector('[data-publish]');
+ const report=panel.querySelector('ol'), message=panel.querySelector('output');
+ const boxes=rows.flatMap(row=>Array.from(row.querySelectorAll('[data-plan-select]')));
+ let pending=[];
+ function reset(){
+   pending=[];publish.hidden=true;report.replaceChildren();
+   const n=boxes.filter(b=>b.checked).length;
+   all.checked=n>0&&n===boxes.filter(b=>!b.closest('tr').hidden).length;
+   preview.disabled=!n;message.textContent=n+' geselecteerd';
+ }
+ function busy(on){
+   for(const el of [filter,all,preview,publish,...boxes])el.disabled=on;
+ }
+ filter.onchange=()=>{
+   for(const row of rows)row.hidden=!!filter.value&&row.dataset.planState!==filter.value;
+   boxes.forEach(b=>b.checked=false);reset();
+ };
+ all.onchange=()=>{boxes.forEach(b=>b.checked=all.checked&&!b.closest('tr').hidden);reset()};
+ boxes.forEach(b=>b.onchange=reset);reset();
+ preview.onclick=async()=>{
+   reset();busy(true);
+   for(const box of boxes.filter(b=>b.checked)){
+     const row=box.closest('tr'),item=document.createElement('li');
+     const name=row.querySelector('.overall-project-name').textContent;
+     const link=document.createElement('a');
+     link.href=row.dataset.projectUrl+'&tab=planning';link.textContent=name;
+     const result=document.createElement('span');item.append(link,' — ',result);report.append(item);
+     result.textContent='Controleren…';
+     try{
+       const response=await fetch(link.href,{mode:'same-origin',cache:'no-store',redirect:'error'});
+       if(!response.ok)throw Error();
+       const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+       const form=doc.querySelector('input[name=planning_action][value=publish_baseline]')?.form;
+       const reasons=Array.from(doc.querySelectorAll('[data-baseline-blockers] li'),li=>li.textContent);
+       if(!form||doc.querySelector('[data-baseline-status]')?.textContent!=='Concept'){
+         result.textContent=reasons.join(' · ')||'Niet beschikbaar. Controleer status en beheerrecht.';continue;
+       }
+       if(new URL(form.getAttribute('action'),location.href).href!==link.href)throw Error();
+       const data=new FormData(form);
+       if(!data.get('csrf')||!data.get('baseline_revisions'))throw Error();
+       pending.push({url:link.href,data,result});result.textContent='Klaar voor vaststelling';
+     }catch{result.textContent='Controle mislukt. Open de basisplanning.'}
+   }
+   busy(false);publish.hidden=!pending.length;
+   publish.textContent='Definitief vaststellen ('+pending.length+')';
+   message.textContent=pending.length+' klaar. Vaststellen vergrendelt de conceptactiviteiten.';
+ };
+ publish.onclick=async()=>{
+   if(!pending.length||publish.disabled)return;
+   busy(true);let count=0;
+   for(const {url,data,result} of pending){
+     try{
+       const response=await fetch(url,{mode:'same-origin',method:'POST',body:data});
+       if(!response.ok||!response.redirected||response.url!==url+'&baseline_saved=1')throw Error();
+       result.textContent='Vastgesteld';count++;
+     }catch{result.textContent='Niet bevestigd. Controleer de projectstatus.'}
+   }
+   pending=[];publish.hidden=true;message.textContent=count+' vastgesteld. Ververs voor de actuele status en kleuren.';
+   panel.querySelector('[data-refresh]').hidden=false;
+ };
+ panel.querySelector('[data-refresh]').onclick=()=>location.reload();
+})();
+JS
+        .'</script>';
+    }
     if (is_string($nonce) && $nonce !== '') {
       $html .= '<script nonce="'.$e($nonce).'">(function(){'
         .'const pointer={type:""};'
@@ -406,7 +554,7 @@ final class OfficeProjectPortfolioGantt {
         .($liveProgress ? 'const region=document.querySelector(".overall-planning .overall-scroll");'
           .'const saved=history.state?.overallProgressScroll;if(region&&Array.isArray(saved)){region.scrollLeft=saved[0];region.scrollTop=saved[1];const state={...history.state};delete state.overallProgressScroll;try{history.replaceState(state,"");}catch{}}'
           .'let lastInteraction=Date.now();["pointerdown","keydown","wheel","touchstart"].forEach(type=>document.addEventListener(type,()=>{lastInteraction=Date.now();},{passive:true}));'
-          .'window.setInterval(()=>{if(document.hidden||Date.now()-lastInteraction<60000||document.querySelector(".overall-planning details[open]")||document.activeElement?.closest("input,textarea,select,button,a,[contenteditable=true]"))return;'
+          .'window.setInterval(()=>{if(document.querySelector("#baseline-tools[open], [data-plan-select]:checked, #baseline-tools ol li")||document.hidden||Date.now()-lastInteraction<60000||document.querySelector(".overall-planning details[open]")||document.activeElement?.closest("input,textarea,select,button,a,[contenteditable=true]"))return;'
           .'const search=document.querySelector(".overall-planning input[name=q]");if(search&&search.value!==search.defaultValue)return;'
           .'if(region){try{history.replaceState({...history.state,overallProgressScroll:[region.scrollLeft,region.scrollTop]},"");}catch{}}window.location.reload();},60000);' : '')
         .'})();</script>';
@@ -414,6 +562,9 @@ final class OfficeProjectPortfolioGantt {
     if (!$weekly) $html .= '<p class="portfolio-gantt-note">Vierjaars-overzicht per maand. Kies Kwartaal of 4 weken voor weekdetail.</p>';
     if ($sourceMode) $html .= '<p class="portfolio-gantt-note">Kleuren vergelijken het werkelijke en geplande bronpercentage op 24-11-2026: groen binnen 1 procentpunt, donkergroen voor, paars achter, grijs bij ontbrekende datums of percentages. Bronstatus is geen actuele oplevering of kritieke-padbeoordeling.</p>';
     else $html .= '<p class="portfolio-gantt-note">De gele standlijn is vandaag; de markering in de balk geeft het werkelijke voortgangspercentage aan (geen werkelijke einddatum). Paars markeert een aantoonbaar verstreken einddatum of achterstand; grijs betekent dat voortgang niet betrouwbaar is vastgesteld. Groen en donkergroen volgen uitsluitend actuele voortgangsbewijzen ten opzichte van de lineaire kalenderreferentie. Deze referentie is geen resource-loaded basisplanning. Rood markeert een geregistreerde kritieke melding. Historische datumreferenties en conceptplanningen gelden niet als vastgestelde planning.</p>';
+    if ($window['mode'] === 'capacity' && $base === '/office-test' && !$demo) {
+      $html .= '<p class="portfolio-gantt-note">De afwijking in weken is het verschil tussen voortgang en kalenderreferentie maal de looptijd in weken, inclusief start- en eindweek. WBS verdeelt de vastgestelde uren gelijkmatig over de looptijd per activiteit. Inzet telt geplande en bevestigde bruto diensturen per project. Tekort is het deel van de weekraming zonder geplande inzet. De vergelijking houdt geen rekening met vakbekwaamheid, verlof of werkelijk gewerkte uren. — betekent onbekend.</p>';
+    }
     if ($window['mode'] === 'capacity') $html .= '<p class="portfolio-gantt-note">Geplande uren zijn de som van bruto geplande diensten uit Inzet voor alle toegankelijke projecten, onafhankelijk van de projectfilter. Dit is geen capaciteits- of bezettingsgraad: benodigde en beschikbare medewerkers zijn nog niet gekoppeld. — = bron niet beschikbaar.</p>';
     return $html.'</div>';
   }

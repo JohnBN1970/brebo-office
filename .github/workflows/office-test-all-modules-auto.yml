@@ -11,6 +11,15 @@ on:
         required: false
         default: false
         type: boolean
+      deploy_moneybird_roundtrip_acceptance:
+        description: "Publish the separate Moneybird round-trip acceptance Worker CLOSED (no provider credentials or intake)"
+        required: false
+        default: false
+        type: boolean
+      configure_cc_2752_01:
+        description: "With isolated round-trip publication, open the CC-2752-01 source for one hour"
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -688,6 +697,14 @@ jobs:
           php office-independent/tests/OfficeTestProjectRoleSchemaMigrationContractTest.php
           php office-independent/tests/OfficeCrmDirectVpsPreflightContractTest.php
           php -l office-independent/src/Crm/OfficeCrmDirectProjectAcceptance.php
+      - name: Verify Kickstart status writes against native project schema on isolated MariaDB
+        env:
+          OFFICE_KICKSTART_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_kickstart_ci;charset=utf8mb4
+          OFFICE_KICKSTART_CI_USER: root
+          OFFICE_KICKSTART_CI_PASSWORD: report_ci_root
+        run: |
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_KICKSTART_CI_USER"), getenv("OFFICE_KICKSTART_CI_PASSWORD")); $db->exec("CREATE DATABASE office_kickstart_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeProjectKickstartNativeStatusMariaDbTest.php
       - name: Verify native planning Take-off release wiring
         run: |
           php office-independent/tests/test_project_planning_takeoff_gate.php
@@ -751,6 +768,11 @@ jobs:
     needs: [core, integration_api, workspace_browser]
     if: always()
     steps:
+      - name: Reject conflicting isolated Worker publication requests
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true && inputs.deploy_moneybird_roundtrip_acceptance == true
+        run: |
+          echo '::error::Select exactly one isolated Worker publication option.'
+          exit 1
       - name: Require every regression group to succeed
         env:
           CORE: ${{ needs.core.result }}
@@ -766,7 +788,7 @@ jobs:
     name: Office-test deployment and acceptance
     environment: office-test
     needs: validate
-    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
+    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && (inputs.deploy_accounting_acceptance == true || inputs.deploy_moneybird_roundtrip_acceptance == true)) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -880,7 +902,7 @@ jobs:
   vps_deploy:
     name: Office-test VPS release
     needs: validate
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && (inputs.deploy_accounting_acceptance == true || inputs.deploy_moneybird_roundtrip_acceptance == true)) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
     environment: office-test-vps
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -942,7 +964,7 @@ jobs:
   accounting_acceptance:
     name: Deploy isolated Moneybird accounting acceptance and prove TEST-2026-001
     needs: validate
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.deploy_accounting_acceptance == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.deploy_accounting_acceptance == true && inputs.deploy_moneybird_roundtrip_acceptance != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -1030,3 +1052,79 @@ jobs:
             --var "MONEYBIRD_ADMINISTRATION_ID:$MONEYBIRD_ADMINISTRATION_ID" \
             --var "MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED:disabled"
           echo "ACCOUNTING_ACCEPTANCE_READ_ACCESS_CLOSED=1"
+
+  moneybird_roundtrip_publication:
+    name: Publish isolated Moneybird round-trip acceptance Worker closed
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.deploy_moneybird_roundtrip_acceptance == true && inputs.deploy_accounting_acceptance != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: integration-api
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCOUNTING_ACCEPTANCE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: integration-api/package-lock.json
+      - name: Validate closed Worker source and isolated publication credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "${CLOUDFLARE_API_TOKEN:-}" && -n "${CLOUDFLARE_ACCOUNT_ID:-}" ]] || { echo "::error::Missing isolated Cloudflare acceptance publication credentials"; exit 2; }
+          node --input-type=module -e 'import fs from "node:fs"; const c=JSON.parse(fs.readFileSync("wrangler.moneybird-roundtrip-acceptance.jsonc","utf8")); if(c.name!=="brebo-companycontrol-moneybird-roundtrip-acceptance" || c.main!=="src/moneybird-roundtrip-acceptance-router.ts" || ["ROUNDTRIP_ACCEPTANCE_ENABLED","MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED","MONEYBIRD_DOCUMENT_INTAKE_ENABLED","MONEYBIRD_DOCUMENT_RESULT_ENABLED"].some(k=>c.vars[k]!=="disabled") || Object.keys(c.vars).some(k=>/TOKEN|SECRET|ADMINISTRATION_ID|DOWNLOAD_HOST|SOURCE_SHA256|ACCEPTANCE_FROM|ACCEPTANCE_UNTIL/.test(k))) process.exit(1);'
+          echo ROUNDTRIP_CLOSED_SOURCE=PASS
+          npm ci
+          npm run typecheck
+          npm test
+          npm run deploy:roundtrip:dry-run
+      - name: Publish only the default-off round-trip Worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run deploy:roundtrip:acceptance
+          echo ROUNDTRIP_CLOSED_PUBLICATION=COMPLETE
+      - name: Verify the new Worker rejects document intake and unrelated routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          origin="https://brebo-companycontrol-moneybird-roundtrip-acceptance.john-boon.workers.dev"
+          for route in /v1/document-recognition/documents /v1/accounting/provider/snapshot; do
+            method=GET
+            [[ "$route" != /v1/document-recognition/documents ]] || method=POST
+            code="$(curl --silent --show-error --max-time 15 --proto '=https' --request "$method" --output /dev/null --write-out '%{http_code}' "$origin$route")"
+            [[ "$code" == 404 ]] || { echo "::error::Closed round-trip Worker denial not verified: HTTP $code"; exit 3; }
+          done
+          echo ROUNDTRIP_CLOSED_DENIAL=PASS
+          echo "No provider credentials, source or activation window provisioned by this job."
+
+      - name: Configure isolated Worker for CC-2752-01
+        if: inputs.configure_cc_2752_01 == true
+        shell: bash
+        env:
+          VERIFIED_DOWNLOAD_HOST: ${{ vars.MONEYBIRD_DOCUMENT_DOWNLOAD_HOST }}
+          MB_ADMIN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ADMINISTRATION_ID }}
+          MB_TOKEN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ACCESS_TOKEN }}
+          CC_SECRET: ${{ secrets.BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET }}
+        run: |
+          set -euo pipefail
+          [[ "$MB_ADMIN" =~ ^[0-9]{1,32}$ && -n "$MB_TOKEN" && ${#CC_SECRET} -ge 24 ]]
+          [[ "$VERIFIED_DOWNLOAD_HOST" =~ ^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$ ]] || { echo "::error::Verified Moneybird download hostname required"; exit 2; }
+          config=wrangler.moneybird-roundtrip-acceptance.jsonc
+          printf '%s' "$MB_TOKEN" | npx --no-install wrangler secret put MONEYBIRD_ACCESS_TOKEN --config "$config"
+          printf '%s' "$CC_SECRET" | npx --no-install wrangler secret put BREBO_SHARED_SECRET --config "$config"
+          from=$(date -u +%FT%TZ)
+          until=$(date -u -d '+1 hour' +%FT%TZ)
+          npx --no-install wrangler deploy --config "$config" \
+            --var "MONEYBIRD_ADMINISTRATION_ID:$MB_ADMIN" \
+            --var "ROUNDTRIP_ACCEPTANCE_ADMINISTRATION_ID:$MB_ADMIN" \
+            --var "ROUNDTRIP_ACCEPTANCE_SOURCE_SHA256:ff48f4e6e8a65d55c325bd04391fe6590bebc109787d2ec634373304aa70c8ad" \
+            --var "MONEYBIRD_DOCUMENT_DOWNLOAD_HOST:$VERIFIED_DOWNLOAD_HOST" \
+            --var "ROUNDTRIP_ACCEPTANCE_FROM:$from" --var "ROUNDTRIP_ACCEPTANCE_UNTIL:$until" \
+            --var ROUNDTRIP_ACCEPTANCE_ENABLED:enabled --var MONEYBIRD_DOCUMENT_INTAKE_ENABLED:enabled \
+            --var MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED:enabled --var MONEYBIRD_DOCUMENT_RESULT_ENABLED:enabled

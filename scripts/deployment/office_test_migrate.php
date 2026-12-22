@@ -323,6 +323,7 @@ echo "OFFICE_TEST_ORDER_SERIES_QUOTATION_V2_PASS\\n";
 // This runner is explicitly restricted to the isolated Office-test config above.
 // Parent tables are checked before any DDL; this does not enable feature flags.
 $quotationEvidenceMigrations = [
+    '20261222_calendar_versions.sql' => ['office_calendar_versions','office_operator_accounts'],
     '20261201_deal_accepted_quotation_basis.sql' => [
         'office_deal_accepted_quotation_basis',
         'office_calc_crm_acceptance_transfers',
@@ -358,7 +359,7 @@ foreach ($quotationEvidenceMigrations as $file => [$targetTable, $parentTable]) 
         || !str_ends_with($sql, 'ENGINE=InnoDB;') && !str_ends_with($sql, 'ENGINE=InnoDB')) {
         throw new RuntimeException('QUOTATION_MIGRATION_SCOPE_INVALID='.$file);
     }
-    $migrationId = 'issued-quotation-'.$file;
+    $migrationId = ($targetTable==='office_calendar_versions'?'agenda-':'issued-quotation-').$file;
     $migrationHash = hash('sha256', $sql);
     $lookup->execute([$migrationId]);
     $previousHash = $lookup->fetchColumn();

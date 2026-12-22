@@ -333,12 +333,45 @@ try {
             }
             $key=hash('sha256','issued-quotation:'.$pdf['quotation_id'].':'.$pdf['quotation_version']);
           }
-          $result = $dispatcher->dispatch($operatorId, $mailboxId, $recipient, $subject, $bodyText, $key, [$adapter, 'send'], $pdf);
-          echo "MAIL_SEND=ACCEPTED\nDELIVERY_ID=" . (int)$result['delivery_id'] . "\n";
+          $send = [$adapter, 'send'];
+          if (($_POST['draft_type'] ?? '') === 'forward' && isset($_POST['forward_pdf_id'])) {
+            if ($pdf !== null) throw new RuntimeException('Kies één PDF voor verzending.');
+            $stmt = $db->prepare("SELECT att.filename,att.content_type,att.byte_size,att.sha256,att.private_storage_key
+          FROM office_mail_attachments att
+          JOIN office_mail_messages m ON m.id=att.message_id
+          JOIN office_mail_mailboxes b ON b.id=m.mailbox_id
+          WHERE att.id=:attachment AND m.id=:message AND b.active=1 AND
+          ((b.mailbox_type='functional' AND EXISTS
+            (SELECT 1 FROM office_mail_mailbox_access a WHERE a.mailbox_id=b.id
+             AND a.operator_id=:operator AND a.can_read=1))
+           OR (b.mailbox_type='personal' AND b.owner_operator_id=:owner))
+          ");
+            $stmt->execute([':attachment'=>(int)$_POST['forward_pdf_id'], ':message'=>(int)($_POST['message_id'] ?? 0), ':operator'=>$operatorId, ':owner'=>$operatorId]);
+            $source = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$source || strtolower($source['content_type']) !== 'application/pdf' || (int)$source['byte_size'] > 10000000) {
+              throw new RuntimeException('Factuurbijlage niet beschikbaar.');
+            }
+            require_once dirname(__DIR__).'/src/Documents/OfficePrivateFileStorage.php';
+            $root = getenv('OFFICE_MAIL_ATTACHMENT_STORAGE_ROOT');
+            if (!$root) throw new RuntimeException('Private bijlagenopslag ontbreekt.');
+            $storage = new \Brebo\Office\Documents\OfficePrivateFileStorage($root);
+            $path = $storage->authorizedPath($source['private_storage_key']);
+            $bytes = file_get_contents($path, false, null, 0, 10000001);
+            if (!is_string($bytes) || strlen($bytes) !== (int)$source['byte_size'] || !str_starts_with($bytes,'%PDF-') || !hash_equals($source['sha256'], hash('sha256',$bytes))) {
+              throw new RuntimeException('Factuurbijlage gewijzigd.');
+            }
+            // The gateway requires an ASCII MIME filename. Preserve the verified source bytes.
+            $stem = pathinfo((string)$source['filename'], PATHINFO_FILENAME);
+            $stem = trim((string)preg_replace('/[^A-Za-z0-9._-]+/', '_', $stem), '._-');
+            $filename = substr($stem !== '' ? $stem : 'factuur', 0, 100).'.pdf';
+            $attachment = ['bytes'=>$bytes,'filename'=>$filename,'sha256'=>$source['sha256']];
+            $send = static fn(array $message): string => $adapter->send($message + ['forward_pdf'=>$attachment]);
+          }
+          $result = $dispatcher->dispatch($operatorId, $mailboxId, $recipient, $subject, $bodyText, $key, $send, $pdf);
+          header('Location: /office-test/email?folder=sent#delivery-'.(int)$result['delivery_id'],true,303);
         } catch (Throwable $sendError) {
           error_log('office_mail_send_failed: ' . $sendError::class);
-          http_response_code(422);
-          echo "MAIL_SEND=BLOCKED_OR_UNKNOWN\nCHECK_OUTBOUND_LEDGER=YES\n";
+          header('Location: /office-test/email?folder=sent&send_outcome=check#mailbord',true,303);
         }
         exit;
       }
@@ -828,6 +861,9 @@ if ($quotationCompose !== '' && is_string($_GET['recipient'] ?? null)) {
 
 <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrfToken,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?>">
 <input type="hidden" name="message_id" value="<?= (int)$selectedMailId ?>">
+<?php foreach ($openedAttachments as $attachment): if (strtolower((string)$attachment['content_type']) === 'application/pdf'): ?>
+<label hidden class="mail-forward-pdf"><input type="radio" name="forward_pdf_id" value="<?= (int)$attachment['id'] ?>" checked> <?= htmlspecialchars((string)$attachment['filename'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></label>
+<?php endif; endforeach; ?>
 <input type="hidden" id="mail-compose-type" name="draft_type" value="reply">
 <input type="hidden" name="send_nonce" value="<?= bin2hex(random_bytes(16)) ?>">
 <h3 id="mail-compose-heading">Concept</h3>
@@ -949,16 +985,17 @@ $folderLabels=['inbox'=>'Postvak IN','unread'=>'Ongelezen','drafts'=>'Concepten'
   require_once dirname(__DIR__) . '/src/Mail/OfficeMailSentRepository.php';
   $sentLedger = new \Brebo\Office\Mail\OfficeMailOutboundDeliveryRepository($db);
   $sentRows = $sentLedger->schemaReady()
-    ? (new \Brebo\Office\Mail\OfficeMailSentRepository($db))->accepted($operatorId, 50, max(0, $mailPage - 1) * 50)
+    ? (new \Brebo\Office\Mail\OfficeMailSentRepository($db))->deliveries($operatorId, 50, max(0, $mailPage - 1) * 50)
     : [];
 ?>
-<div class="mail-inbox-heading"><div><strong>Verzonden</strong><small>Door transport geaccepteerde berichten; aflevering niet bevestigd</small></div></div>
+<div class="mail-inbox-heading"><div><strong>Verzendstatus</strong><small>Mailserveracceptatie is geen bewijs van aflevering of verwerking in Moneybird.</small></div></div>
+<?php if (($_GET['send_outcome'] ?? '') === 'check'): ?><p class="mail-feature-note" role="status">Controleer de verzendregistratie. Bij een onzekere uitkomst niet opnieuw verzenden.</p><?php endif; ?>
 <?php if (!$sentLedger->schemaReady()): ?><p class="mail-feature-note">Verzendregistratie is nog niet beschikbaar.</p><?php endif; ?>
 <div class="mail-inbox-list" aria-label="Verzonden berichten">
 <?php foreach ($sentRows as $sent): ?>
-<div class="mail-inbox-item"><strong><?= htmlspecialchars((string)$sent['subject'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></strong><span><?= htmlspecialchars((string)$sent['recipient'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></span><small><?= htmlspecialchars((string)$sent['updated_at'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></small></div>
+<div class="mail-inbox-item" id="delivery-<?= (int)$sent['id'] ?>"><strong><?= htmlspecialchars((string)$sent['subject'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></strong><span><?= htmlspecialchars((string)$sent['recipient'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></span><span class="status"><?= htmlspecialchars(\Brebo\Office\Mail\OfficeMailSentRepository::statusLabel((string)$sent['status']),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?></span><small>Verzendreferentie <?= (int)$sent['id'] ?> · <?= htmlspecialchars((string)$sent['updated_at'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8') ?> UTC</small></div>
 <?php endforeach; ?>
-<?php if ($sentRows === []): ?><p class="mail-feature-note">Geen verzonden berichten gevonden.</p><?php endif; ?>
+<?php if ($sentRows === []): ?><p class="mail-feature-note">Geen verzendregistraties gevonden.</p><?php endif; ?>
 </div>
 <nav class="mail-pagination" aria-label="Bladeren door verzonden berichten">
 <?php if ($mailPage > 1): ?><a href="/office-test/email?folder=sent&amp;page=<?= $mailPage - 1 ?>">Vorige</a><?php endif; ?>
@@ -1124,6 +1161,7 @@ $folderLabels=['inbox'=>'Postvak IN','unread'=>'Ongelezen','drafts'=>'Concepten'
      const forward=button.dataset.action==='forward';
      const type=forward?'forward':'reply';
      document.getElementById('mail-compose-type').value=type;
+     document.querySelectorAll('.mail-forward-pdf').forEach(label => { label.hidden = !forward; });
      to.value=forward?'':cleanAddress(source.sender);
      subject.value=(forward?'Fwd: ':'Re: ')+source.subject.replace(/^(?:(?:re|fwd|fw):\s*)+/i,'');
      body.value=forward?'\n\n---------- Doorgestuurd bericht ----------\nVan: '+source.sender+'\nDatum: '+source.received_at+'\nOnderwerp: '+source.subject+'\n\n'+source.body:'\n\nOp '+source.received_at+' schreef '+source.sender+':\n'+source.body.split('\n').map(line=>'> '+line).join('\n');

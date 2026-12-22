@@ -14,7 +14,9 @@ $homeClockNonce=base64_encode(random_bytes(18));
 $homeClockCsp=getenv('OFFICE_BASE_PATH')==='/office-test'&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled'
   ?" script-src 'nonce-{$homeClockNonce}'; connect-src 'self';":"";
 header("Content-Security-Policy: default-src 'none'; style-src 'self';".$homeClockCsp." form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
+$agendaPost=($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_GET['agenda_save']??null)==='1'
+  && getenv('OFFICE_BASE_PATH')==='/office-test' && ($_SERVER['REQUEST_URI']??'')==='/office-test/?agenda_save=1';
+if (!$agendaPost && ($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
   header('Allow: GET');
   http_response_code(405);
   exit;
@@ -56,6 +58,19 @@ try {
   if($notificationRequest){header('Content-Type: application/json; charset=utf-8');exit('{"available":false}');}
   exit('Office is tijdelijk niet beschikbaar.');
 }
+$agenda=null;
+if(getenv('OFFICE_BASE_PATH')==='/office-test'){
+  try {
+    require_once dirname(__DIR__).'/src/Dashboard/OfficeAgenda.php';
+    if(\Brebo\Office\Dashboard\OfficeAgenda::enabled($db))$agenda=new \Brebo\Office\Dashboard\OfficeAgenda($db,$operator);
+  }catch(Throwable $error){$agenda=null;}
+}
+if($agendaPost){
+  if(!$agenda){http_response_code(503);exit('Agenda niet beschikbaar.');}
+  try {header('Location: '.$agenda->save($_POST),true,303);exit;}
+  catch(DomainException $ex){http_response_code(422);exit(htmlspecialchars($ex->getMessage(),ENT_QUOTES,'UTF-8'));}
+  catch(Throwable $ex){http_response_code(409);exit('Opslaan mislukt. Ververs de agenda.');}
+}
 if($notificationRequest){
   header('Content-Type: application/json; charset=utf-8');
   try{
@@ -67,7 +82,9 @@ if($notificationRequest){
       ||$db->query('SELECT DATABASE()')->fetchColumn()!=='brebo_office_test')
         throw new RuntimeException('notification_source_unavailable');
     $db->exec("SET time_zone = '+00:00'");
-    echo json_encode(\Brebo\Office\Dashboard\OfficeProjectActivity::notificationFeed($db,(string)$operator->operatorId),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+    $feed=\Brebo\Office\Dashboard\OfficeProjectActivity::notificationFeed($db,(string)$operator->operatorId);
+    if($agenda){try{$feed['agenda']=$agenda->reminders();}catch(Throwable $ex){}}
+    echo json_encode($feed,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
   }catch(Throwable $e){http_response_code(503);echo '{"available":false}';}
   exit;
 }
@@ -304,7 +321,11 @@ if (\Brebo\Office\Intake\OfficeMount::isTest()
   $navItems[] = ['Mijn dashboard', 'Persoonlijke KPI-indeling',
     [['Mijn dashboard', \Brebo\Office\Intake\OfficeMount::basePath() . '/mijn-dashboard']]];
 }
-echo '<header class="topbar"><strong>Mijn werkplek</strong><form method="post" action="' . $e($logoutUrl) . '"><button type="submit">Uitloggen</button></form></header><main class="content"><nav class="office-home-tabs" aria-label="Werkplek tabbladen"><a class="office-home-tab" aria-current="page" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath() . '/') . '">Overzicht</a></nav><h1>' . $e($greeting) . '</h1><p class="intro">Jouw projecten, aandachtspunten en beschikbare werkzaamheden.</p><div class="cards office-home-top-kpis">';
+echo '<header class="topbar"><strong>Mijn werkplek</strong><form method="post" action="' . $e($logoutUrl) . '"><button type="submit">Uitloggen</button></form></header><main class="content"><nav class="office-home-tabs" aria-label="Werkplek tabbladen"><a class="office-home-tab" aria-current="page" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath() . '/') . '">Overzicht</a></nav><h1>' . $e($greeting) . '</h1><p class="intro">Jouw projecten, aandachtspunten en beschikbare werkzaamheden.</p>';
+if($agenda){
+  try{echo $agenda->render($_GET);}catch(Throwable $ex){echo '<p>Agenda tijdelijk niet beschikbaar.</p>';}
+}
+echo '<div class="cards office-home-top-kpis">';
 if ($isTestEnvironment && $crmEnabled) {
   require_once dirname(__DIR__).'/src/Dashboard/OfficeCommercialKpis.php';
   foreach (\Brebo\Office\Dashboard\OfficeCommercialKpis::cards($db,(string)$operator->operatorId,$calcEnabled) as $card) {

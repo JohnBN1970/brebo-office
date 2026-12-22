@@ -33,7 +33,8 @@ public final class ProjectReportsActivity extends Activity {
     private String pickerProject;
     private LinearLayout root,composer,materialFields,photoRows,receipts;
     private Spinner projects,kind;
-    private EditText original,language,material,quantity,unit,location;
+    private EditText original;
+    private String detectedLanguage="";
     private TextView status,dateLabel;
     private Button send,retry,discard,cameraButton,galleryButton,pdfButton;
     private LocalDate neededOn=LocalDate.now();
@@ -95,31 +96,12 @@ public final class ProjectReportsActivity extends Activity {
                 int index=projectIds.indexOf(preferred);
                 if(index<=0){finish();return;}
                 projects.setSelection(index);
+                projects.setVisibility(View.GONE);
+                label(composer,names.get(index),18);
             }
         }
-        label(composer,"Soort melding",16);
-        kind=new Spinner(this);kind.setAdapter(adapter(Arrays.asList(LABELS)));composer.addView(kind);
         original=field(composer,"Schrijf of dicteer een bericht",8000,false);
         button(composer,"Inspreken / spraakbericht",this::openSpeech);
-        language=field(composer,"Taalcode (optioneel)",64,true);
-        label(composer,"Gebruik iedere taal. Laat de taalcode leeg als deze onbekend is. Controleer AI-transcripties altijd.",13);
-        materialFields=column(composer);
-        label(materialFields,"Materiaal aanvragen",19);
-        material=field(materialFields,"Materiaal / productcode",250,true);
-        quantity=field(materialFields,"Hoeveelheid",12,true);
-        quantity.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        unit=field(materialFields,"Eenheid",32,true);
-        location=field(materialFields,"Afleverlocatie / woning",250,true);
-        dateLabel=label(materialFields,"Gewenste leverdatum: "+neededOn,15);
-        button(materialFields,"Datum kiezen",()->new DatePickerDialog(this,(view,y,m,d)->{
-            neededOn=LocalDate.of(y,m+1,d);dateLabel.setText("Gewenste leverdatum: "+neededOn);
-        },neededOn.getYear(),neededOn.getMonthValue()-1,neededOn.getDayOfMonth()).show());
-        label(materialFields,"Dit is een aanvraag, geen bestelling.",13);
-        kind.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            public void onItemSelected(AdapterView<?> parent,View view,int position,long id){materialFields.setVisibility(position==4?View.VISIBLE:View.GONE);}
-            public void onNothingSelected(AdapterView<?> parent){materialFields.setVisibility(View.GONE);}
-        });
-        materialFields.setVisibility(View.GONE);
         label(composer,"Bijlagen",19);photoRows=column(composer);
         cameraButton=button(composer,"Foto maken",this::takePhoto);
         galleryButton=button(composer,"Foto kiezen uit galerij",()->chooseFile(false));
@@ -129,7 +111,9 @@ public final class ProjectReportsActivity extends Activity {
         label(root,"Mijn meldingen",20);receipts=column(root);
         button(root,"Ontvangsten vernieuwen",this::loadReceipts);
         refreshPending();loadReceipts();
-        if(state==null&&getIntent().getBooleanExtra("start_with_voice",false))
+        if(state==null&&getIntent().getBooleanExtra("start_with_camera",false))
+            root.post(()->{if(!isFinishing()&&sameDevice()&&composer.getVisibility()==View.VISIBLE)takePhoto();});
+        else if(state==null&&getIntent().getBooleanExtra("start_with_voice",false))
             root.post(()->{if(!isFinishing()&&sameDevice()&&composer.getVisibility()==View.VISIBLE)openSpeech();});
     }
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
@@ -156,25 +140,15 @@ public final class ProjectReportsActivity extends Activity {
     private JSONObject payload()throws Exception{
         String project=selectedProject();
         if(!validId(project))throw new IllegalArgumentException("Kies een project.");
-        String category=KINDS[kind.getSelectedItemPosition()];
-        String message=text(original,8000,true);String source=text(language,64,true).trim();
-        if(!source.isEmpty()&&!source.matches("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*"))throw new IllegalArgumentException("Gebruik een geldige taalcode of laat leeg.");
-        Object request=JSONObject.NULL;
-        if(category.equals("material_request")){
-            String q=text(quantity,12,false).replace(',','.').trim();
-            if(!q.matches("(0|[1-9][0-9]{0,6})(\\.[0-9]{1,3})?")||new java.math.BigDecimal(q).signum()<=0)
-                throw new IllegalArgumentException("Vul een positieve hoeveelheid in, met maximaal drie decimalen.");
-            request=new JSONObject().put("material",text(material,250,false)).put("quantity",q)
-                .put("unit",text(unit,32,false)).put("needed_on",neededOn.toString()).put("delivery_location",text(location,250,false));
-        }
-        if(message.trim().isEmpty()&&attachmentCount()==0&&request==JSONObject.NULL)throw new IllegalArgumentException("Schrijf een bericht, voeg een bijlage toe of vul een materiaalaanvraag in.");
+        String message=text(original,8000,true);
+        if(message.trim().isEmpty()&&attachmentCount()==0)throw new IllegalArgumentException("Spreek een bericht in, schrijf iets of voeg een foto toe.");
         JSONArray images=new JSONArray();
         for(byte[] photo:photos)images.put(android.util.Base64.encodeToString(photo,android.util.Base64.NO_WRAP));
         JSONObject report=new JSONObject().put("contract",ReportOutbox.CONTRACT).put("event_id",UUID.randomUUID().toString())
             .put("project_id",project).put("wbs_node_id",packageNode==null?JSONObject.NULL:packageNode)
-            .put("release_revision",packageNode==null?JSONObject.NULL:packageRevision).put("kind",category)
-            .put("source_language",source.isEmpty()?JSONObject.NULL:source).put("original_text",message)
-            .put("material_request",request).put("photos",images);
+            .put("release_revision",packageNode==null?JSONObject.NULL:packageRevision).put("kind","progress")
+            .put("source_language",detectedLanguage.isEmpty()?JSONObject.NULL:detectedLanguage).put("original_text",message)
+            .put("material_request",JSONObject.NULL).put("photos",images);
         return ReportAttachments.append(report,photos.size(),document,voiceAttachment);
     }
     private void refreshPending(){
@@ -207,7 +181,7 @@ public final class ProjectReportsActivity extends Activity {
                     runOnUiThread(()->{
                         if(!sameDevice())return;
                         busy=false;send.setEnabled(true);
-                        original.setText("");language.setText("");material.setText("");quantity.setText("");unit.setText("");location.setText("");
+                        original.setText("");detectedLanguage="";
                         photos.clear();document=null;voiceAttachment=null;showPhotos();refreshPending();flush(true);
                     });
                 }catch(Exception e){runOnUiThread(()->{if(sameDevice()){busy=false;send.setEnabled(true);updateAttachmentControls();status.setText("Melding kon niet veilig worden opgeslagen.");refreshPending();}});}
@@ -266,7 +240,7 @@ public final class ProjectReportsActivity extends Activity {
             if(!sameDevice()||busy||!project.equals(selectedProject()))return;
             boolean empty=original.getText().toString().trim().isEmpty();
             original.setText(empty?source:original.getText().toString()+"\n"+source);
-            language.setText(empty&&detected!=null?detected:"");
+            detectedLanguage=empty&&detected!=null?detected:"";
         },(attachmentCount()<2||voiceAttachment!=null)?audio->{
             if(!sameDevice()||busy||!project.equals(selectedProject())||
                 (attachmentCount()>=2&&voiceAttachment==null))return;

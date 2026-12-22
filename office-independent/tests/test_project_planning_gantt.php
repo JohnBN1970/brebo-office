@@ -40,6 +40,7 @@ foreach([[50,'project-plan-on-track'],[75,'project-plan-ahead'],[25,'project-pla
     $row=$activity+['progress_evidence'=>json_encode(['progress_percent'=>$percent,'observed_at'=>'2026-12-09 11:59:00','status'=>'in_progress'],JSON_THROW_ON_ERROR)];
     $output=OfficeProjectPlanningGantt::render([$row],$now);
     check(str_contains($output,'class="project-plan-bar '.$color.'"'),'Incorrect progress color');
+    check(!str_contains($output,' fill='),'Planning colors belong in the shared stylesheet');
     check(str_contains($output,'class="project-plan-actual"'),'Actual bar missing');
     check(str_contains($output,$percent.'% gemeld'),'Reported percentage missing');
 }

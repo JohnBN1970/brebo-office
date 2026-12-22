@@ -238,6 +238,14 @@ final class ProjectMaterialSchedule
                         $delivery['expected_on']>$date=>'after_needed_date',
                         default=>'expected_by_need'
                     };
+                    // Only a current, confirmed open delivery against a dated activity has a usable gap.
+                    $delivery['late_days'] = null;
+                    if (in_array($state,['scheduled','review_required'],true) && $deliveries['complete'] && $delivery['risk']==='after_needed_date'
+                        && $delivery['open_milli']>0) {
+                        $calendar = new DateTimeZone('Europe/Amsterdam');
+                        $delivery['late_days'] = (new DateTimeImmutable($date,$calendar))
+                            ->diff(new DateTimeImmutable($delivery['expected_on'],$calendar))->days;
+                    }
                 }
                 unset($delivery);
                 $out[]=['baseline_line_id'=>self::number($row['id'],true),'material'=>$identity,

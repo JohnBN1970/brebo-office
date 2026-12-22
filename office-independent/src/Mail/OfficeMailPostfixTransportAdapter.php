@@ -41,13 +41,13 @@ final class OfficeMailPostfixTransportAdapter {
       'subject'=>$draft['subject'],
       'text'=>$draft['body'],
     ];
-    if(array_key_exists('quotation_pdf',$message)&&array_key_exists('report_pdf',$message))
+    if(count(array_intersect(['quotation_pdf','report_pdf','forward_pdf'],array_keys($message))) > 1)
       throw new RuntimeException('Multiple PDF attachments not permitted');
     if(array_key_exists('report_pdf',$message)){
       require_once __DIR__.'/OfficeMailIssuedBuildingReportSource.php';
       if(!OfficeMailIssuedBuildingReportSource::enabled())throw new RuntimeException('Report PDF dispatch disabled');
     }
-    $attachmentKey=array_key_exists('report_pdf',$message)?'report_pdf':'quotation_pdf';
+    $attachmentKey=array_key_first(array_intersect_key($message,array_flip(['quotation_pdf','report_pdf','forward_pdf']))) ?? 'quotation_pdf';
     if (array_key_exists($attachmentKey,$message)) {
       $pdf=$message[$attachmentKey];
       if (!is_array($pdf) || !isset($pdf['bytes'],$pdf['filename'],$pdf['sha256'])
