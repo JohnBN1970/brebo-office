@@ -18,7 +18,7 @@ echo "Agenda capacity and time checks passed\n";
 if(in_array('sqlite',PDO::getAvailableDrivers(),true)){
     (static function(){
         $db=new PDO('sqlite::memory:');
-        $db->exec("CREATE TABLE office_calendar_versions(event_key, revision INTEGER, organizer, subject, starts_at, ends_at, context_type, context_id, visibility, people, responses, changed_by, cancelled INTEGER, recorded_at DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(event_key,revision));
+        $db->exec("CREATE TABLE office_calendar_versions(event_key, revision INTEGER, organizer, subject, starts_at, ends_at, context_type, context_id, visibility, people, responses, shared_write INTEGER, changed_by, cancelled INTEGER, recorded_at DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(event_key,revision));
             CREATE TABLE office_account_personnel_links(operator_id INTEGER,person_id INTEGER);
             CREATE TABLE office_operator_accounts(id INTEGER,active);
             CREATE TABLE office_inzet_people(id INTEGER,display_name,active);
@@ -65,8 +65,17 @@ if(in_array('sqlite',PDO::getAvailableDrivers(),true)){
         if(!$visible(3,'group')||$visible(3,'mine')||$visible(4,'group'))throw new RuntimeException('Group scope');
         $owner->save(['rev'=>4,'cancel'=>1]+$event);
         if($visible(2,'mine'))throw new RuntimeException('Cancelled event');
+        for($i=0;$i<21;$i++)$owner->save(['event'=>bin2hex(random_bytes(16)),'people'=>[],'visibility'=>'private']+$event);
         for($i=0;$i<18;$i++)$owner->save(['event'=>bin2hex(random_bytes(16))]+$event);
         $reject(['event'=>bin2hex(random_bytes(16))]+$event);
+        $db->exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<205)
+            INSERT INTO office_calendar_versions(event_key,revision,organizer,subject,starts_at,ends_at,context_type,context_id,visibility,people,responses,shared_write,changed_by,cancelled)
+            SELECT printf('%032d',i),1,1,'Team vroeg','2026-12-22 06:00:00','2026-12-22 07:00:00','project',4,'team','[]','[]',1,1,0 FROM n");
+        $reject(['event'=>bin2hex(random_bytes(16)),'visibility'=>'private','people'=>[]]+$event);
+        $personal=['event'=>bin2hex(random_bytes(16)),'subject'=>'Late afspraak','people'=>[],'context'=>'none:0']+$event;
+        $user(3)->save(['token'=>hash_hmac('sha256','office-agenda:v1:session3',$secret)]+$personal);
+        foreach([[],['view'=>'group','filter'=>'none:0'],['view'=>'group','event'=>$personal['event']]] as $args)
+            if(!str_contains($user(3)->render(['agenda'=>'2026-12-22']+$args),'Late afspraak'))throw new RuntimeException('Calendar filters after limit');
         putenv('OFFICE_TEST_INZET_CSRF_SECRET'.($previous===false?'':'='.$previous));
     })();
 }

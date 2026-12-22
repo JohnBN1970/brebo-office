@@ -108,12 +108,16 @@ final class OfficeAgenda
             $mysql=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
             if(!$this->rows('SELECT id FROM office_operator_accounts WHERE id=? AND active=1'.($mysql?' FOR UPDATE':''),[$this->user->operatorId]))
                 throw new DomainException('Account niet actief.');
+            $since=$mysql?'CURRENT_TIMESTAMP - INTERVAL 24 HOUR':"datetime('now','-1 day')";
+            $writes=$this->rows("SELECT COUNT(*) AS n FROM office_calendar_versions WHERE changed_by=? AND recorded_at>=$since",[$this->user->operatorId]);
+            if((int)$writes[0]['n']>=100)throw new DomainException('Daglimiet van 100 agendawijzigingen bereikt.');
             $old=$this->rows(self::CURRENT.' AND v.event_key=?'.($this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''),[$key])[0]??null;
             $reply=$old && isset($post['reply']);
             if(($old && ((!$reply && (string)$old['organizer']!==$this->user->operatorId) || $old['cancelled']))
               || (string)($old['revision']??0)!==(string)$post['rev'])throw new DomainException('Afspraak gewijzigd. Ververs de agenda.');
             $cancel=!$reply && $old && isset($post['cancel']);
             $responses=[];
+            $sharedWrite=0;
             if($cancel || $reply){
                 $responses=json_decode($old['responses'],true,512,JSON_THROW_ON_ERROR);
                 if($reply){
@@ -140,9 +144,10 @@ final class OfficeAgenda
                     throw new DomainException('Controleer de deelnemers. Privé is alleen voor jezelf.');
                 if(count($people)>50)throw new DomainException('Kies maximaal 50 deelnemers.');
                 if(array_diff($people,[$this->person]) || $visibility==='team'){
-                    $since=$mysql?'CURRENT_TIMESTAMP - INTERVAL 24 HOUR':"datetime('now','-1 day')";
+                    $sharedWrite=1;
+
                     $volume=$this->rows("SELECT COUNT(*) AS n FROM office_calendar_versions
-                        WHERE organizer=? AND changed_by=organizer AND cancelled=0 AND recorded_at>=$since",[$this->user->operatorId]);
+                        WHERE organizer=? AND shared_write=1 AND recorded_at>=$since",[$this->user->operatorId]);
                     if((int)$volume[0]['n']>=20)throw new DomainException('Daglimiet voor gedeelde afspraken bereikt.');
                 }
                 if(in_array($this->person,$people,true))$responses[$this->person]='yes';
@@ -150,9 +155,9 @@ final class OfficeAgenda
                 $data=[$subject,self::utc($day),self::utc($end),$type,$id,$visibility,json_encode($people,JSON_THROW_ON_ERROR)];
             }
             $q=$this->db->prepare('INSERT INTO office_calendar_versions
-                (event_key,revision,organizer,subject,starts_at,ends_at,context_type,context_id,visibility,people,responses,changed_by,cancelled)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
-            $q->execute([$key,1+(int)$post['rev'],$old['organizer']??$this->user->operatorId,...$data,json_encode($responses,JSON_THROW_ON_ERROR),$this->user->operatorId,(int)$cancel]);
+                (event_key,revision,organizer,subject,starts_at,ends_at,context_type,context_id,visibility,people,responses,shared_write,changed_by,cancelled)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+            $q->execute([$key,1+(int)$post['rev'],$old['organizer']??$this->user->operatorId,...$data,json_encode($responses,JSON_THROW_ON_ERROR),$sharedWrite,$this->user->operatorId,(int)$cancel]);
             $this->db->commit();
             return '/office-test/?agenda='.$day->format('Y-m-d').'&view=group#agenda';
         }catch(\Throwable $e){
@@ -161,21 +166,25 @@ final class OfficeAgenda
         }
     }
 
-    private function period(Date $start,Date $end): array
+    private function period(Date $start,Date $end,bool $group=false,string $filter="",string $focus="",bool $alerts=false): array
     {
-        $rows=$this->rows(self::CURRENT.' AND v.cancelled=0 AND v.starts_at<? AND v.ends_at>? ORDER BY v.starts_at',
-            [self::utc($end),self::utc($start)]);
+        $query=$this->db->prepare(self::CURRENT.' AND v.cancelled=0 AND v.starts_at<? AND v.starts_at>=? AND v.ends_at>?
+            ORDER BY CASE WHEN v.event_key=? THEN 0 ELSE 1 END,v.starts_at,v.event_key');
+        $query->execute([self::utc($end),self::utc($start->modify('-2 days')),self::utc($start),$focus]);
         $result=[];
         $teams=[];
         $pending=[];
-        foreach($rows as $v){
+        while($v=$query->fetch(PDO::FETCH_ASSOC)){
             $owner=(string)$v['organizer']===$this->user->operatorId;
             $project=$v['context_type']==='project';
             $ctx=$v['context_type'].':'.$v['context_id'];
+            if($filter!=='' && $filter!==$ctx && $v['event_key']!==$focus)continue;
             $member=$project && array_key_exists($this->person,($teams[$ctx]??=$this->team($ctx)));
             $invited=in_array($this->person,json_decode($v['people'],true),true) && (!$project || $member);
             if(!$owner && ($v['visibility']==='private' || (!$invited && !($member && $v['visibility']==='team'))))continue;
             $v['response']=json_decode($v['responses'],true)[$this->person]??'pending';
+            if(!$group && !$invited && !$owner && $v['event_key']!==$focus)continue;
+            if($alerts && (!$invited || $v['response']==='no'))continue;
             if(!$owner && $v['response']==='pending' && $v['visibility']!=='team'){
                 $pending[$v['organizer']]=1+($pending[$v['organizer']]??0);
                 if($pending[$v['organizer']]>20)continue;
@@ -195,7 +204,7 @@ final class OfficeAgenda
     {
         $now=new Date('now',$this->zone);
         $items=[];
-        foreach($this->period($now,$now->modify('+24 hours')) as $v){
+        foreach($this->period($now,$now->modify('+24 hours'),false,'','',true) as $v){
             if(count($items)>=10)break;
             if($v['invited'] && $v['response']!=='no')$items[]=['day'=>$v['start']->format('Y-m-d'),'key'=>$v['event_key'],
                 'text'=>$v['start']->format('d-m H:i').' · '.$v['subject']];
@@ -206,8 +215,8 @@ final class OfficeAgenda
     public static function reserve(PDO $db,Date $start,array $team,array &$availability): void
     {
         if(!$team || !self::enabled($db))return;
-        $q=$db->prepare(self::CURRENT.' AND v.cancelled=0 AND v.starts_at<? AND v.ends_at>?');
-        $q->execute([self::utc($start->modify('+7 days')),self::utc($start)]);
+        $q=$db->prepare(self::CURRENT.' AND v.cancelled=0 AND v.starts_at<? AND v.starts_at>=? AND v.ends_at>?');
+        $q->execute([self::utc($start->modify('+7 days')),self::utc($start->modify('-2 days')),self::utc($start)]);
         $member=$db->prepare('SELECT 1 FROM office_inzet_project_team WHERE project_id=? AND person_id=?');
         while($v=$q->fetch(PDO::FETCH_ASSOC)){
             foreach(array_intersect($team,json_decode($v['people'],true,512,JSON_THROW_ON_ERROR)) as $person){
@@ -231,7 +240,8 @@ final class OfficeAgenda
         $group=($get['view']??'')==='group';
         $url=static fn($d,$g)=>'/office-test/?agenda='.$d->format('Y-m-d').'&amp;view='.($g?'group':'mine');
         $base=$url($day,$group);
-        $events=$this->period($start,$start->modify('+7 days'));
+        $focus=(string)($get['event']??'');
+        $events=$this->period($start,$start->modify('+7 days'),$group,(string)($get['filter']??''),$focus);
         $html='<section class="panel" id="agenda"><h2>'.($group?'Groepsagenda':'Mijn agenda').'</h2><nav class="quicklinks">';
         foreach(['Mijn agenda'=>false,'Groepsagenda'=>true] as $name=>$mode)
             $html.='<a href="'.$url($day,$mode).'#agenda">'.$name.'</a>';
@@ -252,7 +262,7 @@ final class OfficeAgenda
             $list='';
             foreach($events as $v){
                 $ctx=$v['context_type'].':'.$v['context_id'];
-                if((!$group&&!$v['mine']) || ($filter!==''&&$ctx!==$filter) || $v['end']<=$date || $v['start']>=$date->modify('+1 day'))continue;
+                if($v['end']<=$date || $v['start']>=$date->modify('+1 day'))continue;
                 $key=$v['event_key'];
                 if(($get['event']??'')===$key)$selected=$v;
                 $list.='<li><a href="'.$url($date,$group).'&amp;event='.$key.'#appointment">'.$v['start']->format('d-m H:i').' – '.$v['end']->format('d-m H:i').' · '.$e($v['subject']).'</a>'.($v['invited']?' · '.(['yes'=>'Geaccepteerd','no'=>'Geweigerd','pending'=>'Uitgenodigd'][$v['response']]):'').' '.$e($options[$ctx]??'').'</li>';
