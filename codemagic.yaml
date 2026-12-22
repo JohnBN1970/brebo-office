@@ -32,7 +32,7 @@ workflows:
       - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.app
 
   brebo-onsite-ios:
-    name: BREBO OnSite iOS
+    name: OnSite iOS
     instance_type: mac_mini_m2
     max_build_duration: 45
     integrations:
@@ -108,7 +108,7 @@ workflows:
         auth: integration
 
   brebo-onsite-office-test-ios:
-    name: BREBO OnSite Office-test iOS
+    name: OnSite Office-test iOS
     instance_type: mac_mini_m2
     max_build_duration: 45
     integrations:
@@ -119,7 +119,7 @@ workflows:
         distribution_type: app_store
         bundle_identifier: nl.brebo.onsite
       vars:
-        # Numeric ID of the existing BREBO OnSite App Store Connect registration.
+        # Numeric ID of the existing OnSite App Store Connect registration.
         APP_STORE_CONNECT_ALTOOL_ADDITIONAL_ARGUMENTS: "--apple-id 6814138339"
         XCODE_PROJECT: ios/CrewPOC/BreboCrewPOC.xcodeproj
         XCODE_SCHEME: BreboCrewPOC

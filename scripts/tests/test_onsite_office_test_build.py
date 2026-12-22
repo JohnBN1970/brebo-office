@@ -13,7 +13,7 @@ spec.loader.exec_module(module)
 class OfficeTestBuildTest(unittest.TestCase):
     def test_only_test_metadata_changes_and_repeat_is_safe(self):
         original = {
-            'CFBundleDisplayName': 'BREBO OnSite',
+            'CFBundleDisplayName': 'OnSite',
             'OnSiteAPIBaseURL': 'https://sboffice.brebobv.nl',
             'CFBundleVersion': '$(CURRENT_PROJECT_VERSION)',
             'CFBundleURLTypes': [{'CFBundleURLSchemes': ['brebo-onsite']}],
@@ -24,7 +24,7 @@ class OfficeTestBuildTest(unittest.TestCase):
             path.write_bytes(plistlib.dumps(original))
             module.configure(path)
             expected = dict(original, OnSiteAPIBaseURL='https://office-test.brebobv.nl/office-test',
-                            OnSiteEnvironment='office-test', CFBundleDisplayName='OnSite Test')
+                            OnSiteEnvironment='office-test', CFBundleDisplayName='OnSite')
             self.assertEqual(plistlib.loads(path.read_bytes()), expected)
             first = path.read_bytes()
             module.configure(path)
@@ -34,7 +34,7 @@ class OfficeTestBuildTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'Info.plist'
             for name, url in [('Another App', 'https://sboffice.brebobv.nl'),
-                              ('BREBO OnSite', 'https://unknown.example')]:
+                              ('OnSite', 'https://unknown.example')]:
                 path.write_bytes(plistlib.dumps({'CFBundleDisplayName': name, 'OnSiteAPIBaseURL': url}))
                 before = path.read_bytes()
                 with self.assertRaises(ValueError):
