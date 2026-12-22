@@ -276,13 +276,17 @@ $review = new OfficeCalcDealRevisionGuard($db);
 $review->review(12,7,3,static fn(PDO $db,int $actor,int $id): bool => $actor===7 && $id===$deal);
 check((int)$db->query('SELECT reviewed_by FROM office_calc_deal_revision_reviews WHERE draft_id=12 AND deal_revision=3')->fetchColumn()===7,'Calculation revision review');
 
+foreach (['1.0000' => '1', '2.5000' => '2,5', '10.0100' => '10,01'] as $quantity => $expected) {
+    check(\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::displayQuantity($quantity) === $expected, 'Quotation quantity display: '.$quantity);
+}
+
 $storage = sys_get_temp_dir().'/brebo-quotation-ci-'.bin2hex(random_bytes(8));
 check(mkdir($storage,0700),'Private test storage');
 try {
     $db->beginTransaction();
     $pdf = (new OfficeIssuedQuotationPdf($db,new OfficePrivateFileStorage($storage)))->issue($deal,$quotation,2);
     $db->commit();
-    check($number==='O-000001-01' && str_contains($pdf['bytes'],$number) && str_contains($pdf['bytes'],'1.2345 x Gemengde regel')
+    check($number==='O-000001-01' && str_contains($pdf['bytes'],$number) && str_contains($pdf['bytes'],'1,2345 x Gemengde regel')
         && str_contains($pdf['bytes'],'125,67') && $pdf['sha256']===hash('sha256',$pdf['bytes']),'Issued PDF identity');
     $document = $db->query('SELECT * FROM office_issued_quotation_documents')->fetch(PDO::FETCH_ASSOC);
     check((int)$document['quotation_version']===2 && $document['quotation_number']===$number
