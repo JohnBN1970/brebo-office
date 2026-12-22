@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+require_once dirname(__DIR__) . '/src/Intake/OfficeProductionRuntime.php';
+\Brebo\Office\Intake\OfficeProductionRuntime::requireDispatchedHandler(__FILE__, $_SERVER);
+
+
 // Read-only native Office project portfolio, isolated from Drupal.
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
