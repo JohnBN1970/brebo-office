@@ -49,6 +49,15 @@ if(in_array('sqlite',PDO::getAvailableDrivers(),true)){
         $reject(['visibility'=>'team','people'=>[]]+$event);
         if(str_contains($owner->render(['agenda'=>'2026-12-22','new'=>1,'context'=>'project:4']),'value="team"'))throw new RuntimeException('Read-only publication control');
         $owner->save($event);
+        foreach(['day'=>1,'week'=>7,'month'=>35] as $span=>$length){
+            $grid=$owner->render(['agenda'=>'2026-12-22','span'=>$span]);
+            if(substr_count($grid,'data-date=')!==$length || !str_contains($grid,'data-matrix="'.$span.'"')
+                || !str_contains($grid,'data-kind="project"') || !str_contains($grid,'data-from="2026-12-22T09:00"'))
+                throw new RuntimeException('Calendar matrix '.$span);
+        }
+        $form=$owner->render(['agenda'=>'2026-12-22','hour'=>'16','half'=>'1','new'=>1]);
+        if(!str_contains($form,'2026-12-22T16:30') || !str_contains($form,'2026-12-22T17:30'))
+            throw new RuntimeException('Calendar slot');
         $answer=['token'=>hash_hmac('sha256','office-agenda:v1:session2',$secret),'event'=>$event['event']];
         $state=static fn()=>json_decode($db->query('SELECT responses FROM office_calendar_versions ORDER BY revision DESC LIMIT 1')->fetchColumn(),true);
         if($state()!==[])throw new RuntimeException('Automatic reservation');

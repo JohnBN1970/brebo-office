@@ -400,3 +400,193 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',init);
   else init();
 })();
+
+;(() => {
+  function calendar() {
+    const root=document.querySelector('#agenda[data-matrix]');
+    if(!root)return;
+    const source=root.querySelector('.cal-days');
+    const days=Array.from(source.children);
+    const el=(tag,cls='',text='')=>{
+      const n=document.createElement(tag); n.className=cls; n.textContent=text; return n;
+    };
+    const params=new URLSearchParams(location.search);
+    const group=params.get('view')==='group';
+    const month=root.dataset.matrix==='month';
+    const people=new Map(), seen=new Set(), events=[];
+    const minutes=s=>Number(s.slice(11,13))*60+Number(s.slice(14,16));
+    const clock=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+    for(const a of source.querySelectorAll('a[data-from]')){
+      const key=new URL(a.href).searchParams.get('event');
+      if(seen.has(key))continue;
+      seen.add(key);
+      const data=a.dataset, members=Object.entries(JSON.parse(data.people));
+      if(!members.length)members.push(['none','Zonder deelnemer']);
+      for(const [id,name] of members)people.set(id,name);
+      events.push({a,key,...data,ids:members.map(([id])=>id),info:a.parentElement.textContent});
+    }
+    const nav=root.querySelector('.cal-controls');
+    const legend=el('div','cal-key');
+    for(const [kind,name] of Object.entries({project:'Project',sales:'Sales',internal:'Intern',survey:'Opname / inspectie',private:'Privé',conflict:'Overlap'}))
+      legend.append(el('span','cal-'+kind,name));
+    const wrap=el('div','cal-scroll');
+    wrap.tabIndex=0;
+    source.before(legend,wrap);
+    let all=false,drag=null;
+    const move=(event,date,m)=>{
+      const url=new URL(event.a.href);
+      const end=drag.resize;
+      url.searchParams.set(end?'extend':'move',date+'T'+clock(m));
+      url.searchParams.set('version',event.rev);
+      location.assign(url.href);
+    };
+    function card(event,conflict){
+      const a=el('a','cal-block cal-'+(conflict?'conflict':event.kind));
+      a.href=event.a.href;
+      a.title=event.info;
+      a.append(el('b','',(conflict?'Overlap · ':'')+event.from.slice(11)+'–'+event.to.slice(11)),el('span','',event.label));
+      if(event.owner==='1'&&!month){
+        const grip=el('span','cal-grip','↕');
+        grip.title='Sleep om de eindtijd te wijzigen';
+        grip.draggable=true; a.draggable=true;
+        a.append(grip);
+        a.addEventListener('dragstart',e=>{
+          drag={event,resize:e.target===grip};
+          e.dataTransfer.setData('text/plain',event.key);
+          e.dataTransfer.effectAllowed='move';
+        });
+        a.addEventListener('dragend',()=>{drag=null;});
+      }else a.draggable=false;
+      return a;
+    }
+    function slot(day,m){
+      const url=new URL(day.dataset.new,document.baseURI);
+      url.searchParams.set('hour',String(Math.floor(m/60)));
+      url.searchParams.set('half',String(m%60===30?1:0));
+      const a=el('a','cal-slot','+');
+      a.href=url.href;
+      a.title='Afspraak '+day.dataset.date+' '+clock(m);
+      a.setAttribute('aria-label',a.title);
+      return a;
+    }
+    function draw(){
+      const table=el('table','cal-table'+(month?' cal-month':''));
+      const head=table.createTHead().insertRow(),body=table.createTBody();
+      const th=(row,label)=>row.append(el('th','',label));
+      if(month){
+        ['Ma','Di','Wo','Do','Vr','Za','Zo'].forEach(x=>th(head,x));
+        let row;
+        days.forEach((day,i)=>{
+          if(i%7===0)row=body.insertRow();
+          const td=row.insertCell(),date=day.dataset.date;
+          const link=slot(day,540);
+          link.textContent=date.slice(8)+'-'+date.slice(5,7)+' ＋';td.append(link);
+          if(date===root.dataset.day)td.className='cal-current';
+          for(const event of events)if(event.from<date+'T24:00'&&event.to>date+'T00:00')td.append(card(event,false));
+        });
+      }else{
+        let first=all?0:420,last=all?1440:1020;
+        const cols=[];
+        for(const day of days){
+          const date=day.dataset.date;
+          const items=events.filter(e=>e.from<date+'T24:00'&&e.to>date+'T00:00').map(e=>{
+            const start=e.from.slice(0,10)<date?0:minutes(e.from);
+            const end=e.to.slice(0,10)>date?1440:minutes(e.to);
+            const low=Math.floor(start/30)*30,high=Math.max(low+30,Math.ceil(end/30)*30);
+            first=Math.min(first,low);last=Math.max(last,high);
+            return {...e,start,end,low,high};
+          }).sort((a,b)=>a.start-b.start);
+          const present=new Set(items.flatMap(e=>e.ids));
+          for(const [id,name] of group&&present.size?[...people].filter(([key])=>present.has(key)):[['','']]){
+            const lanes=[[]], subset=items.filter(e=>!id||e.ids.includes(id));
+            for(const item of subset){
+              const conflict=subset.some(o=>o!==item&&o.start<item.end&&item.start<o.end);
+              let lane=lanes.find(l=>!l.length||l[l.length-1].high<=item.low);
+              if(!lane){lane=[];lanes.push(lane);}
+              lane.push({...item,conflict});
+            }
+            for(const lane of lanes)cols.push({day,name,lane});
+          }
+        }
+        th(head,'Tijd');
+        for(const c of cols)th(head,c.day.querySelector('h3').textContent+' '+c.name);
+        for(let m=first;m<last;m+=30){
+          const row=body.insertRow();th(row,clock(m));
+          for(const {day,lane} of cols){
+            const item=lane.find(e=>e.low<=m&&e.high>m);
+            if(item&&item.low!==m)continue;
+            const td=row.insertCell();
+            if(day.dataset.date===root.dataset.day)td.className='cal-current';
+            if(item){td.rowSpan=(item.high-m)/30;td.append(card(item,item.conflict));}
+            else td.append(slot(day,m));
+            td.addEventListener('dragover',e=>{if(drag)e.preventDefault();});
+            td.addEventListener('drop',e=>{
+              if(!drag)return;
+              e.preventDefault();
+              const box=td.getBoundingClientRect();
+              const offset=Math.min(td.rowSpan-1,Math.max(0,Math.floor((e.clientY-box.top)/box.height*td.rowSpan)));
+              move(drag.event,day.dataset.date,m+30*offset);
+            });
+          }
+        }
+      }
+      wrap.replaceChildren(table);
+      source.hidden=true;
+    }
+    if(!month){
+      const toggle=el('button','','24 uur');
+      toggle.type='button';
+      toggle.onclick=()=>{all=!all;toggle.textContent=all?'Werkdag':'24 uur';draw();};
+      nav.append(toggle);
+    }
+    draw();
+    if(location.hash==='#appointment')root.querySelector('#appointment')?.scrollIntoView();
+    const context=root.querySelector('select[name=context]');
+    const editor=root.querySelector('input[name=subject]')?.form;
+    if(context&&editor){
+      const button=context.form.querySelector('button');
+      button.hidden=true;
+      context.addEventListener('change',async()=>{
+        const choice=context.value;
+        const oldVisibility=editor.elements.visibility.value;
+        const submit=editor.querySelector('button');
+        submit.disabled=true;
+        button.hidden=false;
+        button.textContent='Bezig met laden…';
+        button.disabled=true;
+        try{
+          const url=new URL(location.href);
+          url.searchParams.set('context',choice);
+          const response=await fetch(url,{credentials:'same-origin'});
+          const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+          const next=doc.querySelector('#appointment input[name=subject]')?.form;
+          if(context.value!==choice)return;
+          if(!response.ok||!next||next.elements.context.value!==choice)throw Error();
+          for(const selector of ['fieldset','select[name=visibility]','p strong']){
+            editor.querySelector(selector).replaceWith(next.querySelector(selector));
+          }
+          editor.elements.context.value=choice;
+          if(oldVisibility==='private')editor.elements.visibility.value='private';
+          submit.disabled=false; button.hidden=true;
+        }catch{
+          if(context.value===choice){button.disabled=false;button.textContent='Laden mislukt · pagina opnieuw laden';}
+        }
+      });
+      editor.addEventListener('submit',e=>{if(context.value!==editor.elements.context.value)e.preventDefault();});
+    }
+    if(editor&&params.get('version')===editor.elements.rev.value&&params.get('event')===editor.elements.event.value){
+      const start=editor.elements.start,end=editor.elements.end;
+      const duration=end.valueAsNumber-start.valueAsNumber;
+      const target=params.get('move')||params.get('extend');
+      if(target&&/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(target)&&days.some(d=>d.dataset.date===target.slice(0,10))){
+        if(params.has('move')){
+          start.value=target;
+          if(start.value)end.valueAsNumber=start.valueAsNumber+duration;
+        }else end.value=target;
+        editor.prepend(el('strong','','Controleer de nieuwe tijden en sla de afspraak op.'));
+      }
+    }
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',calendar);
+  else calendar();
+})();

@@ -236,28 +236,49 @@ final class OfficeAgenda
         $today=new Date('today',$this->zone);
         $full=isset($get['agenda']);
         $day=$full?self::time($get['agenda'].'T00:00'):$today;
-        $start=$full?$day->modify('monday this week'):$today;
         $group=($get['view']??'')==='group';
-        $url=static fn($d,$g)=>'/office-test/?agenda='.$d->format('Y-m-d').'&amp;view='.($g?'group':'mine');
+        $modes=['day'=>'Dag','week'=>'Week','month'=>'Maand'];
+        $mode=$full&&is_string($get['span']??null)&&isset($modes[$get['span']])?$get['span']:'week';
+        $start=match($mode){
+            'month'=>$day->modify('first day of this month')->modify('monday this week'),
+            'day'=>$day,default=>$full?$day->modify('monday this week'):$today
+        };
+        $days=!$full?7:match($mode){
+            'day'=>1,'month'=>(int)$start->diff($day->modify('last day of this month')->modify('sunday this week'))->days+1,default=>7
+        };
+        $options=$full?$this->contexts():[];
+        $filter=is_string($get['filter']??null)&&isset($options[$get['filter']])?$get['filter']:'';
+        $url=static fn($d,$g,$span=null)=>'/office-test/?agenda='.$d->format('Y-m-d').'&amp;view='.($g?'group':'mine')
+            .'&amp;span='.($span??$mode).($filter!==''?'&amp;filter='.rawurlencode($filter):'');
         $base=$url($day,$group);
         $focus=(string)($get['event']??'');
-        $events=$this->period($start,$start->modify('+7 days'),$group,(string)($get['filter']??''),$focus);
-        $html='<section class="panel" id="agenda"><h2>'.($group?'Groepsagenda':'Mijn agenda').'</h2><nav class="quicklinks">';
-        foreach(['Mijn agenda'=>false,'Groepsagenda'=>true] as $name=>$mode)
-            $html.='<a href="'.$url($day,$mode).'#agenda">'.$name.'</a>';
-        $html.='<a href="'.$base.'&amp;new=1#appointment">+ Afspraak</a></nav>';
-        if($full)$html.='<p><a href="'.$url($start->modify('-7 days'),$group).'#agenda">← Vorige</a> · Week '.$start->format('W / o').' · <a href="'.$url($today,$group).'#agenda">Vandaag</a> · <a href="'.$url($start->modify('+7 days'),$group).'#agenda">Volgende →</a></p>';
-        $options=$full?$this->contexts():[];
+        $events=$this->period($start,$start->modify("+$days days"),$group,$filter,$focus);
+        $html='<section class="panel" id="agenda"'.($full?' data-matrix="'.$mode.'" data-day="'.$day->format('Y-m-d').'"':'').'><h2>'.($group?'Groepsagenda':'Mijn agenda').'</h2><nav class="quicklinks">';
+        foreach(['Mijn agenda'=>false,'Groepsagenda'=>true] as $name=>$isGroup)
+            $html.='<a href="'.$url($day,$isGroup).'#agenda">'.$name.'</a>';
+        $html.='<a href="'.$base.'&amp;new=1&amp;context='.rawurlencode($filter?:'none:0').'#appointment">+ Afspraak</a></nav>';
+        if($full){
+            $pivot=$mode==='month'?$day->modify('first day of this month'):$day;
+            $title=match($mode){
+                'day'=>$day->format('d-m-Y'),'month'=>['','Januari','Februari','Maart','April','Mei','Juni','Juli','Augustus','September','Oktober','November','December'][(int)$day->format('n')].$day->format(' Y'),
+                default=>'Week '.$start->format('W / o')
+            };
+            $html.='<nav class="cal-controls">';
+            foreach($modes as $k=>$label)$html.='<a href="'.$url($day,$group,$k).'#agenda"'.($mode===$k?' aria-current="page"':'').'>'.$label.'</a>';
+            $html.='<a href="'.$url($pivot->modify("-1 $mode"),$group).'#agenda">← Vorige</a><strong>'.$title.'</strong><a href="'.$url($today,$group).'#agenda">Vandaag</a><a href="'.$url($pivot->modify("+1 $mode"),$group).'#agenda">Volgende →</a></nav>';
+        }
         if(count($events)>=200)$html.='<p>Maximaal 200 afspraken zichtbaar. Per organisator worden maximaal 20 open uitnodigingen getoond.</p>';
         $selected=null;
-        $filter=$get['filter']??'';
+
         if($full){
-            $html.='<form method="get" action="/office-test/#agenda"><input type="hidden" name="agenda" value="'.$day->format('Y-m-d').'"><input type="hidden" name="view" value="'.($group?'group':'mine').'"><label>Filter <select name="filter"><option value="">Alle afspraken</option>';
+            $html.='<form method="get" action="/office-test/#agenda"><input type="hidden" name="agenda" value="'.$day->format('Y-m-d').'"><input type="hidden" name="view" value="'.($group?'group':'mine').'"><input type="hidden" name="span" value="'.$mode.'"><label>Filter <select name="filter"><option value="">Alle afspraken</option>';
             foreach($options as $key=>$name)$html.='<option value="'.$key.'"'.($key===$filter?' selected':'').'>'.$e($name).'</option>';
             $html.='</select></label> <button>Toon</button></form>';
         }
         $count=0;
-        for($i=0;$i<7;$i++){
+        $rosters=[];
+        if($full)$html.='<div class="cal-days">';
+        for($i=0;$i<$days;$i++){
             $date=$start->modify("+$i days");
             $list='';
             foreach($events as $v){
@@ -265,11 +286,28 @@ final class OfficeAgenda
                 if($v['end']<=$date || $v['start']>=$date->modify('+1 day'))continue;
                 $key=$v['event_key'];
                 if(($get['event']??'')===$key)$selected=$v;
-                $list.='<li><a href="'.$url($date,$group).'&amp;event='.$key.'#appointment">'.$v['start']->format('d-m H:i').' – '.$v['end']->format('d-m H:i').' · '.$e($v['subject']).'</a>'.($v['invited']?' · '.(['yes'=>'Geaccepteerd','no'=>'Geweigerd','pending'=>'Uitgenodigd'][$v['response']]):'').' '.$e($options[$ctx]??'').'</li>';
+                $meta='';
+                if($full){
+                    $rosterKey=$v['context_type']==='project'?$ctx:'none:0';
+                    $rosters[$rosterKey]??=isset($options[$ctx])?$this->team($ctx):[];
+                    $names=[];
+                    $answers=json_decode($v['responses'],true);
+                    foreach(json_decode($v['people'],true) as $pid){
+                        if(isset($options[$ctx],$rosters[$rosterKey][$pid])&&($answers[$pid]??'')!=='no')$names[$pid]=$rosters[$rosterKey][$pid];
+                    }
+                    $kind=$v['visibility']==='private'?'private':(preg_match('/\\b(inspectie|opname|inmeten)\\b/iu',$v['subject'])?'survey':match($v['context_type']){
+                        'project'=>'project','deal','relation'=>'sales',default=>'internal'
+                    });
+                    $meta=' data-people="'.$e(json_encode((object)$names)).'" data-kind="'.$kind.'" data-owner="'.(int)$v['owner'].'" data-from="'.$v['start']->format('Y-m-d\\TH:i').'" data-to="'.$v['end']->format('Y-m-d\\TH:i').'" data-label="'.$e($v['subject']).'" data-rev="'.(int)$v['revision'].'"';
+                }
+                $list.='<li><a'.$meta.' href="'.$url($date,$group).'&amp;event='.$key.'#appointment">'.$v['start']->format('d-m H:i').' – '.$v['end']->format('d-m H:i').' · '.$e($v['subject']).'</a>'.($v['invited']?' · '.(['yes'=>'Geaccepteerd','no'=>'Geweigerd','pending'=>'Uitgenodigd'][$v['response']]):'').' '.$e($options[$ctx]??'').'</li>';
                 $count++;
             }
+            if($full)$html.='<div data-date="'.$date->format('Y-m-d').'" data-new="'.$url($date,$group).'&amp;new=1&amp;context='.rawurlencode($filter?:'none:0').'#appointment">';
             if($full||$list!=='')$html.='<h3>'.['Ma','Di','Wo','Do','Vr','Za','Zo'][$date->format('N')-1].' '.$date->format('d-m').'</h3>'.($list?'<ul>'.$list.'</ul>':'Geen afspraken');
+            if($full)$html.='</div>';
         }
+        if($full)$html.='</div>';
         if(!$count&&!$full)$html.='<p>Geen afspraken in de komende zeven dagen.</p>';
         if(!$full || (!$selected&&!isset($get['new'])))return $html.'</section>';
         $html.='<article id="appointment"><h3>'.$e($selected['subject']??'Nieuwe afspraak').'</h3>';
@@ -288,18 +326,19 @@ final class OfficeAgenda
                 $html.='<p>Versie '.$r['revision'].' · '.$r['recorded_at'].' UTC · '.$e($r['subject']).'</p>';
             $html.='</details>';
         }else{
-            $html.='<form action="/office-test/#appointment"><input type="hidden" name="agenda" value="'.$day->format('Y-m-d').'"><input type="hidden" name="new" value="1"><label>Koppeling <select name="context">';
+            $html.='<form action="/office-test/#appointment"><input type="hidden" name="agenda" value="'.$day->format('Y-m-d').'"><input type="hidden" name="new" value="1"><input type="hidden" name="view" value="'.($group?'group':'mine').'"><input type="hidden" name="span" value="'.$mode.'"><label>Koppeling <select name="context">';
             foreach($options as $key=>$name)$html.='<option value="'.$key.'"'.($key===$ctx?' selected':'').'>'.$e($name).'</option>';
             $html.='</select></label> <button>Deelnemers ophalen</button></form>';
         }
-        if(!$selected && !isset($get['context']))return $html.'Kies een koppeling of losse afspraak en haal de deelnemers op.</article></section>';
+        $hour=filter_var($get['hour']??9,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>23,'default'=>9]]);
+        $slot=$day->setTime($hour,($get['half']??'')==='1'?30:0);
         if(!$this->token)return $html.'Opslaan niet beschikbaar.</article></section>';
         $html.='<form method="post" action="/office-test/?agenda_save=1">';
         foreach(['token'=>$this->token,'event'=>$selected['event_key']??bin2hex(random_bytes(16)),'rev'=>$selected['revision']??0,'context'=>$ctx] as $key=>$val)
             $html.='<input type="hidden" name="'.$key.'" value="'.$e($val).'">';
         $html.='<p><strong>'.$e($options[$ctx]).'</strong></p><label>Onderwerp <input name="subject" required maxlength="160" value="'.$e($selected['subject']??'').'"></label>';
         foreach(['start'=>'Van','end'=>'Tot'] as $key=>$name)
-            $html.='<p><label>'.$name.' <input type="datetime-local" required name="'.$key.'" value="'.($selected[$key]??$day->setTime($key==='start'?9:10,0))->format('Y-m-d\TH:i').'"></label></p>';
+            $html.='<p><label>'.$name.' <input type="datetime-local" required name="'.$key.'" value="'.($selected[$key]??($key==='start'?$slot:$slot->modify('+1 hour')))->format('Y-m-d\TH:i').'"></label></p>';
         $html.='<label>Zichtbaar voor <select name="visibility">';
         foreach(['invited'=>'Deelnemers','private'=>'Privé','team'=>'Projectteam'] as $k=>$label){
             if($k==='team'&&!$this->mayPublish($ctx))continue;

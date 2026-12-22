@@ -608,3 +608,37 @@ body.office-mail-page main #mail-ai .mail-invoice-fields dd { margin:0;min-width
 @keyframes office-notification-ring{0%,100%{transform:rotate(0)}20%,60%{transform:rotate(-18deg)}40%,80%{transform:rotate(18deg)}}
 @media(prefers-reduced-motion:reduce){.office-notifications[data-ringing=true] .office-notification-icon{animation:none}}
 @media(max-width:500px){.office-notification-panel{position:fixed;left:16px;right:16px;top:auto;width:auto}}
+
+/* Agenda */
+main.content:has(#agenda[data-matrix]){max-width:none;min-width:0}
+main.content:has(#agenda[data-matrix]) > :is(h1,.intro),
+main.content #agenda[data-matrix] ~ :not(script){display:none}
+#agenda[data-matrix]{max-width:100%;min-width:0;box-sizing:border-box;scroll-margin-top:5rem}
+#agenda .cal-controls,#agenda .cal-key{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin:.65rem 0}
+#agenda .cal-controls a,#agenda .cal-key span{border-radius:.45rem;padding:.3rem .6rem;font-size:.85rem}
+#agenda .cal-controls a[aria-current]{background:var(--office-blue);color:white}
+#agenda .cal-key span,#agenda a.cal-block{color:white;text-decoration:none}
+#agenda .cal-project{background:#145ba3}
+#agenda .cal-sales{background:#116642}
+#agenda .cal-internal{background:#6936a3}
+#agenda .cal-survey{background:#a34506}
+#agenda .cal-private{background:#526072}
+#agenda .cal-conflict{background:#b01c38}
+#agenda .cal-scroll{overflow:auto;max-height:70vh;border:1px solid var(--office-line);border-radius:.65rem}
+#agenda .cal-table{width:100%;border-spacing:0;border-collapse:separate;table-layout:auto;font-variant-numeric:tabular-nums}
+#agenda .cal-table :is(td,th){border:0;border-bottom:1px solid var(--office-line);border-right:1px solid var(--office-line);padding:0;white-space:normal;text-align:center;vertical-align:top}
+#agenda .cal-table th{background:#20344c;color:white;font-size:.8rem;padding:.45rem;position:sticky;z-index:1}
+#agenda .cal-table thead th{top:0;vertical-align:middle}
+#agenda .cal-table tbody th{left:0;width:4rem;font-weight:400}
+#agenda .cal-table td{min-width:8rem;height:2.2rem}
+#agenda .cal-table td.cal-current{background:color-mix(in srgb,var(--office-blue) 10%,transparent)}
+#agenda .cal-table .cal-slot{display:grid;place-items:center;min-height:2.2rem;color:transparent;text-decoration:none}
+#agenda .cal-table .cal-slot:is(:hover,:focus-visible){background:var(--office-blue);color:white}
+#agenda .cal-table.cal-month td{height:7rem}
+#agenda .cal-month .cal-slot{color:inherit;font-weight:bold}
+#agenda .cal-block{display:flex;flex-direction:column;position:relative;box-sizing:border-box;margin:1px;padding:.2rem .9rem .2rem .4rem;line-height:1.2;font-size:.78rem;text-align:left;border-radius:.35rem;overflow-wrap:anywhere}
+#agenda .cal-table:not(.cal-month) .cal-block{height:100%}
+#agenda .cal-block:hover{outline:2px solid currentColor;outline-offset:-3px}
+#agenda .cal-grip{position:absolute;bottom:.1rem;right:.2rem;cursor:ns-resize}
+#agenda #appointment{scroll-margin-top:5rem;padding-block:1rem}
+@media(max-width:700px){#agenda[data-matrix]{padding:.4rem}#agenda .cal-table td{min-width:7rem}}
