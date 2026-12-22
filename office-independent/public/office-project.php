@@ -2716,8 +2716,11 @@ if ($simpleWorkspace && $activeTab==='overzicht') {
       $projectAllocationHtml='<section class="project-panel">'.\Brebo\Office\Dashboard\OfficeMainKpiView::allocation($allocation).'</section>';
     }catch(Throwable $ignored){}
   }
+  $scenarioHtml=$financeVisible && isset($workBudgetView) && is_array($workBudgetView)
+    ? $dashboardView::costScenario($budget,$visibleCostTotal,$workBudgetView['kpis']['awarded_cents']??null,$contract)
+    : '';
   $dashboardDetails=$dashboardView::details(
-    $dashboardPlanHtml.$communicationHtml.$chartContent.$projectAllocationHtml
+    $dashboardPlanHtml.$communicationHtml.$chartContent.$scenarioHtml.$projectAllocationHtml
   );
   $dashboardHtml=$dashboardView::layout(
     $metrics,$dashboardDetails,

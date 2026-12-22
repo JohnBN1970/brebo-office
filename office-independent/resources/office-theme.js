@@ -590,3 +590,48 @@
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',calendar);
   else calendar();
 })();
+
+;(() => {
+  'use strict';
+  function estimate(value) {
+    const parts = /^(\d{1,13})(?:[,.](\d{1,2}))?$/.exec(value.trim());
+    return parts ? BigInt(parts[1])*100n + BigInt((parts[2] || '').padEnd(2,'0')) : null;
+  }
+  function euro(amount) {
+    const n = amount < 0n ? -amount : amount;
+    return (amount < 0n ? '−' : '')+'€ '+(n/100n).toLocaleString('nl-NL')+','+String(n%100n).padStart(2,'0');
+  }
+  function init() {
+    for (const box of document.querySelectorAll('details[data-cost-scenario]')) {
+      const fields = Array.from(box.querySelectorAll('input[data-estimate]'));
+      const output = box.querySelector('output');
+      const {posted,budget,contract} = box.dataset;
+      function update() {
+        const values = fields.map(field => estimate(field.value));
+        const invalid = fields.some((field,i) => field.value.trim() && values[i] === null);
+        if (invalid || values.includes(null)) {
+          output.textContent = invalid ? 'Gebruik positieve bedragen of 0, zonder duizendtallenpunten en met maximaal twee decimalen.' :
+            'Vul alle vier bedragen in om het scenario te berekenen.';
+          return;
+        }
+        const remaining = values.reduce((a,b) => a+b,0n);
+        const cost = BigInt(posted)+remaining;
+        const balance = BigInt(budget)-cost;
+        output.textContent = [
+          'Nog te boeken '+euro(remaining),
+          'Eindkosten '+euro(cost),
+          balance < 0n ? 'Boven begroting '+euro(-balance) : 'Budget over '+euro(balance),
+          contract === '' ? 'Eindresultaat onbekend zonder opdrachtsom' : 'Eindresultaat '+euro(BigInt(contract)-cost)
+        ].join(' · ');
+      }
+      box.addEventListener('input',update);
+      box.querySelector('[data-reset-estimate]').addEventListener('click',() => {
+        for (const field of fields) field.value = '';
+        update();
+      });
+      update();
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',init);
+  else init();
+})();
