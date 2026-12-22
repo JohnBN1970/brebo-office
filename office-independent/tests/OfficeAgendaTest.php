@@ -18,7 +18,7 @@ echo "Agenda capacity and time checks passed\n";
 if(in_array('sqlite',PDO::getAvailableDrivers(),true)){
     (static function(){
         $db=new PDO('sqlite::memory:');
-        $db->exec("CREATE TABLE office_calendar_versions(event_key, revision INTEGER, organizer, subject, starts_at, ends_at, context_type, context_id, visibility, people, responses, shared_write INTEGER, changed_by, cancelled INTEGER, recorded_at DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(event_key,revision));
+        $db->exec("CREATE TABLE office_calendar_versions(event_key, revision INTEGER, organizer, subject, starts_at, ends_at, context_type, context_id, visibility, people, responses, shared_write INTEGER, changed_by INTEGER, cancelled INTEGER, recorded_at DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(event_key,revision));
             CREATE TABLE office_account_personnel_links(operator_id INTEGER,person_id INTEGER);
             CREATE TABLE office_operator_accounts(id INTEGER,active);
             CREATE TABLE office_inzet_people(id INTEGER,display_name,active);
