@@ -47,6 +47,7 @@ try {
     };
     $projectId = $positiveId('project_id');
     $buildingId = $positiveId('building_id');
+    $opportunityId = $positiveId('opportunity_id');
     $query = is_string($_GET['q'] ?? null) ? trim($_GET['q']) : '';
     if (strlen($query) > 120 || (isset($_GET['q']) && !is_string($_GET['q']))) {
         throw new InvalidArgumentException('Ongeldige zoekopdracht.');
@@ -63,13 +64,41 @@ try {
             $unconnectedContext = $key;
         }
     }
+    $crmDeal = null;
+    $crmContract = [];
+    $documentsCsrf = null;
+    $documentsNotice = null;
+    if ($opportunityId !== null) {
+        if ($unconnectedContext !== null || !$operator->canEditCrm) {
+            http_response_code(404); exit('CRM-deal niet beschikbaar.');
+        }
+        require_once dirname(__DIR__).'/src/Crm/OfficeCrmDocumentContextAccess.php';
+        require_once dirname(__DIR__).'/src/Crm/OfficeDealContract.php';
+        (new \Brebo\Office\Crm\OfficeCrmDocumentContextAccess($db))
+            ->contextsForOpportunity((int)$operator->operatorId,$opportunityId,'upload');
+        $dealQuery=$db->prepare('SELECT o.id,o.title,o.stage,o.status,o.revision,o.relation_id,o.currency,r.display_name AS relation_name
+            FROM office_crm_opportunities o JOIN office_crm_relations r ON r.id=o.relation_id WHERE o.id=? LIMIT 1');
+        $dealQuery->execute([$opportunityId]);
+        $crmDeal=$dealQuery->fetch(PDO::FETCH_ASSOC) ?: null;
+        if ($crmDeal===null) { http_response_code(404); exit('CRM-deal niet gevonden.'); }
+        if (session_status()!==PHP_SESSION_ACTIVE) {
+            session_name('BREBO_DOCUMENTS_FORM');
+            session_set_cookie_params(['lifetime'=>0,'path'=>'/office-test/documenten','secure'=>true,'httponly'=>true,'samesite'=>'Strict']);
+            if (!session_start()) { http_response_code(503); exit('Documentensessie niet beschikbaar.'); }
+        }
+        if (!isset($_SESSION['documents_csrf'])) $_SESSION['documents_csrf']=bin2hex(random_bytes(32));
+        $documentsCsrf=(string)$_SESSION['documents_csrf'];
+        $documentsNotice=is_string($_SESSION['documents_notice']??null)?$_SESSION['documents_notice']:null;
+        unset($_SESSION['documents_notice']);
+        $crmContract=(new \Brebo\Office\Crm\OfficeDealContract($db))->latest($opportunityId);
+    }
     $nativeReady = getenv('OFFICE_NATIVE_PROJECTS_ENABLED') === 'enabled'
         && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED') === 'enabled';
     $project = null;
     $building = null;
     $projects = [];
     $linkedBuildings = [];
-    if ($nativeReady && $unconnectedContext === null) {
+    if ($nativeReady && $unconnectedContext === null && $opportunityId === null) {
         $access = new OfficeNativeProjectAccess($db);
         if ($projectId !== null) {
             if (!$access->canRead($operator->operatorId, $projectId)) {
@@ -170,6 +199,51 @@ header('Content-Type: text/html; charset=utf-8');
 <section role="status"><h2>Documenten bij dit onderdeel</h2>
 <p>Documenten aanmaken voor <?= $unconnectedContext === 'person_id' ? 'medewerkers' : 'relaties en de organisatie' ?> is nog niet aangesloten. Er is niets opgeslagen.</p>
 <p><a href="<?= $unconnectedContext === 'person_id' ? '/office-test/personeel/medewerkers' : '/office-test/crm/relaties' ?>">Terug naar het onderdeel</a></p></section>
+<?php elseif ($crmDeal !== null): ?>
+<section class="document-context">
+<h2><?= $e($crmDeal['title']) ?></h2>
+<p class="document-muted">Deal #<?= (int)$crmDeal['id'] ?> · <?= $e($crmDeal['relation_name']) ?> · <?= $e($crmDeal['stage']) ?></p>
+<p>Contracten worden uitsluitend via Documenten geregistreerd. Het document wordt gekoppeld aan deze deal en de opdrachtgever.</p>
+<?php if ($documentsNotice !== null): ?><p role="status"><?= $e($documentsNotice) ?></p><?php endif ?>
+<?php if (!empty($crmContract['confirmed'])): ?>
+<p role="status">De contractregistratie is bevestigd. Fase: gegund.</p>
+<?php else: ?>
+<form method="post" enctype="multipart/form-data" action="/office-test/documenten/crm-overeenkomst" class="document-search">
+<input type="hidden" name="csrf" value="<?= $e($documentsCsrf) ?>">
+<input type="hidden" name="action" value="save_draft">
+<input type="hidden" name="opportunity_id" value="<?= (int)$crmDeal['id'] ?>">
+<input type="hidden" name="revision" value="<?= (int)$crmDeal['revision'] ?>">
+<label>Overeenkomst (PDF)<input type="file" name="agreement_pdf" accept="application/pdf" required></label>
+<label>Contractnummer<input name="reference" maxlength="100" value="<?= $e($crmContract['reference'] ?? '') ?>"></label>
+<label>Contractbedrag exclusief btw<input name="amount" inputmode="decimal" maxlength="18" value="<?= $e($crmContract['amount'] ?? '') ?>" required></label>
+<label>Contractdatum<input type="date" name="date" value="<?= $e($crmContract['date'] ?? '') ?>" required></label>
+<label>Startdatum<input type="date" name="start" value="<?= $e($crmContract['start'] ?? '') ?>"></label>
+<label>Einddatum<input type="date" name="end" value="<?= $e($crmContract['end'] ?? '') ?>"></label>
+<label>Contractvoorwaarden<textarea name="terms" maxlength="2000"><?= $e($crmContract['terms'] ?? '') ?></textarea></label>
+<button type="submit">Overeenkomst opslaan in Documenten</button>
+</form>
+<?php if (!empty($crmContract['document'])): ?>
+<section><h3>Contract bevestigen</h3>
+<p>Document #<?= (int)$crmContract['document'] ?> is geregistreerd en gekoppeld. Controleer de gegevens voordat de deal wordt gegund.</p>
+<form method="post" action="/office-test/documenten/crm-overeenkomst" class="document-search">
+<input type="hidden" name="csrf" value="<?= $e($documentsCsrf) ?>">
+<input type="hidden" name="action" value="confirm_contract">
+<input type="hidden" name="opportunity_id" value="<?= (int)$crmDeal['id'] ?>">
+<input type="hidden" name="revision" value="<?= (int)$crmDeal['revision'] ?>">
+<input type="hidden" name="reference" value="<?= $e($crmContract['reference'] ?? '') ?>">
+<input type="hidden" name="amount" value="<?= $e($crmContract['amount'] ?? '') ?>">
+<input type="hidden" name="date" value="<?= $e($crmContract['date'] ?? '') ?>">
+<input type="hidden" name="start" value="<?= $e($crmContract['start'] ?? '') ?>">
+<input type="hidden" name="end" value="<?= $e($crmContract['end'] ?? '') ?>">
+<input type="hidden" name="terms" value="<?= $e($crmContract['terms'] ?? '') ?>">
+<input type="hidden" name="confirmed" value="1">
+<button type="submit">Contract bevestigen en deal gunnen</button>
+</form>
+</section>
+<?php endif ?>
+<?php endif ?>
+</section>
+<p><a href="/office-test/crm/verkoopkansen/fase?id=<?= (int)$crmDeal['id'] ?>">Terug naar deal</a></p>
 <?php elseif (!$nativeReady): ?>
 <section role="status"><p>Projectdossiers zijn nog niet beschikbaar.</p></section>
 <?php elseif ($project !== null): ?>
