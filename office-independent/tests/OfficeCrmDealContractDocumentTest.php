@@ -33,6 +33,8 @@ $db->exec('CREATE TABLE office_document_contexts (document_id INTEGER NOT NULL, 
 $db->exec("INSERT INTO office_documents VALUES (7,'active'),(8,'archived')");
 $db->exec("INSERT INTO office_document_contexts VALUES (7,'opportunity','23','contractual'),(7,'organization','20','contractual'),(8,'opportunity','23','contractual'),(8,'organization','20','contractual')");
 $contract = new \Brebo\Office\Crm\OfficeDealContract($db);
+$contextCount=(int)$db->query("SELECT COUNT(*) FROM office_document_contexts WHERE document_id=7 AND context_type IN ('opportunity','organization') AND relation_role='contractual'")->fetchColumn();
+if ($contextCount !== 2) throw new RuntimeException('contract_document_fixture_context_count='.$contextCount);
 $contract->requireRegisteredDocument(7, 23, 20);
 foreach ([[7,24,20],[7,23,21],[8,23,20],[99,23,20]] as [$document,$deal,$relation]) {
     try {
