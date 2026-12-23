@@ -41,7 +41,7 @@ final class OfficeDealContract {
         $text=str_replace(["\r\n","\r","\u{00A0}"],["\n","\n"," "],$text);
         $result=[];
         $amountPatterns=[
-            '/(?:aanneemsom|opdrachtsom|contractbedrag|opdrachtwaarde|totaal(?:bedrag)?)\s*(?:excl\.?\s*btw)\s*[:=]?\s*(?:€|EUR)\s*([0-9][0-9.,]*)/iu',
+            '/(?:aanneemsom|opdrachtsom|contractbedrag|opdrachtwaarde|totaal(?:bedrag)?)\s*(?:excl\.?\s*btw)?\s*[:=]?\s*(?:€|EUR)\s*([0-9][0-9.,]*)\s+excl\.?\s*btw/iu',
             '/(?:aanneemsom|opdrachtsom|contractbedrag|opdrachtwaarde|totaal(?:bedrag)?)\s*[:=]?\s*([0-9][0-9.,]*)\s*(?:EUR|€)\s*excl\.?\s*btw/iu',
         ];
         foreach($amountPatterns as $pattern){
