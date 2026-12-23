@@ -243,7 +243,7 @@ header('Content-Type: text/html; charset=utf-8');
     .$hidden('receipt',$candidate['receipt_id']??'').$hidden('request_key',bin2hex(random_bytes(32))) ?>
 <label>Retourhoeveelheid (<?= $h($candidate['unit']) ?>)<input name="quantity" inputmode="decimal" required placeholder="Werkelijk retour"></label>
 <label>Conditie<select name="condition" required><option value="reusable">Heel en herbruikbaar</option><option value="damaged" <?= $quarantineReady?'':'disabled' ?>>Beschadigd / quarantaine<?= $quarantineReady?'':' (nog niet vrijgegeven)' ?></option></select></label>
-<label>Bewijsreferentie (foto / dossier; verplicht bij beschadiging)<input name="evidence_ref" maxlength="500"></label>
+<label>Bewijsreferentie (verplicht bij beschadiging)<input name="evidence_ref" maxlength="500"></label>
 <label>Reden / toelichting<input name="reason" maxlength="500" required></label>
 <button>Retour registreren</button></form></td></tr><?php endforeach; ?>
 </tbody></table></div>
@@ -264,7 +264,7 @@ header('Content-Type: text/html; charset=utf-8');
 <td><?= $form('resolve_quarantine').$hidden('project',$item['project_id']).$hidden('baseline_line',$item['baseline_line_id'])
     .$hidden('position',$item['position_id']).$hidden('quantity_milli',$item['quantity_milli'])
     .$hidden('receipt',$item['receipt_id']??'').$hidden('request_key',bin2hex(random_bytes(32))) ?>
-<label>Bewijsreferentie (foto / dossier)<input name="evidence_ref" maxlength="500" required></label>
+<label>Bewijsreferentie<input name="evidence_ref" maxlength="500" required></label>
 <label>Beoordeling / reden<input name="reason" maxlength="500" required></label>
 <button name="disposition" value="release">Hersteld en vrijgeven</button>
 <button name="disposition" value="dispose">Afgekeurd en afvoeren</button></form></td></tr><?php endforeach; ?>
