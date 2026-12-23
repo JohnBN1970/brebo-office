@@ -2141,6 +2141,11 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
         $planningPersonnelAssigned,
         $planningWorkBudgetLocked // Canonical locked acceptance baseline.
       );
+      $baselineReadiness = \Brebo\Office\Project\OfficeProjectPlanningReadiness::assessBaseline(
+        $planningActivities,
+        $planningTakeoffReleased,
+        $planningWorkBudgetLocked
+      );
       $states=array_unique(array_column($planningActivities,'status'));
       $baselineLabel=match(true){
         !$planningActivities=>'Geen activiteiten',
@@ -2154,18 +2159,27 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
         .' · <a href="'.$escape($projectUrl.'&tab=werkvoorbereiding').'">Kickstart en vrijgave controleren</a></p>';
       $planningHtml .= '<h3>Uitvoeringsgereedheid (voorlopig)</h3>';
       $planningHtml .= '<p>Vrijgave wordt alleen beoordeeld op de projectgebonden Take-off, personeelsinzet, werkbegroting en volledige planningsgegevens.</p>';
-      $planningHtml .= '<ul data-baseline-blockers>';
+      $planningHtml .= '<ul data-execution-blockers>';
       foreach ($planningReadiness['blockers'] as $planningBlocker) {
         $planningHtml .= '<li>' . htmlspecialchars($planningBlocker, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</li>';
       }
       $planningHtml .= '</ul>';
+      $planningHtml .= '<h3>Basisplanning vaststellen</h3>';
+      $planningHtml .= '<p>Personeelstoewijzing is hiervoor niet verplicht.</p>';
+      $planningHtml .= '<ul data-baseline-blockers>';
+      foreach ($baselineReadiness['blockers'] as $blocker) {
+        $planningHtml .= '<li>' . htmlspecialchars(
+          $blocker, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'
+        ) . '</li>';
+      }
+      $planningHtml .= '</ul>';
       $allDraft=$planningActivities!==[] && count(array_filter($planningActivities,static fn(array $a):bool=>$a['status']==='draft'))===count($planningActivities);
       if(($_GET['baseline_saved']??'')==='1') $planningHtml.='<p role="status">Basisplanning vastgesteld.</p>';
-      if($allDraft && (!$planningReadiness['ready'] || !$canManage)){
+      if($allDraft && (!$baselineReadiness['ready'] || !$canManage)){
         $planningHtml.='<button type="button" disabled>Basisplanning definitief vaststellen</button>'
           .(!$canManage?'<p>Beheerrecht vereist.</p>':'<p>Los eerst de bovenstaande blokkades op.</p>');
       }
-      if($allDraft && $planningReadiness['ready'] && $canManage){
+      if($allDraft && $baselineReadiness['ready'] && $canManage){
         $revisionPairs=array_map(static fn(array $a):array=>[(int)$a['id'],(int)$a['revision']],$planningActivities);
         $planningHtml.='<form class="office-dossier-form" method="post" action="'.$escape($projectUrl.'&tab=planning').'">'
           .'<input type="hidden" name="csrf" value="'.$escape($csrfToken).'"><input type="hidden" name="planning_action" value="publish_baseline">'
