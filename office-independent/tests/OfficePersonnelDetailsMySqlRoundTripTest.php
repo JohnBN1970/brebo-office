@@ -16,6 +16,36 @@ $db->exec('CREATE TABLE office_operator_accounts (id VARCHAR(128) PRIMARY KEY, a
 $db->exec('CREATE TABLE office_project_memberships (operator_id VARCHAR(128), project_id BIGINT UNSIGNED, permission VARCHAR(16)) ENGINE=InnoDB');
 foreach (\Brebo\Office\Inzet\OfficeInzetSchema::statements() as $sql) $db->exec($sql);
 foreach (\Brebo\Office\Inzet\OfficePersonnelDetailsSchema::statements() as $sql) $db->exec($sql);
+
+// Apply personnel migrations to the dedicated MySQL CI fixture.
+foreach ([
+    'office_personnel_extended_details.sql',
+    'office_personnel_number_sequence.sql'
+] as $migrationFile) {
+    $migrationSql = file_get_contents(
+        dirname(__DIR__).'/database/'.$migrationFile
+    );
+
+    if ($migrationSql === false) {
+        throw new RuntimeException('Personnel migration unavailable');
+    }
+
+    // Fresh CI schema: MySQL does not support MariaDB's
+    // ADD COLUMN IF NOT EXISTS syntax.
+    $migrationSql = str_replace(
+        'ADD COLUMN IF NOT EXISTS',
+        'ADD COLUMN',
+        $migrationSql
+    );
+
+    foreach (explode(';', $migrationSql) as $statement) {
+        if (trim($statement) !== '') {
+            $db->exec($statement);
+        }
+    }
+}
+
+
 $db->exec('INSERT INTO office_projects VALUES (17)');
 $db->exec("INSERT INTO office_operator_accounts VALUES ('manager',1),('intruder',1)");
 $db->exec("INSERT INTO office_project_memberships VALUES ('manager',17,'manage')");
@@ -33,14 +63,7 @@ $post = [
 ];
 if (!$action->update($post,'manager',$session,$secret)) throw new RuntimeException('Authorized save failed');
 
-// Apply extended personnel schema to the isolated CI database.
-$migrationSql = file_get_contents(
-    dirname(__DIR__).'/database/office_personnel_extended_details.sql'
-);
-if ($migrationSql === false) {
-    throw new RuntimeException('Personnel migration unavailable');
-}
-$db->exec($migrationSql);
+
 
 $read = $repo->find('manager',17,101);
 if (!is_array($read) || $read['phone_e164'] !== '+32470123456' || $read['nationality'] !== 'NL'
@@ -73,6 +96,17 @@ $status = new \Brebo\Office\Inzet\OfficePersonnelStatusAction($db);
 $new = ['csrf_token'=>$post['csrf_token'],'project_id'=>'17','display_name'=>'Nieuwe collega','personnel_number'=>'TEST-NEW-01'];
 if ($create->create($new,'intruder',$session,$secret) !== null) throw new RuntimeException('Unauthorized creation succeeded');
 $created = $create->create($new,'manager',$session,$secret);
+
+$numberCheck = $db->prepare(
+    'SELECT personnel_number FROM office_inzet_people WHERE id=?'
+);
+$numberCheck->execute([$created]);
+
+if (!preg_match('/^BREBO-P-[0-9]{4,}$/', (string)$numberCheck->fetchColumn())) {
+    throw new RuntimeException('Automatic personnel number missing');
+}
+
+
 if (!is_int($created) || $created < 1) throw new RuntimeException('Personnel creation failed');
 $q = $db->prepare('SELECT p.active FROM office_inzet_people p JOIN office_inzet_project_team t ON t.person_id=p.id WHERE p.id=? AND t.project_id=17');
 $q->execute([$created]);
