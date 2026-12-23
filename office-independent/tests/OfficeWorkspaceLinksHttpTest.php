@@ -15,6 +15,9 @@ CREATE TABLE office_operator_sessions(token_hash TEXT PRIMARY KEY,operator_id TE
   CREATE TABLE office_project_buildings(project_id INTEGER,building_id INTEGER);
   CREATE TABLE office_building_register_grants(building_id INTEGER,operator_id INTEGER);
   INSERT INTO office_operator_accounts VALUES(17,1,1),(18,1,1);
+CREATE TABLE office_test_site_administrators(operator_id INTEGER PRIMARY KEY);
+INSERT INTO office_test_site_administrators VALUES(17);
+
   INSERT INTO office_projects VALUES(101,'FICT-101','Toegestaan <project>','active'),(102,'FICT-102','Verborgen projectnaam','active');
   INSERT INTO office_project_memberships VALUES(17,101,'read'),(18,102,'manage');
   INSERT INTO office_buildings VALUES(11,'Gedeeld <gebouw>','Teststraat 11','1234 AB','Testplaats',1),(12,'Verborgen gebouw','Teststraat 12','1234 AB','Testplaats',1),(13,'Registergebouw','Teststraat 13','1234 AB','Testplaats',1);

@@ -81,6 +81,8 @@ $db->exec('CREATE TABLE office_operator_sessions(token_hash CHAR(64) PRIMARY KEY
 $db->exec('CREATE TABLE office_module_permissions(operator_id BIGINT UNSIGNED,module VARCHAR(32),permission VARCHAR(32),PRIMARY KEY(operator_id,module,permission)) ENGINE=InnoDB');
 $db->exec("INSERT INTO office_operator_accounts VALUES(7,'Fictieve reviewer',1,1),(8,'Fictieve lezer',1,0),(9,'CRM zonder Marketing',1,1)");
 $db->exec("INSERT INTO office_module_permissions VALUES(7,'marketing','read'),(7,'marketing','review'),(8,'marketing','read'),(8,'marketing','review')");
+$db->exec("INSERT INTO office_module_permissions VALUES(7,'crm','read_all'),(7,'crm','edit'),(7,'crm','assign')");
+
 $tokens=[];
 $session=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
 foreach([7,8,9] as $actor){
