@@ -75,6 +75,8 @@ $unavailable = OfficeCrmDealContractDocument::recognizedFieldsFromBytes('%PDF-fi
 if ($unavailable !== ['status'=>'unavailable','fields'=>[]]) {
     throw new RuntimeException('unavailable extraction must not invent contract values');
 }
+putenv('BREBO_DOCUMENT_EXTRACTION_ENDPOINT');
+putenv('DOCUMENT_EXTRACTION_TOKEN');
 $notConfigured = OfficeCrmDealContractDocument::recognizedFieldsFromBytes('%PDF-fixture','application/pdf','deal-23.pdf',null);
 if ($notConfigured['status'] !== 'not_configured' && $notConfigured['status'] !== 'unavailable') {
     throw new RuntimeException('unconfigured extraction status mismatch');
