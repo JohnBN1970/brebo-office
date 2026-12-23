@@ -130,6 +130,7 @@ $routes = [
   '/office-test' => 'office-home.php',
   '/office-test/' => 'office-home.php',
   '/office-test/inloggen' => 'office-login.php',
+  '/office-test/account-activeren' => 'office-personnel-activation.php',
   '/office-test/uitloggen' => 'office-logout.php',
   '/office-test/mijn-account' => 'office-account.php',
   '/office-test/directie' => 'office-strategy.php',

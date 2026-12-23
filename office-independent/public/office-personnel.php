@@ -179,7 +179,128 @@ if ($detailsEnabled) {
         exit;
       }
 
-      if ($statusAction === 'register_account') {
+
+
+if ($statusAction === 'save_project_create_permission') {
+
+    if (
+        getenv('OFFICE_BASE_PATH') !== '/office-test'
+        || $db->query('SELECT DATABASE()')->fetchColumn()
+            !== 'brebo_office_test'
+    ) {
+        throw new \DomainException('Onjuiste omgeving.');
+    }
+
+    if (!\Brebo\Office\Inzet\OfficeInzetPersonnelProfileCsrf::verify(
+        $_POST['csrf_token'] ?? null,
+        $operator->sessionId,
+        $secret
+    )) {
+        throw new \DomainException('Ongeldige formulierbevestiging.');
+    }
+
+    $personId = filter_var(
+        $_POST['person_id'] ?? null,
+        FILTER_VALIDATE_INT,
+        ['options'=>['min_range'=>1]]
+    );
+
+    $action = $_POST['permission_action'] ?? '';
+    $reason = $_POST['reason'] ?? '';
+
+    if (
+        $personId === false
+        || !is_string($action)
+        || !in_array($action,['grant','revoke'],true)
+        || !is_string($reason)
+    ) {
+        throw new \DomainException('Ongeldige aanvraag.');
+    }
+
+    require_once dirname(__DIR__)
+        .'/src/Approval/OfficeTestSiteAdministratorAccess.php';
+
+    if (!(new \Brebo\Office\Approval\OfficeTestSiteAdministratorAccess(
+        $db
+    ))->isAuthorized($operator->operatorId,true)) {
+        throw new \DomainException('Alleen sitebeheerder.');
+    }
+
+    $target = $db->prepare(
+        'SELECT a.id
+         FROM office_account_personnel_links l
+         JOIN office_operator_accounts a ON a.id=l.operator_id
+         JOIN office_inzet_people p ON p.id=l.person_id
+         WHERE l.person_id=? AND p.active=1 AND a.active=1'
+    );
+
+    $target->execute([$personId]);
+
+    $targetId = $target->fetchColumn();
+
+    if ($targetId === false) {
+        throw new \DomainException('Geen actief gebruikersaccount.');
+    }
+
+    require_once dirname(__DIR__)
+        .'/src/Approval/OfficeTestProjectCreationPermissionAdmin.php';
+
+    (new \Brebo\Office\Approval\OfficeTestProjectCreationPermissionAdmin(
+        $db
+    ))->change(
+        $operator->operatorId,
+        (string)$targetId,
+        $action,
+        $reason
+    );
+
+    header(
+        'Location: /office-test/personeel/medewerkers/detail'
+        .'?status=all&person_id='.$personId.'&saved=1',
+        true,
+        303
+    );
+
+    exit;
+}
+
+if ($statusAction === 'send_account_invitation') {
+
+    if (!\Brebo\Office\Inzet\OfficeInzetPersonnelProfileCsrf::verify(
+        $_POST['csrf_token'] ?? null,
+        $operator->sessionId,
+        $secret
+    )) {
+        throw new \DomainException('Ongeldige formulierbevestiging.');
+    }
+
+    $personId = filter_var(
+        $_POST['person_id'] ?? null,
+        FILTER_VALIDATE_INT,
+        ['options'=>['min_range'=>1]]
+    );
+
+    if ($personId === false) {
+        throw new \DomainException('Ongeldige medewerker.');
+    }
+
+    require_once dirname(__DIR__)
+        .'/src/Inzet/OfficePersonnelInvitationDispatch.php';
+
+    (new \Brebo\Office\Inzet\OfficePersonnelInvitationDispatch($db))
+        ->dispatch($personId,$operator->operatorId);
+
+    header(
+        'Location: /office-test/personeel/medewerkers/detail'
+        .'?status=all&person_id='.$personId.'&saved=1',
+        true,
+        303
+    );
+
+    exit;
+}
+
+if ($statusAction === 'register_account') {
         require_once dirname(__DIR__).'/src/Inzet/OfficePersonnelAccountRegistration.php';
 
         (new \Brebo\Office\Inzet\OfficePersonnelAccountRegistration($db))->register(
@@ -531,6 +652,116 @@ if ($detailPage && !$creating && is_int($selected) && isset($people[$selected]))
 
             if (is_array($linkedAccount)) {
               echo '<p>Gebruikersnaam: '.$e($linkedAccount['username']).'</p>';
+
+    require_once dirname(__DIR__)
+        .'/src/Inzet/OfficePersonnelPermissionRead.php';
+
+    echo '<section><h3>Individuele modulerechten</h3>';
+    echo '<p>Expliciet toegekende modulerechten. '
+        .'Projectrechten en overige bevoegdheden worden '
+        .'afzonderlijk bepaald.</p>';
+
+    try {
+        $permissionMatrix = (
+            new \Brebo\Office\Inzet\OfficePersonnelPermissionRead($db)
+        )->read((int)$selected,$operator->operatorId);
+
+        echo '<table><thead><tr>'
+            .'<th>Module</th>'
+            .'<th>Bevoegdheid</th>'
+            .'<th>Toegekend</th>'
+            .'</tr></thead><tbody>';
+
+        foreach ($permissionMatrix as $module) {
+            foreach ($module['permissions'] as $permission) {
+                echo '<tr><td>'.$e($module['label']).'</td>'
+                    .'<td>'.$e($permission['label']).'</td>'
+                    .'<td>'.($permission['granted']?'Ja':'Nee')
+                    .'</td></tr>';
+            }
+        }
+
+        echo '</tbody></table>';
+
+        if (
+            (int)$linkedAccount['active'] === 1
+            && (int)$people[$selected]['active'] === 1
+        ) {
+            echo '<h4>Bevoegdheid project aanmaken wijzigen</h4>'
+                .'<form method="post" '
+                .'action="/office-test/personeel/medewerkers">'
+                .'<input type="hidden" name="personnel_action" '
+                .'value="save_project_create_permission">'
+                .'<input type="hidden" name="csrf_token" '
+                .'value="'.$e($csrf).'">'
+                .'<input type="hidden" name="person_id" '
+                .'value="'.(int)$selected.'">'
+                .'<label>Wijziging '
+                .'<select name="permission_action" required>'
+                .'<option value="">Maak een keuze</option>'
+                .'<option value="grant">Toekennen</option>'
+                .'<option value="revoke">Intrekken</option>'
+                .'</select></label>'
+                .'<label>Reden '
+                .'<input name="reason" maxlength="255" required>'
+                .'</label>'
+                .'<button type="submit">Recht wijzigen</button>'
+                .'</form>';
+        }
+
+
+
+    } catch (\Throwable $error) {
+        echo '<p>Modulerechten tijdelijk niet beschikbaar.</p>';
+    }
+
+    echo '</section>';
+
+
+
+    $invitationStatus = $linkedAccount['invitation_status'] ?? '';
+
+    $expired = !empty($linkedAccount['expires_at'])
+        && strtotime($linkedAccount['expires_at'].' UTC') <= time();
+
+    $canSendInvitation =
+        (int)$linkedAccount['active'] === 0
+        && (int)$people[$selected]['active'] === 1
+        && (
+            in_array($invitationStatus,['pending','failed'],true)
+            || ($invitationStatus === 'sent' && $expired)
+        );
+
+    if ($canSendInvitation) {
+
+        if (
+            getenv('OFFICE_TEST_PERSONNEL_INVITATION_MAIL_ENABLED')
+            === 'enabled'
+            && getenv('OFFICE_TEST_PERSONNEL_ACCOUNT_ACTIVATION_ENABLED')
+                === 'enabled'
+        ) {
+            echo '<form method="post" '
+                .'action="/office-test/personeel/medewerkers">'
+                .'<input type="hidden" name="personnel_action" '
+                .'value="send_account_invitation">'
+                .'<input type="hidden" name="csrf_token" '
+                .'value="'.$e($csrf).'">'
+                .'<input type="hidden" name="person_id" '
+                .'value="'.(int)$selected.'">'
+                .'<button type="submit">'
+                .'Activeringsuitnodiging versturen'
+                .'</button></form>';
+        } else {
+            echo '<p>Uitnodigingsverzending nog niet vrijgegeven.</p>';
+        }
+    }
+
+    if (in_array($invitationStatus,['sending','unknown'],true)) {
+        echo '<p>Verzendstatus controleren voordat opnieuw '
+            .'een uitnodiging wordt verstuurd.</p>';
+    }
+
+
             }
             elseif ((int)$people[$selected]['active'] === 1) {
               $accountEmail = trim((string)($details['email'] ?? ''));

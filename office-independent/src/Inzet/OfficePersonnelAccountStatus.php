@@ -16,6 +16,11 @@ final class OfficePersonnelAccountStatus
             return 'Geen gebruikersaccount';
         }
 
+
+        if ($linked && !$active && $invitationStatus === 'unknown') {
+            return 'Verzendstatus onzeker - controle vereist';
+        }
+
         if ($active) {
             return 'Account actief';
         }
