@@ -16,7 +16,6 @@ final class PurchaseInvoiceCompleteness
             'document_verification_complete',
             'allocation_audit_complete',
             'credit_history_complete',
-            'credit_booking_supported',
             'consistent_snapshot',
         ];
 

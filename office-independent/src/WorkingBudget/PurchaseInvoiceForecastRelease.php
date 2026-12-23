@@ -190,7 +190,8 @@ final class PurchaseInvoiceForecastRelease
         $result['state'] = 'reconciled';
 
         $result['credit_history_complete'] = true;
-        $result['credit_booking_supported'] = true;
+        $result['credit_booking_supported'] =
+            ($result['credit_booking_supported'] ?? false) === true;
 
         return $result;
     }

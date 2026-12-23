@@ -98,6 +98,21 @@ public function read(int $projectId): array
         $result['procurement_snapshot_verified'] =
             $procurementProof['procurement_snapshot_verified'];
 
+        $creditCount = $result['credit_posting_count'] ?? null;
+        $validatedCount = $result['validated_credit_posting_count'] ?? null;
+
+        $result['credit_history_complete'] =
+            ($result['snapshot_read_completed'] ?? false) === true &&
+            ($ledgerProof['ledger_snapshot_verified'] ?? false) === true &&
+            ($ledgerProof['ledger_scope_complete'] ?? false) === true &&
+            ($ledgerProof['ledger_totals_verified'] ?? false) === true &&
+            ($result['credit_history_projection_valid'] ?? false) === true &&
+            ($result['credit_projection_valid'] ?? false) === true &&
+            is_int($creditCount) &&
+            $creditCount >= 0 &&
+            is_int($validatedCount) &&
+            $validatedCount === $creditCount;
+
         // Only independently verified source evidence
         // may release automatic financial forecasting.
 

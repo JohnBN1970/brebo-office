@@ -24,7 +24,6 @@ $valid = array_fill_keys([
     'document_verification_complete',
     'allocation_audit_complete',
     'credit_history_complete',
-    'credit_booking_supported',
     'consistent_snapshot',
 ], true);
 
@@ -72,5 +71,29 @@ checkComplete(
     !$result['forecast_ready'],
     'Incomplete ledger cannot release forecast'
 );
+
+
+$withoutBooking = $valid;
+$withoutBooking['credit_booking_supported'] = false;
+
+if (\Brebo\Office\WorkingBudget\PurchaseInvoiceCompleteness::evaluate(
+    $withoutBooking
+)['forecast_ready'] !== true) {
+    throw new RuntimeException(
+        'Read-only reconciliation must not require credit booking.'
+    );
+}
+
+$withoutBooking['credit_history_complete'] = false;
+
+if (\Brebo\Office\WorkingBudget\PurchaseInvoiceCompleteness::evaluate(
+    $withoutBooking
+)['forecast_ready'] !== false) {
+    throw new RuntimeException(
+        'Incomplete credit history must block forecast.'
+    );
+}
+
+echo "PASS: Credit booking independent of verified history".PHP_EOL;
 
 echo "COMPLETENESS_TEST=PASS".PHP_EOL;

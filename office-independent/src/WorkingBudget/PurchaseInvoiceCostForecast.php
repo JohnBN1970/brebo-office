@@ -115,11 +115,6 @@ final class PurchaseInvoiceCostForecast
             $reasons[] = 'invoice_matching_incomplete';
         }
 
-        if (($reconciliation['credit_booking_supported'] ?? false)
-            !== true) {
-            $reasons[] = 'credit_booking_incomplete';
-        }
-
         if (($reconciliation['forecast_ready'] ?? false)
             !== true) {
             $reasons[] = 'reconciliation_provisional';

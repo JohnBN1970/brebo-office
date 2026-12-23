@@ -26,7 +26,6 @@ $proof = [
     'document_verification_complete'=>true,
     'allocation_audit_complete'=>true,
     'credit_history_complete'=>true,
-    'credit_booking_supported'=>true,
     'consistent_snapshot'=>true,
 ];
 

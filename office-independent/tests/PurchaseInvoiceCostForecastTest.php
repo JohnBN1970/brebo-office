@@ -211,9 +211,9 @@ $r = PurchaseInvoiceCostForecast::calculate(
 );
 
 forecastCheck(
-    false,
+    true,
     $r['forecast_ready'],
-    'Unsupported credits block final forecast'
+    'Verified reconciliation does not require new credit booking'
 );
 
 $review = $reconciliation;
