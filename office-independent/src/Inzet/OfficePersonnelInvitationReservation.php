@@ -57,7 +57,7 @@ final class OfficePersonnelInvitationReservation
                    ON l.person_id=p.id
                  JOIN office_operator_accounts a
                    ON a.id=l.operator_id
-                 JOIN office_personnel_details d
+                 JOIN office_inzet_personnel_details d
                    ON d.person_id=p.id
                  WHERE p.id=?
                    AND p.active=1

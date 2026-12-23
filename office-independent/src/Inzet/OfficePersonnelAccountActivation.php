@@ -81,7 +81,7 @@ final class OfficePersonnelAccountActivation
                    ON a.id=i.operator_id
                  JOIN office_inzet_people p
                    ON p.id=i.person_id
-                 JOIN office_personnel_details d
+                 JOIN office_inzet_personnel_details d
                    ON d.person_id=p.id
                  WHERE i.token_hash=?
                    AND i.status='sent'
