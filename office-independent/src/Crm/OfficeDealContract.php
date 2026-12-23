@@ -91,10 +91,7 @@ final class OfficeDealContract {
                 $this->requireRegisteredDocument($registeredDocumentId,$id,(int)$item['relation_id']);
                 $data['document']=$registeredDocumentId;
             }
-            if($upload && ($upload['error']??null)!==UPLOAD_ERR_NO_FILE){
-                if(getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_ENABLED')!=='enabled'||getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_SCHEMA_VERIFIED')!=='enabled'||$data['relation_id']<1)throw new DomainException('Upload niet beschikbaar.');
-                $data['document']=(new OfficeCrmDirectProjectAcceptance($this->db))->registerContractPdf($actor,$item,$upload);
-            }
+            if($upload && ($upload['error']??null)!==UPLOAD_ERR_NO_FILE) throw new DomainException('Contractdocumenten moeten via de centrale Documenten-module worden geregistreerd.');
             (new OfficeDealMutationHistory($this->db))->record($id,$actor,$rev+1,['deal_contract'=>$old],['deal_contract'=>$data],'manual');
         };
         $from=$item['stored_stage']??$item['stage'];
