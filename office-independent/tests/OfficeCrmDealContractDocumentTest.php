@@ -39,9 +39,8 @@ $contract->requireRegisteredDocument(7, 23, 20);
 foreach ([[7,24,20],[7,23,21],[8,23,20],[99,23,20]] as [$document,$deal,$relation]) {
     try {
         $contract->requireRegisteredDocument($document,$deal,$relation);
-        throw new LogicException('document-context mismatch accepted');
+        throw new RuntimeException('document-context mismatch accepted');
     } catch (DomainException $error) {
-        if ($error instanceof LogicException) { throw $error; }
     }
 }
 
