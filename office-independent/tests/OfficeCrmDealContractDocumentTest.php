@@ -47,11 +47,11 @@ $page = file_get_contents(dirname(__DIR__) . '/public/office-documents.php');
 $handler = file_get_contents(dirname(__DIR__) . '/public/office-crm-agreement-document.php');
 if (!is_string($page) || !str_contains($page, "name=\"agreement_pdf\"")
     || !str_contains($page, 'name="opportunity_id"')
-    || !str_contains($page, 'name="confirm_contract"')) {
+    || !str_contains($page, 'value="confirm_contract"')) {
     throw new RuntimeException('central Documents agreement UI contract missing');
 }
 if (!is_string($handler) || !str_contains($handler, "REQUEST_METHOD") 
-    || !str_contains($handler, "hash_equals($_SESSION['documents_csrf']")
+    || !str_contains($handler, 'hash_equals($_SESSION[\'documents_csrf\']')
     || !str_contains($handler, 'registerAgreement')
     || !str_contains($handler, 'confirm_contract')) {
     throw new RuntimeException('central Documents agreement handler guard missing');
