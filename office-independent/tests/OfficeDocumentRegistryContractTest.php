@@ -13,7 +13,7 @@ foreach (['office_document_originals', 'office_documents', 'office_document_cont
 if (str_contains(strtolower($sql), 'drupal')) {
     throw new RuntimeException('drupal_dependency_forbidden');
 }
-$expected = ['building', 'project', 'organization', 'contact', 'brebo', 'personnel'];
+$expected = ['building', 'project', 'opportunity', 'organization', 'contact', 'brebo', 'personnel'];
 if (OfficeDocumentRegistry::allowedContextTypes() !== $expected) {
     throw new RuntimeException('document_context_types_mismatch');
 }
