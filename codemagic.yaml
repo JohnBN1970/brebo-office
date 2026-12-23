@@ -31,6 +31,49 @@ workflows:
     artifacts:
       - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.app
 
+
+  brebo-measure-ios-signed:
+    name: BREBO Measure iOS signed test
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    integrations:
+      app_store_connect: "BREBO Codemagic"
+    environment:
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: nl.brebo.measure.poc
+      vars:
+        XCODE_PROJECT: ios/MeasurePOC/BreboMeasurePOC.xcodeproj
+        XCODE_SCHEME: BreboMeasurePOC
+    scripts:
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Generate Measure project
+        script: |
+          cd ios/MeasurePOC
+          xcodegen generate
+      - name: Verify Measure app identity
+        script: |
+          set -euo pipefail
+          xcodebuild \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -showBuildSettings > /tmp/measure-build-settings.txt
+          grep -Eq 'PRODUCT_BUNDLE_IDENTIFIER = nl\.brebo\.measure\.poc$' \
+            /tmp/measure-build-settings.txt
+      - name: Apply Measure signing profile
+        script: |
+          xcode-project use-profiles \
+            --project "$CM_BUILD_DIR/$XCODE_PROJECT"
+      - name: Build signed Measure IPA
+        script: |
+          xcode-project build-ipa \
+            --project "$CM_BUILD_DIR/$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+
   brebo-onsite-ios:
     name: BREBO OnSite iOS
     instance_type: mac_mini_m2
