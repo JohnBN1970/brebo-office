@@ -114,7 +114,7 @@ final class OfficeCrmDealContractDocument
             || $mime !== 'application/pdf' || $filename === '') {
             throw new RuntimeException('crm_agreement_extraction_input_invalid');
         }
-        $extractor ??= \\Brebo\\Office\\Materials\\MaterialManagedExtraction::fromEnvironment();
+        $extractor ??= \Brebo\Office\Materials\MaterialManagedExtraction::fromEnvironment();
         if ($extractor === null) return ['status' => 'not_configured', 'fields' => []];
         $result = $extractor($bytes, $mime, $filename);
         if (!is_array($result) || ($result['status'] ?? null) !== 'extracted'
