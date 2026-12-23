@@ -33,7 +33,7 @@ final class OfficePersonnelAccountAudit
             'invitation_unknown',
             'invitation_revoked',
             'account_activated',
-            'account_deactivated',
+            'account_deactivated', 'account_reactivated',
             'permissions_changed'
         ];
 

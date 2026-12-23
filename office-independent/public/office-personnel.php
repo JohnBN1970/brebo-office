@@ -181,6 +181,58 @@ if ($detailsEnabled) {
 
 
 
+
+if ($statusAction === 'change_account_lifecycle') {
+
+    if (!\Brebo\Office\Inzet\OfficeInzetPersonnelProfileCsrf::verify(
+        $_POST['csrf_token'] ?? null,
+        $operator->sessionId,
+        $secret
+    )) {
+        throw new \DomainException(
+            'Ongeldige formulierbevestiging.'
+        );
+    }
+
+    $personId = filter_var(
+        $_POST['person_id'] ?? null,
+        FILTER_VALIDATE_INT,
+        ['options'=>['min_range'=>1]]
+    );
+
+    $action = $_POST['lifecycle_action'] ?? '';
+    $reason = $_POST['reason'] ?? '';
+
+    if (
+        $personId === false
+        || !is_string($action)
+        || !is_string($reason)
+    ) {
+        throw new \DomainException('Ongeldige aanvraag.');
+    }
+
+    require_once dirname(__DIR__)
+        .'/src/Inzet/OfficePersonnelAccountLifecycle.php';
+
+    (new \Brebo\Office\Inzet\OfficePersonnelAccountLifecycle(
+        $db
+    ))->change(
+        $personId,
+        $operator->operatorId,
+        $action,
+        $reason
+    );
+
+    header(
+        'Location: /office-test/personeel/medewerkers/detail'
+        .'?status=all&person_id='.$personId.'&saved=1',
+        true,
+        303
+    );
+
+    exit;
+}
+
 if ($statusAction === 'save_project_create_permission') {
 
     if (
@@ -652,6 +704,106 @@ if ($detailPage && !$creating && is_int($selected) && isset($people[$selected]))
 
             if (is_array($linkedAccount)) {
               echo '<p>Gebruikersnaam: '.$e($linkedAccount['username']).'</p>';
+
+    $lifecycleQuery = $db->prepare(
+        'SELECT a.active,
+                CASE WHEN a.password_hash IS NULL
+                     OR a.password_hash = ""
+                     THEN 0 ELSE 1 END AS has_password,
+                CASE WHEN EXISTS (
+                    SELECT 1
+                    FROM office_test_site_administrators admins
+                    WHERE admins.operator_id=a.id
+                ) THEN 1 ELSE 0 END AS is_admin
+         FROM office_operator_accounts a
+         JOIN office_account_personnel_links l
+           ON l.operator_id=a.id
+         WHERE l.person_id=?'
+    );
+
+    $lifecycleQuery->execute([(int)$selected]);
+
+    $lifecycle = $lifecycleQuery->fetch(PDO::FETCH_ASSOC);
+
+    if (
+        $lifecycle
+        && (int)$lifecycle['is_admin'] === 0
+        && (string)$linkedAccount['id']
+            !== (string)$operator->operatorId
+    ) {
+        $isActive = (int)$lifecycle['active'] === 1;
+
+        $canReactivate =
+            (int)$lifecycle['has_password'] === 1
+            && (int)$people[$selected]['active'] === 1;
+
+        if ($isActive || $canReactivate) {
+
+            $lifecycleAction = $isActive
+                ? 'block'
+                : 'reactivate';
+
+            $lifecycleLabel = $isActive
+                ? 'Account blokkeren'
+                : 'Account heractiveren';
+
+            echo '<section><h3>Accountbeheer</h3>'
+                .'<form method="post" '
+                .'action="/office-test/personeel/medewerkers">'
+                .'<input type="hidden" name="personnel_action" '
+                .'value="change_account_lifecycle">'
+                .'<input type="hidden" name="csrf_token" '
+                .'value="'.$e($csrf).'">'
+                .'<input type="hidden" name="person_id" '
+                .'value="'.(int)$selected.'">'
+                .'<input type="hidden" name="lifecycle_action" '
+                .'value="'.$e($lifecycleAction).'">'
+                .'<p>Bij blokkering vervalt de toegang. '
+                .'Personeelsgegevens en rechten blijven behouden.</p>'
+                .'<label>Reden '
+                .'<input name="reason" maxlength="255" required>'
+                .'</label>'
+                .'<button type="submit">'
+                .$e($lifecycleLabel)
+                .'</button></form></section>';
+        }
+    }
+
+    try {
+        $historyQuery = $db->prepare(
+            'SELECT h.created_at,h.new_active,h.reason,
+                    h.revoked_sessions,
+                    a.display_name AS actor_name
+             FROM office_personnel_account_lifecycle_history h
+             LEFT JOIN office_operator_accounts a
+               ON a.id=h.actor_operator_id
+             WHERE h.person_id=?
+             ORDER BY h.id DESC LIMIT 50'
+        );
+
+        $historyQuery->execute([(int)$selected]);
+
+        echo '<details><summary>Accountgeschiedenis</summary>';
+
+        foreach ($historyQuery->fetchAll(PDO::FETCH_ASSOC) as $event) {
+            echo '<p>'
+                .$e($event['created_at']).' - '
+                .$e((int)$event['new_active'] === 1
+                    ? 'Geheractiveerd' : 'Geblokkeerd')
+                .' - '.$e($event['actor_name'] ?? 'Onbekend')
+                .' - '.$e($event['reason'])
+                .' - Sessies ingetrokken: '
+                .(int)$event['revoked_sessions']
+                .'</p>';
+        }
+
+        echo '</details>';
+
+    } catch (\Throwable $error) {
+        echo '<p>Accountgeschiedenis tijdelijk niet beschikbaar.</p>';
+    }
+
+
 
     require_once dirname(__DIR__)
         .'/src/Inzet/OfficePersonnelPermissionRead.php';
