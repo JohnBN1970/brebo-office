@@ -27,6 +27,8 @@ require_once __DIR__.'/StockLotPickPlanner.php';
  */
 final class StockLedgerService
 {
+    private readonly bool $quarantineSchemaAvailable;
+
     public function __construct(
         private readonly PDO $db,
         private readonly Closure $authorizeStock,
@@ -37,6 +39,32 @@ final class StockLedgerService
             || $db->getAttribute(PDO::ATTR_ERRMODE)!==PDO::ERRMODE_EXCEPTION) {
             throw new DomainException('Stock ledger requires transactional MySQL/MariaDB with exception mode.');
         }
+        $column=$db->prepare("SELECT COUNT(*) FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_stock_positions' AND COLUMN_NAME='quarantined_milli'");
+        $column->execute();
+        $event=$db->prepare("SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_stock_events' AND COLUMN_NAME='event_type'");
+        $event->execute();$eventType=$event->fetchColumn();
+        $this->quarantineSchemaAvailable=(int)$column->fetchColumn()===1
+            &&is_string($eventType)&&str_contains($eventType,'quarantine_return')
+            &&str_contains($eventType,'quarantine_receipt_return')
+            &&str_contains($eventType,'quarantine_release')
+            &&str_contains($eventType,'quarantine_dispose');
+    }
+
+    private function requireQuarantineSchema():void
+    {
+        if(!$this->quarantineSchemaAvailable||getenv('OFFICE_TEST_STOCK_QUARANTINE_ENABLED')!=='enabled')
+            throw new DomainException('Quarantainevoorraad is niet geïnstalleerd of niet vrijgegeven.');
+    }
+
+    private static function evidenceReference(?string $reference,bool $required):?string
+    {
+        if($reference===null||trim($reference)===''){
+            if($required)throw new DomainException('Bewijsreferentie voor retourbeoordeling verplicht.');
+            return null;
+        }
+        return self::label($reference,500);
     }
 
     public function registerLocation(int $actor, string $code, string $name): int
@@ -461,17 +489,19 @@ final class StockLedgerService
 
     /** Return verified reusable material to its original position, up to net issued. */
     /** Return reusable material to free stock, or damaged material to quarantine. */
-    public function returnIssued(int $actor,int $project,int $line,int $position,int $quantity,string $key,string $reason,bool $reusable): array
+    public function returnIssued(int $actor,int $project,int $line,int $position,int $quantity,string $key,string $reason,bool $reusable,?string $evidenceRef=null): array
     {
-        return $this->moveOrdinary($actor,$project,$line,$position,$quantity,$key,$reason,true,!$reusable);
+        if(!$reusable)$this->requireQuarantineSchema();
+        $evidenceRef=self::evidenceReference($evidenceRef,!$reusable);
+        return $this->moveOrdinary($actor,$project,$line,$position,$quantity,$key,$reason,true,!$reusable,$evidenceRef);
     }
 
-    private function moveOrdinary(int $actor,int $project,int $line,int $position,int $quantity,string $key,string $reason,bool $return,bool $quarantine=false): array
+    private function moveOrdinary(int $actor,int $project,int $line,int $position,int $quantity,string $key,string $reason,bool $return,bool $quarantine=false,?string $evidenceRef=null): array
     {
         self::positive($quantity);self::key($key);$reason=self::label($reason,500);
         $type=$return?($quarantine?'quarantine_return':'return'):'issue';
-        $request=self::digest([$type,$actor,$project,$line,$position,$quantity,$reason]);
-        return $this->transaction(function() use ($actor,$project,$line,$position,$quantity,$key,$reason,$type,$request,$return,$quarantine): array {
+        $request=self::digest([$type,$actor,$project,$line,$position,$quantity,$reason,$evidenceRef]);
+        return $this->transaction(function() use ($actor,$project,$line,$position,$quantity,$key,$reason,$type,$request,$return,$quarantine,$evidenceRef): array {
             $source=$this->lockLine($actor,$project,$line,$return?'return_material':'issue_material');
             $row=$this->lockPosition($actor,$position,$quarantine?'quarantine_return':$type);
             $this->matchLine($row,$source);
@@ -502,21 +532,23 @@ final class StockLedgerService
             $after=$this->saveBalance($row,$physical,$reserved);
             return $this->event($position,$line,$project,$actor,$type,$key,$request,$reason,
                 ['before'=>$before,'after'=>$after,'quantity_milli'=>$quantity,'held_milli'=>$held,'net_issued_milli'=>$issued,
-                    'disposition'=>$quarantine?'quarantine':'reusable']);
+                    'disposition'=>$quarantine?'quarantine':'reusable','evidence_ref'=>$evidenceRef]);
         });
     }
 
     /** Release repaired material to free stock, or dispose of damaged material.
      * The source project/line and optional receipt lot are reconciled to the
      * append-only quarantine movements before the balance is changed. */
-    public function resolveQuarantine(int $actor,int $project,int $line,int $position,int $quantity,string $key,string $reason,string $disposition,?int $receipt=null):array
+    public function resolveQuarantine(int $actor,int $project,int $line,int $position,int $quantity,string $key,string $reason,string $disposition,string $evidenceRef,?int $receipt=null):array
     {
+        $this->requireQuarantineSchema();
         self::positive($quantity);self::key($key);$reason=self::label($reason,500);
+        $evidenceRef=self::evidenceReference($evidenceRef,true);
         if(!in_array($disposition,['release','dispose'],true)||($receipt!==null&&$receipt<1))
             throw new DomainException('Invalid quarantine disposition.');
         $type=$disposition==='release'?'quarantine_release':'quarantine_dispose';
-        $request=self::digest([$type,$actor,$project,$line,$position,$quantity,$reason,$receipt]);
-        return $this->transaction(function()use($actor,$project,$line,$position,$quantity,$key,$reason,$disposition,$receipt,$type,$request):array{
+        $request=self::digest([$type,$actor,$project,$line,$position,$quantity,$reason,$evidenceRef,$receipt]);
+        return $this->transaction(function()use($actor,$project,$line,$position,$quantity,$key,$reason,$disposition,$evidenceRef,$receipt,$type,$request):array{
             $source=$this->lockLine($actor,$project,$line,'return_material');
             $row=$this->lockPosition($actor,$position,$type);
             $this->matchLine($row,$source);
@@ -533,7 +565,7 @@ final class StockLedgerService
             $after=$this->saveBalance($row,$physical,$before['reserved_milli']);
             return $this->event($position,$line,$project,$actor,$type,$key,$request,$reason,[
                 'before'=>$before,'after'=>$after,'quantity_milli'=>$quantity,
-                'receipt_id'=>$receipt,'disposition'=>$disposition,
+                'receipt_id'=>$receipt,'disposition'=>$disposition,'evidence_ref'=>$evidenceRef,
                 'quarantined_milli'=>$after['quarantined_milli']
             ]);
         });
@@ -612,22 +644,25 @@ final class StockLedgerService
     }
 
     /** Return reusable receipt material to stock, or damaged material to quarantine. */
-    public function returnReceipt(int $actor,int $project,int $line,int $position,int $receipt,int $quantity,string $key,string $reason,bool $reusable): array
+    public function returnReceipt(int $actor,int $project,int $line,int $position,int $receipt,int $quantity,string $key,string $reason,bool $reusable,?string $evidenceRef=null): array
     {
+        if(!$reusable)$this->requireQuarantineSchema();
+        $evidenceRef=self::evidenceReference($evidenceRef,!$reusable);
         return $this->moveReceipt($actor,$project,$line,$position,$receipt,$quantity,$key,$reason,
-            $reusable?'return_receipt':'quarantine_receipt_return');
+            $reusable?'return_receipt':'quarantine_receipt_return',$evidenceRef);
     }
 
-    private function moveReceipt(int $actor,int $project,int $line,int $position,int $receipt,int $quantity,string $key,string $reason,string $type): array
+    private function moveReceipt(int $actor,int $project,int $line,int $position,int $receipt,int $quantity,string $key,string $reason,string $type,?string $evidenceRef=null): array
     {
         self::positive($receipt);self::positive($quantity);self::key($key);$reason=self::label($reason,500);
+        $evidenceRef=self::evidenceReference($evidenceRef,$type==='quarantine_receipt_return');
         $action=match($type){'issue_receipt'=>'issue','release_receipt'=>'release','return_receipt','quarantine_receipt_return'=>'return',default=>throw new DomainException('Invalid receipt movement.')};
-        $request=self::digest([$type,$actor,$project,$line,$position,$receipt,$quantity,$reason]);
-        return $this->transaction(fn():array=>$this->moveReceiptWithinTransaction($actor,$project,$line,$position,$receipt,$quantity,$key,$reason,$type,$action,$request));
+        $request=self::digest([$type,$actor,$project,$line,$position,$receipt,$quantity,$reason,$evidenceRef]);
+        return $this->transaction(fn():array=>$this->moveReceiptWithinTransaction($actor,$project,$line,$position,$receipt,$quantity,$key,$reason,$type,$action,$request,null,$evidenceRef));
     }
 
     private function moveReceiptWithinTransaction(int $actor,int $project,int $line,int $position,int $receipt,int $quantity,
-        string $key,string $reason,string $type,string $action,string $request,?array $pick=null):array
+        string $key,string $reason,string $type,string $action,string $request,?array $pick=null,?string $evidenceRef=null):array
     {
         if(!$this->db->inTransaction())throw new DomainException('Existing stock transaction required.');
             $source=$this->lockLine($actor,$project,$line,$action.'_material');
@@ -668,7 +703,8 @@ final class StockLedgerService
             $after=$this->saveBalance($row,$physical,$reserved);
             $result=['before'=>$before,'after'=>$after,'receipt_id'=>$receipt,'quantity_milli'=>$quantity,
                 'held_milli'=>$held,'issued_milli'=>$issued,'released_milli'=>$released,'returned_milli'=>$returned,
-                'disposition'=>$type==='quarantine_receipt_return'?'quarantine':($action==='return'?'reusable':$action)];
+                'disposition'=>$type==='quarantine_receipt_return'?'quarantine':($action==='return'?'reusable':$action),
+                'evidence_ref'=>$evidenceRef];
             if($pick!==null)$result['lot_pick']=$pick;
             return $this->event($position,$line,$project,$actor,$type,$key,$request,$reason,$result);
     }
@@ -729,14 +765,18 @@ final class StockLedgerService
             $held=self::add($held,self::num($n));
         }
         if ($held!==$state['reserved_milli']) throw new DomainException('Stock reservations do not reconcile to balance.');
-        $quarantine=$this->one("SELECT
-            COALESCE(SUM(CASE WHEN event_type IN ('quarantine_return','quarantine_receipt_return')
-                THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(result_json,'$.quantity_milli')) AS UNSIGNED) ELSE 0 END),0)
-            - COALESCE(SUM(CASE WHEN event_type IN ('quarantine_release','quarantine_dispose')
-                THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(result_json,'$.quantity_milli')) AS UNSIGNED) ELSE 0 END),0) AS quantity
-            FROM office_stock_events WHERE position_id=?",[$position]);
-        if ($quarantine===null||self::num($quarantine['quantity'])!==$state['quarantined_milli'])
-            throw new DomainException('Stock quarantine events do not reconcile to balance.');
+        if($this->quarantineSchemaAvailable){
+            $quarantine=$this->one("SELECT
+                COALESCE(SUM(CASE WHEN event_type IN ('quarantine_return','quarantine_receipt_return')
+                    THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(result_json,'$.quantity_milli')) AS UNSIGNED) ELSE 0 END),0)
+                - COALESCE(SUM(CASE WHEN event_type IN ('quarantine_release','quarantine_dispose')
+                    THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(result_json,'$.quantity_milli')) AS UNSIGNED) ELSE 0 END),0) AS quantity
+                FROM office_stock_events WHERE position_id=?",[$position]);
+            if ($quarantine===null||self::num($quarantine['quantity'])!==$state['quarantined_milli'])
+                throw new DomainException('Stock quarantine events do not reconcile to balance.');
+        }elseif($state['quarantined_milli']!==0){
+            throw new DomainException('Quarantine schema is unavailable for a nonzero balance.');
+        }
         return $row;
     }
 
@@ -751,8 +791,14 @@ final class StockLedgerService
         $quarantined=self::num($row['quarantined_milli']??0);
         if (self::add($reserved,$quarantined)>$physical) throw new DomainException('Insufficient physical stock.');
         $revision=self::add(self::num($row['revision']),1);
-        $q=$this->query('UPDATE office_stock_positions SET physical_milli=?,reserved_milli=?,quarantined_milli=?,revision=? WHERE id=? AND revision=?',
-            [$physical,$reserved,$quarantined,$revision,self::positive($row['id']),self::num($row['revision'])]);
+        if($this->quarantineSchemaAvailable){
+            $q=$this->query('UPDATE office_stock_positions SET physical_milli=?,reserved_milli=?,quarantined_milli=?,revision=? WHERE id=? AND revision=?',
+                [$physical,$reserved,$quarantined,$revision,self::positive($row['id']),self::num($row['revision'])]);
+        }else{
+            if($quarantined!==0)throw new DomainException('Quarantine balance exists but its schema is unavailable.');
+            $q=$this->query('UPDATE office_stock_positions SET physical_milli=?,reserved_milli=?,revision=? WHERE id=? AND revision=?',
+                [$physical,$reserved,$revision,self::positive($row['id']),self::num($row['revision'])]);
+        }
         if ($q->rowCount()!==1) throw new DomainException('Stock revision changed.');
         return self::state(array_replace($row,['physical_milli'=>$physical,'reserved_milli'=>$reserved,'quarantined_milli'=>$quarantined,'revision'=>$revision]));
     }

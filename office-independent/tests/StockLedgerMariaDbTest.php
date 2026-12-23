@@ -109,6 +109,7 @@ officeTestMigrateStockLedger($db,dirname(__DIR__));
 stockExpect(officeTestMigrateStockQuarantine($db,dirname(__DIR__),false)==='PENDING_STOCK_QUARANTINE','Quarantine migration preflight is read-only');
 stockExpect(officeTestMigrateStockQuarantine($db,dirname(__DIR__),true)==='CREATED_REQUIRES_RUNTIME_ACTIVATION','Quarantine migration applies only to isolated fixture');
 stockExpect(officeTestMigrateStockQuarantine($db,dirname(__DIR__),true)==='ALREADY_REGISTERED','Quarantine migration retry is idempotent');
+putenv('OFFICE_TEST_STOCK_QUARANTINE_ENABLED=enabled');
 stockExpect((int)$db->query("SELECT COUNT(*) FROM office_development_migrations WHERE migration_id='stock-ledger-20261212-v1'")->fetchColumn()===1,'Idempotent registered migration');
 
 $source=$db->prepare('INSERT INTO office_calc_crm_acceptance_transfers VALUES(?,?)');
