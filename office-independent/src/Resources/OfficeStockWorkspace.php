@@ -191,7 +191,7 @@ final class OfficeStockWorkspace
                 &&in_array($action,['return','quarantine_return'],true),
             function(int $project,int $actor,string $action,int $line):bool {
                 if($actor!==$this->actor||!$this->canCount())return false;
-                return (new \\Brebo\\Office\\Project\\OfficeNativeProjectAccess($this->db))->canRead($actor,$project);
+                return (new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db))->canRead($actor,$project);
             },
             static fn()=>null);
     }
@@ -214,7 +214,7 @@ final class OfficeStockWorkspace
             JOIN office_stock_positions p ON p.id=x.position_id
             JOIN office_stock_locations l ON l.id=p.location_id
             ORDER BY x.project_id,x.baseline_line_id,x.position_id,x.receipt_id LIMIT 201")->fetchAll(PDO::FETCH_ASSOC);
-        $access=new \\Brebo\\Office\\Project\\OfficeNativeProjectAccess($this->db);
+        $access=new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db);
         $result=[];
         foreach($rows as $row){
             $project=self::integer($row['project_id'],true);
@@ -234,7 +234,7 @@ final class OfficeStockWorkspace
         if(!$this->canCount())throw new DomainException('Geen magazijnrecht voor retourregistratie.');
         if(!in_array($sourceType,['ordinary','receipt'],true)||($sourceType==='receipt'&&($receipt===null||$receipt<1))
             ||($sourceType==='ordinary'&&$receipt!==null))throw new DomainException('Ongeldige retourbron.');
-        if(!(new \\Brebo\\Office\\Project\\OfficeNativeProjectAccess($this->db))->canRead($this->actor,$project))
+        if(!(new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db))->canRead($this->actor,$project))
             throw new DomainException('Geen projecttoegang voor deze retour.');
         if(!$reusable&&!self::quarantineSchemaReady($this->db))
             throw new DomainException('Beschadigde retouren blijven geblokkeerd totdat quarantaine is vrijgegeven.');
@@ -256,7 +256,7 @@ final class OfficeStockWorkspace
                 &&in_array($action,['quarantine_release','quarantine_dispose'],true),
             function(int $project,int $actor,string $action,int $line):bool {
                 if($actor!==$this->actor||!$this->canManageQuarantine())return false;
-                return (new \\Brebo\\Office\\Project\\OfficeNativeProjectAccess($this->db))->canRead($actor,$project);
+                return (new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db))->canRead($actor,$project);
             },
             static fn()=>null);
     }
@@ -280,7 +280,7 @@ final class OfficeStockWorkspace
             GROUP BY e.position_id,e.project_id,e.baseline_line_id,$receiptExpr,p.article_code,p.specification,p.unit,l.code
             HAVING quantity_milli>0
             ORDER BY e.project_id,e.baseline_line_id,e.position_id,$receiptExpr LIMIT 201")->fetchAll(PDO::FETCH_ASSOC);
-        $access=new \\Brebo\\Office\\Project\\OfficeNativeProjectAccess($this->db);
+        $access=new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db);
         $result=[];
         foreach($rows as $row){
             $project=self::integer($row['project_id'],true);
@@ -297,7 +297,7 @@ final class OfficeStockWorkspace
     public function resolveQuarantine(int $project,int $line,int $position,int $quantity,string $key,string $reason,string $disposition,string $evidenceRef,?int $receipt=null):array
     {
         if(!$this->canManageQuarantine())throw new DomainException('Quarantainebeheer niet vrijgegeven voor deze magazijngebruiker.');
-        if(!(new \\Brebo\\Office\\Project\\OfficeNativeProjectAccess($this->db))->canRead($this->actor,$project))
+        if(!(new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db))->canRead($this->actor,$project))
             throw new DomainException('Geen projecttoegang voor deze retour.');
         return $this->quarantineLedger()->resolveQuarantine($this->actor,$project,$line,$position,$quantity,
             $key,$reason,$disposition,$evidenceRef,$receipt);
