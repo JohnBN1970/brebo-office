@@ -64,9 +64,21 @@ try {
     $operator=(new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db))->findActive($session,time());
     if($operator===null&&$collaborationEnabled&&$method==='GET'){header('Location: '.\Brebo\Office\Intake\OfficeMount::route('inloggen'),true,302);exit;}
     if ($operator===null||!$operator->canEditCrm||!ctype_digit($operator->operatorId)) $deny(403,'SESSION_RIGHTS');
+    require_once dirname(__DIR__).'/src/Crm/OfficeCrmScope.php';
+    $crmScope = new \Brebo\Office\Crm\OfficeCrmScope($db);
+
+    if (!$crmScope->hasCrmRead((int)$operator->operatorId)
+        || !$crmScope->allows((int)$operator->operatorId,'edit')) {
+        $deny(403,'CRM_SCOPE');
+    }
+
+    $crmDealFilter = $crmScope->dealFilter(
+        (int)$operator->operatorId
+    );
+
     $actor=(int)$operator->operatorId;
     if($showList){
-        $q=$db->prepare("SELECT d.id,d.opportunity_id,d.created_at,a.username FROM office_calc_crm_drafts d JOIN office_crm_opportunities o ON o.id=d.opportunity_id JOIN office_operator_accounts a ON a.id=d.created_by WHERE d.project_id IS NULL AND o.status='open' AND o.stage IN ('prospect','opportunity','proposal','negotiation') AND (d.created_by=? OR EXISTS(SELECT 1 FROM office_calc_crm_draft_collaborators c WHERE c.draft_id=d.id AND c.operator_id=?)) ORDER BY d.id DESC LIMIT 200");$q->execute([$actor,$actor]);$drafts=$q->fetchAll(PDO::FETCH_ASSOC);
+        $q=$db->prepare("SELECT d.id,d.opportunity_id,d.created_at,a.username FROM office_calc_crm_drafts d JOIN office_crm_opportunities o ON o.id=d.opportunity_id JOIN office_operator_accounts a ON a.id=d.created_by WHERE d.project_id IS NULL AND o.status='open' AND o.stage IN ('prospect','opportunity','proposal','negotiation') AND (".$crmDealFilter.") AND (d.created_by=? OR EXISTS(SELECT 1 FROM office_calc_crm_draft_collaborators c WHERE c.draft_id=d.id AND c.operator_id=?)) ORDER BY d.id DESC LIMIT 200");$q->execute([$actor,$actor]);$drafts=$q->fetchAll(PDO::FETCH_ASSOC);
         $escape=static fn(mixed $value):string=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         header('Content-Type: text/html; charset=utf-8');header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
         echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gezamenlijke calculaties · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body class="calc-list-view"><main><h1>Gezamenlijke calculaties</h1><p>Je eigen concepten en calculaties waarvoor je expliciet bewerkrecht hebt gekregen.</p><p><a href="/office-test/crm/verkoopkansen">Deals</a> · <a href="/office-test/materialen">Materialenprijslijst</a></p><table><thead><tr><th>Calculatie</th><th>Deal</th><th>Maker</th></tr></thead><tbody>';
@@ -89,6 +101,29 @@ try {
             return $q->fetchColumn()!==false&&$collaboration->canEdit($user,$draft);
         };
     }
+    // Preserve existing draft rights and enforce CRM dossier scope.
+    $existingRights = $rights;
+
+    $rights = static function(
+        PDO $connection,int $user,int $opportunity
+    ) use ($existingRights):bool {
+        $scope = new \Brebo\Office\Crm\OfficeCrmScope($connection);
+
+        return $scope->canEditDeal($user,$opportunity)
+            && $existingRights($connection,$user,$opportunity);
+    };
+
+    $draftScopeQuery = $db->prepare(
+        'SELECT opportunity_id FROM office_calc_crm_drafts WHERE id=?'
+    );
+    $draftScopeQuery->execute([$draft]);
+    $draftOpportunity = $draftScopeQuery->fetchColumn();
+
+    if (!$draftOpportunity
+        || !$rights($db,$actor,(int)$draftOpportunity)) {
+        $deny(403,'DRAFT_SCOPE');
+    }
+
     if($collaborationEnabled&&getenv('OFFICE_CALC_DRAFT_MATERIALS_ENABLED')==='enabled'){
         foreach(['MaterialCatalogConnection','MaterialCatalogReadModel','OfficeMaterialAccess']as$class)require_once dirname(__DIR__).'/src/Materials/'.$class.'.php';
         require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDraftMaterialSource.php';

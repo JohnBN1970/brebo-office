@@ -38,7 +38,20 @@ $db->exec("INSERT INTO office_crm_opportunities VALUES
   (3,5,'Gegunde directe opdracht','won','closed',NULL,NULL),
   (4,5,'Gegunde oude status','won','won',NULL,NULL),
   (5,5,'Afgewezen opdracht','lost','closed',NULL,NULL)");
-$rows=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->listForViews();
+$db->exec("CREATE TABLE IF NOT EXISTS office_operator_accounts (
+    id INTEGER PRIMARY KEY,
+    active INTEGER NOT NULL
+)");
+$db->exec("CREATE TABLE IF NOT EXISTS office_module_permissions (
+    operator_id INTEGER,
+    module TEXT,
+    permission TEXT
+)");
+$db->exec("INSERT INTO office_operator_accounts (id,active) VALUES (97001,1)");
+$db->exec("INSERT INTO office_module_permissions (operator_id,module,permission)
+    VALUES (97001,'crm','read_all')");
+
+$rows=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->listForViews(false,97001);
 if (count($rows)!==5) throw new RuntimeException('Closed and legacy won Deals must remain listed');
 $byId=[]; foreach($rows as $row) $byId[(int)$row['id']]=$row;
 $assert((int)$byId[3]['project_id'],12,'repository resolves direct transfer');
@@ -51,7 +64,7 @@ foreach (['kanban','list','calendar'] as $view) {
     // Calendar cards require a scheduled date; put one on the fixture.
     if ($view==='calendar') {
         $db->exec("UPDATE office_crm_opportunities SET next_action_at='2026-11-22' WHERE id IN (1,2,3,4,5)");
-        $rows=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->listForViews();
+        $rows=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->listForViews(false,97001);
     }
     $markup=\Brebo\Office\Crm\OfficeCrmFunnelViews::render($rows,$view);
     foreach ([1,2,3,4,5] as $id) {

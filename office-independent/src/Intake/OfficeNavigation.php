@@ -189,6 +189,41 @@ final class OfficeNavigation {
     // This is presentation logic, never a substitute for per-request ACL checks.
     $crmAvailable=getenv('OFFICE_TEST_CRM_ENABLED')==='enabled'
       && getenv('OFFICE_CRM_AUTH_MODE')==='session_only';
+
+    if ($crmAvailable) {
+        try {
+            foreach ([
+                'WebsiteCrmOperatorContext.php',
+                'WebsiteCrmOperatorSessionProviderInterface.php',
+                'WebsiteOfficeCrmSessionRepository.php',
+                'WebsiteOfficeCrmCookieSessionProvider.php'
+            ] as $file) require_once __DIR__.'/'.$file;
+
+            require_once dirname(__DIR__).'/Crm/OfficeCrmScope.php';
+
+            $crmDb = new \PDO(
+                getenv('OFFICE_INTAKE_PDO_DSN') ?: '',
+                getenv('OFFICE_INTAKE_DB_USER') ?: '',
+                getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '',
+                [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]
+            );
+
+            $crmOperator = (
+                new WebsiteOfficeCrmCookieSessionProvider(
+                    new WebsiteOfficeCrmSessionRepository($crmDb),
+                    $_COOKIE,time()
+                )
+            )->currentOperator();
+
+            $crmAvailable = $crmOperator !== null
+                && (new \Brebo\Office\Crm\OfficeCrmScope($crmDb))
+                    ->hasCrmRead((int)$crmOperator->operatorId);
+
+        } catch (\Throwable) {
+            $crmAvailable = false;
+        }
+    }
+
     $projectsAvailable=getenv('OFFICE_NATIVE_PROJECTS_ENABLED')==='enabled'
       && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled';
     $quoteLinks=[];
@@ -447,6 +482,41 @@ final class OfficeNavigation {
     elseif($path==='/office-test/beheer/marktmonitor')$module='Markt- & Kennismonitor';
     elseif($path==='/office-test/instellingen/voorraad')$module='Voorraadbeheer';
     elseif(in_array($path,['/office-test/instellingen/ontwikkelen','/office-test/instellingen/ontwikkelen/opdracht'],true))$module='Ontwikkelcentrum';
+    $rolePreviewAllowed = false;
+
+    try {
+        foreach ([
+            'WebsiteCrmOperatorContext.php',
+            'WebsiteCrmOperatorSessionProviderInterface.php',
+            'WebsiteOfficeCrmSessionRepository.php',
+            'WebsiteOfficeCrmCookieSessionProvider.php'
+        ] as $file) require_once __DIR__.'/'.$file;
+
+        require_once dirname(__DIR__).'/Approval/OfficeTestSiteAdministratorAccess.php';
+
+        $previewDb = new \PDO(
+            getenv('OFFICE_INTAKE_PDO_DSN') ?: '',
+            getenv('OFFICE_INTAKE_DB_USER') ?: '',
+            getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '',
+            [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]
+        );
+
+        $previewOperator = (
+            new WebsiteOfficeCrmCookieSessionProvider(
+                new WebsiteOfficeCrmSessionRepository($previewDb),
+                $_COOKIE,time()
+            )
+        )->currentOperator();
+
+        $rolePreviewAllowed = OfficeMount::isTest()
+            && $previewOperator !== null
+            && (new \Brebo\Office\Approval\OfficeTestSiteAdministratorAccess($previewDb))
+                ->isAuthorized((string)$previewOperator->operatorId,true);
+
+    } catch (\Throwable) {
+        $rolePreviewAllowed = false;
+    }
+
     // Test-only role preview: presentation context, never an authorization identity.
     // The real Office operator and project ACL continue to govern every request.
     require_once dirname(__DIR__).'/Approval/OfficeTestRolePermissionPolicy.php';
@@ -456,7 +526,7 @@ final class OfficeNavigation {
       $groups=\Brebo\Office\Approval\OfficeTestRolePermissionPolicy::previewGroups($code);
       $roleOptions.='<option value="'.self::h($code).'" data-office-preview-groups="'.self::h($groups===null?'*':implode(',',$groups)).'">'.self::h($label).'</option>';
     }
-    $rolePreview='<label class="office-role-preview">Bekijk als <select id="office-role-preview" aria-label="Bekijk Office als functie">'.$roleOptions.'</select></label><span id="office-role-preview-status" role="status" aria-live="polite"></span>';
+    $rolePreview=$rolePreviewAllowed ? '<label class="office-role-preview">Bekijk als <select id="office-role-preview" aria-label="Bekijk Office als functie">'.$roleOptions.'</select></label><span id="office-role-preview-status" role="status" aria-live="polite"></span>' : '';
 
     // Remove only the legacy home header, now replaced by the authenticated shared bar.
     if (in_array($path,['/office-test','/office-test/'],true) && getenv('OFFICE_LOGIN_ENABLED')==='enabled') {
@@ -492,7 +562,9 @@ final class OfficeNavigation {
   public static function register():void {
     if(getenv('OFFICE_BASE_PATH')!=='/office-test'||!in_array(($_SERVER['REQUEST_METHOD']??''),['GET','POST'],true))return;
     $path=parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH);if(!is_string($path))return;
-    ob_start(static function(string $html)use($path):string{$type='';foreach(headers_list()as$header)if(str_starts_with(strtolower($header),'content-type:'))$type=trim(substr($header,13));$result=self::decorate($html,$path,$_GET,http_response_code()?:200,$type);
+    // Personnel activation is a standalone public form.
+        if($path==='/office-test/account-activeren')return;
+        ob_start(static function(string $html)use($path):string{$type='';foreach(headers_list()as$header)if(str_starts_with(strtolower($header),'content-type:'))$type=trim(substr($header,13));$result=self::decorate($html,$path,$_GET,http_response_code()?:200,$type);
       $improve=str_starts_with(strtolower($type),'text/html')&&$result!==''&&str_contains($result,'data-office-improve-url="');
       if($improve){
         require_once __DIR__.'/OfficeTheme.php';

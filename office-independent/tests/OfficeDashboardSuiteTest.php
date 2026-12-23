@@ -87,6 +87,19 @@ putenv('OFFICE_CRM_AUTH_MODE=session_only');
 $salesDb=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $salesDb->exec("CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,active INTEGER,can_edit_crm INTEGER);
     INSERT INTO office_operator_accounts VALUES(1,1,1),(2,1,1),(3,1,0),(4,0,1);
+    CREATE TABLE office_module_permissions(
+        operator_id INTEGER,
+        module TEXT,
+        permission TEXT
+    );
+    INSERT INTO office_module_permissions VALUES
+        (1,'crm','read_all'),
+        (1,'crm','edit'),
+        (2,'crm','read_all'),
+        (2,'crm','edit'),
+        (3,'crm','read_all'),
+        (4,'crm','read_all');
+
     CREATE TABLE office_crm_relations(id INTEGER PRIMARY KEY,display_name TEXT);
     INSERT INTO office_crm_relations VALUES(1,'Fictieve relatie');
     CREATE TABLE office_crm_leads(id INTEGER PRIMARY KEY,status TEXT,stage TEXT,converted_opportunity_id INTEGER);
@@ -111,8 +124,13 @@ checkSuite(array_column($commercial,'value','id')===['leads'=>1,'deals'=>2,'calc
     'Commercial cards must count canonical open items, exact scope and one quotation per current version');
 checkSuite(str_contains($commercial['leads']['url'],'fase=new')&&str_contains($commercial['deals']['url'],'scope=open')
     &&str_contains($commercial['quotations']['url'],'view=offertes'),'Commercial cards must link to their matching worklist');
-$openDeals=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($salesDb))->listForViews(true);
+$openDeals=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($salesDb))->listForViews(true,1);
 checkSuite(array_column($openDeals,'id')===[11,12],'Open deal link must exclude closed and historical stages');
+checkSuite(
+    (new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($salesDb))->listForViews(true,4)===[],
+    'Inactive account must not receive open deals'
+);
+
 $openOffers=OfficeCommercialKpis::openQuotations($salesDb,'1',1);
 checkSuite($openOffers['total']===3&&array_column($openOffers['rows'],'id')===[35,32,31],'Quotation worklist count differs from dashboard');
 $readonly=array_column(OfficeCommercialKpis::cards($salesDb,'3',true),null,'id');

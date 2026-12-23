@@ -5,6 +5,7 @@ namespace Brebo\Office\Crm;
 
 use PDO;
 use RuntimeException;
+require_once __DIR__.'/OfficeCrmScope.php';
 
 /**
  * Resolves CRM document contexts from canonical deal data.
@@ -22,7 +23,19 @@ final class OfficeCrmDocumentContextAccess
             throw new RuntimeException('crm_document_context_denied');
         }
 
+        $scopeEnabled = getenv('OFFICE_BASE_PATH') !== '/office';
+        $scope = new OfficeCrmScope($this->db);
+
+        if ($scopeEnabled && !$scope->canReadDeal($operatorId,$opportunityId)) {
+            throw new RuntimeException('crm_document_context_denied');
+        }
+
         $write = $action !== 'read';
+
+        if ($scopeEnabled && $write &&
+            !$scope->canEditDeal($operatorId,$opportunityId)) {
+            throw new RuntimeException('crm_document_context_denied');
+        }
         $sql = 'SELECT o.id, o.relation_id
             FROM office_crm_opportunities o
             JOIN office_crm_relations r ON r.id=o.relation_id
@@ -38,9 +51,23 @@ final class OfficeCrmDocumentContextAccess
             throw new RuntimeException('crm_document_context_denied');
         }
 
-        return [
+        $contexts = [
             ['context_type' => 'opportunity', 'context_id' => (string)(int)$deal['id']],
-            ['context_type' => 'organization', 'context_id' => (string)(int)$deal['relation_id']],
         ];
+
+        $relationId = (int)$deal['relation_id'];
+
+        $sharedAllowed = !$scopeEnabled || ($write
+            ? $scope->canEditRelation($operatorId, $relationId)
+            : $scope->canReadRelationSharedContent($operatorId, $relationId));
+
+        if ($sharedAllowed) {
+            $contexts[] = [
+                'context_type' => 'organization',
+                'context_id' => (string)$relationId,
+            ];
+        }
+
+        return $contexts;
     }
 }

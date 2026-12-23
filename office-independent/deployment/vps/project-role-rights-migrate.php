@@ -54,10 +54,18 @@ try {
     $schemas=[
         'office_test_site_administrators'=>'office-test-site-administrators.sql',
         'office_test_project_create_permission_events'=>'office-test-project-create-permission-events.sql',
+        'office_personnel_permission_events'=>'office-personnel-permission-events.sql',
+
     ];
     $expected=[
         'office_test_site_administrators'=>['operator_id','granted_at','granted_by','reason'],
         'office_test_project_create_permission_events'=>['id','actor_operator_id','target_operator_id','action','reason','created_at'],
+        'office_personnel_permission_events'=>[
+            'id','actor_operator_id','target_operator_id',
+            'person_id','module','permission','action',
+            'reason','created_at'
+        ],
+
     ];
     foreach ($schemas as $table=>$filename) {
         $path=$release.'/schema/'.$filename;

@@ -14,6 +14,32 @@ try {
     $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
     $provider=new \Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider(new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time());
     $operator=$provider->currentOperator();
+
+    // CC_CRM_REMAINING_ROUTE_GUARD
+    if (getenv('OFFICE_BASE_PATH') === '/office-test'
+        && $operator !== null) {
+        try {
+            require_once dirname(__DIR__)
+                .'/src/Crm/OfficeCrmScope.php';
+
+            $routeScope = new
+                \Brebo\Office\Crm\OfficeCrmScope($db);
+
+            $routeActor = (int)$operator->operatorId;
+
+            if (!$routeScope->allows(
+                $routeActor, 'read_all'
+            )) {
+                http_response_code(403);
+                exit('Geen toegang tot dit CRM-onderdeel.');
+            }
+
+        } catch (\Throwable $e) {
+            http_response_code(503);
+            exit('CRM-autorisatie niet beschikbaar.');
+        }
+    }
+
     if ($operator===null) { header('Location: '.\Brebo\Office\Intake\OfficeMount::route('inloggen'),true,302); exit; }
     $active=$db->prepare('SELECT 1 FROM office_operator_accounts WHERE id=? AND active=1 LIMIT 1');
     $active->execute([$operator->operatorId]);
@@ -189,6 +215,10 @@ if (getenv('OFFICE_TEST_CRM_ENABLED')==='enabled') {
     try {
         // Search is applied in SQL before pagination, not to the visible page only.
         $leadWhere='relation_id=?';
+        // CC_RELATION_DOSSIER_SCOPE
+        $leadWhere .= ' AND ('.$routeScope->leadFilter(
+            (int)$operator->operatorId
+        ).')';
         $leadArgs=[$id];
         if($leadSearch!=='') {
             $leadWhere.=" AND (title LIKE ? ESCAPE '!' OR stage LIKE ? ESCAPE '!' OR status LIKE ? ESCAPE '!')";
@@ -208,6 +238,9 @@ if (getenv('OFFICE_TEST_CRM_ENABLED')==='enabled') {
         echo $pagination('lead_page',$leadPage,$leadCount);
         echo '</details>';
         $dealWhere='relation_id=?';
+        $dealWhere .= ' AND ('.$routeScope->dealFilter(
+            (int)$operator->operatorId
+        ).')';
         $dealArgs=[$id];
         if($dealSearch!=='') {
             $dealWhere.=" AND (title LIKE ? ESCAPE '!' OR stage LIKE ? ESCAPE '!' OR status LIKE ? ESCAPE '!')";
@@ -215,10 +248,10 @@ if (getenv('OFFICE_TEST_CRM_ENABLED')==='enabled') {
             $dealArgs=array_merge($dealArgs,[$term,$term,$term]);
 
         }
-        $countStmt=$db->prepare('SELECT COUNT(*) FROM office_crm_opportunities WHERE '.$dealWhere);
+        $countStmt=$db->prepare('SELECT COUNT(*) FROM office_crm_opportunities o WHERE '.$dealWhere);
         $countStmt->execute($dealArgs);$dealCount=(int)$countStmt->fetchColumn();
         $dealPage=min($pageFor('deal_page'),max(1,(int)ceil($dealCount/$pageSize)));
-        $stmt=$db->prepare('SELECT id,title,stage,status FROM office_crm_opportunities WHERE '.$dealWhere.' ORDER BY updated_at DESC,id DESC LIMIT 25 OFFSET '.(($dealPage-1)*$pageSize));
+        $stmt=$db->prepare('SELECT id,title,stage,status FROM office_crm_opportunities o WHERE '.$dealWhere.' ORDER BY updated_at DESC,id DESC LIMIT 25 OFFSET '.(($dealPage-1)*$pageSize));
         $stmt->execute($dealArgs);$deals=$stmt->fetchAll(PDO::FETCH_ASSOC);
         echo '<details'.($dealSearch!==''?' open':'').'><summary>Deals ('.$dealCount.')</summary>';
         echo $listSearch('deal_q',$dealSearch,'lead_q',$leadSearch,'Zoek deals');
@@ -244,7 +277,7 @@ if (getenv('OFFICE_TEST_CRM_ENABLED')==='enabled') {
         echo '</details>';
         // Only accepted calculation transfers are authoritative here.
         try {
-            $stmt=$db->prepare('SELECT DISTINCT t.calculation_id,t.accepted_revision,o.title FROM office_calc_crm_acceptance_transfers t JOIN office_crm_opportunities o ON CAST(t.crm_opportunity_id AS UNSIGNED)=o.id WHERE o.relation_id=? AND t.crm_opportunity_id=CAST(o.id AS CHAR) ORDER BY t.calculation_id DESC LIMIT 50');
+            $stmt=$db->prepare('SELECT DISTINCT t.calculation_id,t.accepted_revision,o.title FROM office_calc_crm_acceptance_transfers t JOIN office_crm_opportunities o ON CAST(t.crm_opportunity_id AS UNSIGNED)=o.id WHERE o.relation_id=? AND t.crm_opportunity_id=CAST(o.id AS CHAR) AND ('.$routeScope->dealFilter((int)$operator->operatorId).') ORDER BY t.calculation_id DESC LIMIT 50');
             $stmt->execute([$id]);$acceptedCalcs=$stmt->fetchAll(PDO::FETCH_ASSOC);
             echo '<details><summary>Geaccepteerde calculaties ('.count($acceptedCalcs).($acceptedCalcs && count($acceptedCalcs)===50?'+':'').')</summary>';
             if (!$acceptedCalcs) echo '<p>Geen geaccepteerde calculatieoverdrachten gekoppeld.</p>';

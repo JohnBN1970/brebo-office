@@ -23,6 +23,21 @@ try {
  if (!$stmt->fetchColumn()) { http_response_code(403); exit('Geen CRM-toegang.'); }
  $id=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
  if (!is_int($id)) { http_response_code(400); exit('Ongeldig leadnummer.'); }
+
+ require_once dirname(__DIR__).'/src/Crm/OfficeCrmScope.php';
+ $crmScope = new \Brebo\Office\Crm\OfficeCrmScope($db);
+ $crmActor = (int)$operator->operatorId;
+
+ if (!$crmScope->canReadLead($crmActor,$id)) {
+     http_response_code(404);
+     exit('Lead niet gevonden.');
+ }
+
+ if (!$operator->canEditCrm
+     || !$crmScope->canEditLead($crmActor,$id)) {
+     http_response_code(403);
+     exit('Geen schrijfrecht voor deze lead.');
+ }
  $stmt=$db->prepare('SELECT id,title,source_detail,campaign,contact_name,contact_email,description,owner_operator_id,relation_id,updated_at,converted_opportunity_id,status FROM office_crm_leads WHERE id=?');
  $stmt->execute([$id]);$lead=$stmt->fetch(PDO::FETCH_ASSOC);
  if (!$lead) { http_response_code(404); exit('Lead niet gevonden.'); }
@@ -78,6 +93,15 @@ if ($method==='POST') {
    foreach ($fields as $key=>$_) if ((string)($current[$key]??'')!==$values[$key]) $changed[$key]=['old'=>$current[$key],'new'=>$values[$key]];
    if (($current['relation_id']===null?null:(int)$current['relation_id'])!==$relationId) $changed['relation_id']=['old'=>$current['relation_id'],'new'=>$relationId];
    if (($current['owner_operator_id']===null?null:(string)$current['owner_operator_id'])!==($ownerId===null?null:(string)$ownerId)) $changed['owner_operator_id']=['old'=>$current['owner_operator_id'],'new'=>$ownerId];
+   if (!$crmScope->canEditLead($crmActor,$id)) {
+       throw new RuntimeException('Geen schrijfrecht.');
+   }
+
+   if (isset($changed['owner_operator_id'])
+       && !$crmScope->allows($crmActor,'assign')) {
+       throw new RuntimeException('Geen toewijzingsrecht.');
+   }
+
    if ($changed) {
     $sets=implode(',',array_map(static fn($key)=>$key.'=?',array_keys($fields)));
     $stmt=$db->prepare('UPDATE office_crm_leads SET '.$sets.',relation_id=?,owner_operator_id=?,updated_at=NOW() WHERE id=?');

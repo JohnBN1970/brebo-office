@@ -17,7 +17,7 @@ require_once $root.'/src/Inzet/OfficePersonnelActivationForm.php';
 
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: no-store, private');
-header('Referrer-Policy: no-referrer');
+header('Referrer-Policy: origin');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
@@ -50,7 +50,7 @@ if ($path !== '/office-test/account-activeren') {
     exit;
 }
 
-$cookieName = OfficeMount::cookieName('login_csrf');
+$cookieName = 'office_test_personnel_activation_csrf';
 
 $message = '';
 

@@ -37,7 +37,7 @@ describe("signed existing agent endpoint", () => {
     const bad = await worker.fetch(await request({ ...payload(), task: "Providerfout fictief" }), enabled);
     expect(bad.status).toBe(502);
     const guard = env.USAGE_GUARD.getByName("agent-rate-" + crypto.randomUUID());
-    const limited = { ...enabled, MAX_ANALYSES_PER_WINDOW: "1", USAGE_GUARD: { getByName: () => guard } } as unknown as Env;
+    const limited = { ...enabled, MAX_ANALYSES_PER_WINDOW: "1", RATE_WINDOW_SECONDS: "86400", USAGE_GUARD: { getByName: () => guard } } as unknown as Env;
     expect((await worker.fetch(await request(payload()), limited)).status).toBe(200);
     expect((await worker.fetch(await request(payload()), limited)).status).toBe(429);
     const budget = env.USAGE_GUARD.getByName("agent-budget-" + crypto.randomUUID());
