@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/src/Crm/OfficeCrmDocumentContextAccess.php';
 
-use Brebo\\Office\\Crm\\OfficeCrmDocumentContextAccess;
+use Brebo\Office\Crm\OfficeCrmDocumentContextAccess;
 
 $db = new PDO('sqlite::memory:', null, null, [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
@@ -36,4 +36,4 @@ foreach ([[2,23,'upload'],[3,23,'read'],[1,24,'upload'],[1,999,'read'],[1,23,'de
         }
     }
 }
-echo "OFFICE_CRM_DOCUMENT_CONTEXT_ACCESS_OK\\n";
+echo "OFFICE_CRM_DOCUMENT_CONTEXT_ACCESS_OK\n";
