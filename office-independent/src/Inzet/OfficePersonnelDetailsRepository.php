@@ -7,6 +7,7 @@ namespace Brebo\Office\Inzet;
 use PDO;
 
 require_once __DIR__.'/OfficePersonnelProfileInput.php';
+require_once __DIR__.'/OfficePersonnelExtendedInput.php';
 
 /**
  * Personnel details belong to the existing person identity.
@@ -16,9 +17,27 @@ final class OfficePersonnelDetailsRepository {
   public function __construct(private PDO $db) {}
 
   private function authorized(string $operatorId, int $projectId, int $personId): bool {
-    if ($operatorId === '' || strlen($operatorId) > 128 || $projectId < 1 || $personId < 1) {
+    if ($operatorId === '' || strlen($operatorId) > 128 || $projectId < 0 || $personId < 1) {
       throw new \InvalidArgumentException('Verified operator, project and employee required');
     }
+    if ($projectId === 0) {
+      require_once dirname(__DIR__).'/Approval/OfficeTestSiteAdministratorAccess.php';
+
+      $access = new \Brebo\Office\Approval\OfficeTestSiteAdministratorAccess($this->db);
+
+      if (!$access->isAuthorized(
+        $operatorId,
+        getenv('OFFICE_BASE_PATH') === '/office-test'
+      )) return false;
+
+      $person = $this->db->prepare(
+        'SELECT 1 FROM office_inzet_people WHERE id=?'
+      );
+      $person->execute([$personId]);
+
+      return $person->fetchColumn() !== false;
+    }
+
     $q = $this->db->prepare("SELECT 1 FROM office_inzet_people p
       INNER JOIN office_inzet_project_team t ON t.person_id = p.id AND t.project_id = ?
       INNER JOIN office_project_memberships m ON m.project_id = t.project_id
@@ -31,7 +50,7 @@ final class OfficePersonnelDetailsRepository {
   /** @return array<string,mixed>|null */
   public function find(string $operatorId, int $projectId, int $personId): ?array {
     if (!$this->authorized($operatorId, $projectId, $personId)) return null;
-    $q = $this->db->prepare('SELECT phone_country, phone_e164, nationality, preferred_language, vca_expiry FROM office_inzet_personnel_details WHERE person_id = ?');
+    $q = $this->db->prepare('SELECT phone_country, phone_e164, nationality, preferred_language, vca_expiry, first_name, last_name, email, street, house_number, postal_code, city, country, job_title, department, employment_type, employment_start, weekly_hours FROM office_inzet_personnel_details WHERE person_id = ?');
     $q->execute([$personId]);
     $row = $q->fetch(PDO::FETCH_ASSOC);
     $skills = $this->db->prepare('SELECT skill_code FROM office_inzet_personnel_skills WHERE person_id = ? ORDER BY skill_code');
@@ -76,6 +95,9 @@ final class OfficePersonnelDetailsRepository {
     if (count($skills) > count($allowed)) throw new \InvalidArgumentException('Too many skills');
     foreach ($skills as $skill) if (!is_string($skill) || !in_array($skill, $allowed, true)) throw new \InvalidArgumentException('Invalid skill');
     $skills = array_values(array_unique($skills));
+    $extended = OfficePersonnelExtendedInput::validate($data);
+    $extended = array_intersect_key($extended, $data);
+
     $this->db->beginTransaction();
     try {
       $exists = $this->db->prepare('SELECT person_id FROM office_inzet_personnel_details WHERE person_id = ? FOR UPDATE');
@@ -91,6 +113,20 @@ final class OfficePersonnelDetailsRepository {
       $delete->execute([$personId]);
       $insert = $this->db->prepare('INSERT INTO office_inzet_personnel_skills (person_id,skill_code) VALUES (?,?)');
       foreach ($skills as $skill) $insert->execute([$personId,$skill]);
+      if ($extended !== []) {
+        $assignments = [];
+        foreach (array_keys($extended) as $field) {
+          $assignments[] = $field . '=?';
+        }
+        $extendedUpdate = $this->db->prepare(
+          'UPDATE office_inzet_personnel_details SET '
+          . implode(',', $assignments)
+          . ' WHERE person_id=?'
+        );
+        $extendedUpdate->execute(
+          [...array_values($extended), $personId]
+        );
+      }
       $this->db->commit();
       return true;
     } catch (\Throwable $e) {

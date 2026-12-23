@@ -48,6 +48,14 @@ final class OfficePersonnelProfileInput {
     if (strlen($language)>8 || !preg_match('/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/D',$language) || in_array($language,['und','mul','zxx'],true)) {
       throw new \InvalidArgumentException('Unsupported preferred language');
     }
+
+    // Reject undefined placeholder language codes.
+    $baseLanguage = explode('-', $language, 2)[0];
+
+    if (in_array($baseLanguage, ['xx','und','mul','zxx'], true)) {
+      throw new \InvalidArgumentException('Unsupported preferred language');
+    }
+
     return $language;
   }
 
