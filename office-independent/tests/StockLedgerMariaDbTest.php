@@ -351,11 +351,13 @@ stockExpect($issuedOrdinary['after']['physical_milli']===20000&&$issuedOrdinary[
 stockExpect($issuedOrdinary===$stock->issueReserved(10,19,19,$g,30000,stockKey('issue-g'),'Uitgifte aan project'),'Issue replay');
 stockReject(fn()=>$stock->issueReserved(10,19,19,$g,21000,stockKey('excess-issue'),'Te veel'),'Cannot issue more than reserved');
 stockReject(fn()=>$stock->returnIssued(10,19,19,$g,31000,stockKey('excess-return'),'Te veel',true),'Cannot return more than issued');
-$damaged=$stock->returnIssued(10,19,19,$g,1000,stockKey('damaged'),'Beschadigd retour',false);
+stockReject(fn()=>$stock->returnIssued(10,19,19,$g,1000,stockKey('missing-damage-evidence'),'Beschadigd zonder bewijs',false),
+    'Damaged return requires evidence reference');
+$damaged=$stock->returnIssued(10,19,19,$g,1000,stockKey('damaged'),'Beschadigd retour',false,'fixture:damage-photo-ordinary');
 stockExpect($damaged['after']['physical_milli']===21000&&$damaged['after']['quarantined_milli']===1000
     &&$damaged['after']['available_milli']===0&&$damaged['disposition']==='quarantine','Damaged ordinary return is physically quarantined, not free');
 
-stockExpect($damaged===$stock->returnIssued(10,19,19,$g,1000,stockKey('damaged'),'Beschadigd retour',false),'Damaged return retry is idempotent');
+stockExpect($damaged===$stock->returnIssued(10,19,19,$g,1000,stockKey('damaged'),'Beschadigd retour',false,'fixture:damage-photo-ordinary'),'Damaged return retry is idempotent');
 stockReject(fn()=>$stock->issueReserved(11,19,19,$g,1000,stockKey('denied-issue'),'Onbevoegd'),'Issue authorization');
 $recalcIssue=$stock->reserveAvailable(10,19,19,$g,stockKey('recalc-issue'));
 stockExpect($recalcIssue['uncovered_milli']===1000&&$recalcIssue['previous_issued_milli']===29000,'Damaged returned quantity leaves an uncovered need and does not remain issued coverage');
@@ -363,15 +365,15 @@ $returned=$stock->returnIssued(10,19,19,$g,10000,stockKey('return-g'),'Herbruikb
 stockExpect($returned['after']['physical_milli']===31000&&$returned['after']['quarantined_milli']===1000
     &&$returned['after']['available_milli']===10000&&$returned['net_issued_milli']===19000,'Reusable return frees only reusable quantity; quarantine remains excluded');
 stockExpect($returned===$stock->returnIssued(10,19,19,$g,10000,stockKey('return-g'),'Herbruikbaar retour',true),'Return replay');
-$releasedQuarantine=$stock->resolveQuarantine(10,19,19,$g,1000,stockKey('quarantine-release-g'),'Herkeurd en vrijgegeven','release');
+$releasedQuarantine=$stock->resolveQuarantine(10,19,19,$g,1000,stockKey('quarantine-release-g'),'Herkeurd en vrijgegeven','release','fixture:inspection-release');
 stockExpect($releasedQuarantine['after']['quarantined_milli']===0&&$releasedQuarantine['after']['available_milli']===11000
     &&$releasedQuarantine['after']['physical_milli']===31000,'Approved quarantine release restores free stock without changing physical count');
-stockExpect($releasedQuarantine===$stock->resolveQuarantine(10,19,19,$g,1000,stockKey('quarantine-release-g'),'Herkeurd en vrijgegeven','release'),'Quarantine release retry is idempotent');
-$damagedAgain=$stock->returnIssued(10,19,19,$g,1000,stockKey('damaged-again'),'Onherstelbaar beschadigd',false);
-$disposed=$stock->resolveQuarantine(10,19,19,$g,1000,stockKey('quarantine-dispose-g'),'Afgekeurd en afgevoerd','dispose');
+stockExpect($releasedQuarantine===$stock->resolveQuarantine(10,19,19,$g,1000,stockKey('quarantine-release-g'),'Herkeurd en vrijgegeven','release','fixture:inspection-release'),'Quarantine release retry is idempotent');
+$damagedAgain=$stock->returnIssued(10,19,19,$g,1000,stockKey('damaged-again'),'Onherstelbaar beschadigd',false,'fixture:damage-photo-disposal');
+$disposed=$stock->resolveQuarantine(10,19,19,$g,1000,stockKey('quarantine-dispose-g'),'Afgekeurd en afgevoerd','dispose','fixture:disposal-record');
 stockExpect($disposed['after']['quarantined_milli']===0&&$disposed['after']['physical_milli']===31000
     &&$disposed['after']['available_milli']===11000,'Quarantine disposal reduces physical and quarantined balances together');
-stockExpect($disposed===$stock->resolveQuarantine(10,19,19,$g,1000,stockKey('quarantine-dispose-g'),'Afgekeurd en afgevoerd','dispose'),'Quarantine disposal retry is idempotent');
+stockExpect($disposed===$stock->resolveQuarantine(10,19,19,$g,1000,stockKey('quarantine-dispose-g'),'Afgekeurd en afgevoerd','dispose','fixture:disposal-record'),'Quarantine disposal retry is idempotent');
 
 $locH=$stock->registerLocation(10,'STOCK-H','Resources magazijn H');
 $h=$stock->registerPosition(10,$locH,1);
@@ -400,17 +402,17 @@ stockReject(fn()=>$stock->issueReceipt(10,20,20,$h,$receiptId,11000,stockKey('ov
 $receiptReturn=$stock->returnReceipt(10,20,20,$h,$receiptId,5000,stockKey('receipt-return'),'Herbruikbaar retour',true);
 stockExpect($receiptReturn['after']['physical_milli']===35000&&$receiptReturn['after']['available_milli']===5000,'Receipt-backed reusable return becomes free stock once');
 stockExpect($receiptReturn===$stock->returnReceipt(10,20,20,$h,$receiptId,5000,stockKey('receipt-return'),'Herbruikbaar retour',true),'Receipt-backed return replay');
-$damagedReceipt=$stock->returnReceipt(10,20,20,$h,$receiptId,5000,stockKey('receipt-damaged'),'Beschadigd ontvangstretour',false);
+$damagedReceipt=$stock->returnReceipt(10,20,20,$h,$receiptId,5000,stockKey('receipt-damaged'),'Beschadigd ontvangstretour',false,'fixture:damage-photo-receipt');
 stockExpect($damagedReceipt['after']['physical_milli']===40000&&$damagedReceipt['after']['quarantined_milli']===5000
     &&$damagedReceipt['after']['available_milli']===5000&&$damagedReceipt['receipt_id']===$receiptId,
     'Damaged receipt-backed return preserves receipt provenance and is excluded from free stock');
-$receiptQuarantineRelease=$stock->resolveQuarantine(10,20,20,$h,2000,stockKey('receipt-quarantine-release'),'Hersteld na keuring','release',$receiptId);
+$receiptQuarantineRelease=$stock->resolveQuarantine(10,20,20,$h,2000,stockKey('receipt-quarantine-release'),'Hersteld na keuring','release','fixture:inspection-receipt',$receiptId);
 stockExpect($receiptQuarantineRelease['after']['quarantined_milli']===3000&&$receiptQuarantineRelease['after']['available_milli']===7000,
     'Receipt-specific quarantine release is limited to that source lot');
-$receiptQuarantineDispose=$stock->resolveQuarantine(10,20,20,$h,3000,stockKey('receipt-quarantine-dispose'),'Afgekeurd','dispose',$receiptId);
+$receiptQuarantineDispose=$stock->resolveQuarantine(10,20,20,$h,3000,stockKey('receipt-quarantine-dispose'),'Afgekeurd','dispose','fixture:disposal-receipt',$receiptId);
 stockExpect($receiptQuarantineDispose['after']['quarantined_milli']===0&&$receiptQuarantineDispose['after']['physical_milli']===37000
     &&$receiptQuarantineDispose['after']['available_milli']===7000,'Receipt-specific quarantine disposal reconciles physical balance');
-stockReject(fn()=>$stock->resolveQuarantine(10,20,20,$h,1,stockKey('receipt-quarantine-over'),'Te veel','release',$receiptId),
+stockReject(fn()=>$stock->resolveQuarantine(10,20,20,$h,1,stockKey('receipt-quarantine-over'),'Te veel','release','fixture:inspection-over',$receiptId),
     'Quarantine disposition cannot exceed the remaining source lot');
 stockReject(fn()=>$stock->returnReceipt(10,20,20,$h,$receiptId,16000,stockKey('over-receipt-return'),'Te veel',true),'Return cannot exceed net receipt issue');
 $releasedReceipt=$stock->releaseReceipt(10,20,20,$h,$receipt2['receipt_id'],10000,stockKey('receipt-release'),'Niet nodig');
