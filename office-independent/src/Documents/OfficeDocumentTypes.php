@@ -12,6 +12,10 @@ final class OfficeDocumentTypes
     public const CONTEXTS = ['documenten', 'crm', 'projecten', 'gebouwen', 'bedrijfsvoering', 'personeel'];
 
     private const TYPES = [
+        'kozijnopname' => [
+            'Kozijnopname',
+            ['documenten', 'projecten', 'gebouwen']
+        ],
         'bouwkundige-inspectie' => ['Bouwkundig inspectierapport', ['documenten', 'projecten', 'gebouwen']],
         'bouwkundige-expertise' => ['Bouwkundig expertiserapport', ['documenten', 'projecten', 'gebouwen']],
         'mjop' => ['MJOP-rapport', ['documenten', 'projecten', 'gebouwen']],

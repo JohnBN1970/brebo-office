@@ -1,0 +1,182 @@
+.measure-kozijn-form {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 16px;
+    box-sizing: border-box;
+}
+
+.measure-kozijn-form fieldset,
+.measure-position {
+    min-width: 0;
+    margin: 16px 0;
+    padding: 16px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+}
+
+.measure-kozijn-form legend,
+.measure-position summary {
+    font-weight: 700;
+    font-size: 1.05rem;
+}
+
+.measure-field {
+    margin: 12px 0;
+}
+
+.measure-field label {
+    display: block;
+    font-weight: 500;
+}
+
+.measure-field input,
+.measure-field select,
+.measure-field textarea {
+    display: block;
+    width: 100%;
+    min-height: 46px;
+    box-sizing: border-box;
+    margin-top: 6px;
+    padding: 10px;
+    font-size: 16px;
+    border: 1px solid #94a3b8;
+    border-radius: 6px;
+}
+
+.measure-kozijn-form button {
+    min-height: 46px;
+    padding: 10px 16px;
+    margin: 6px 0;
+    font-size: 16px;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.measure-kozijn-form button:disabled {
+    opacity: .5;
+    cursor: default;
+}
+
+.measure-actions {
+    display: grid;
+    gap: 8px;
+    padding: 12px 0;
+}
+
+.measure-notice {
+    padding: 12px;
+    border-left: 3px solid #64748b;
+}
+
+@media (min-width: 640px) {
+    .measure-actions {
+        grid-template-columns: 2fr 1fr;
+    }
+}
+
+.measure-drawing-dialog {
+    width: min(94vw, 780px);
+    max-height: 92vh;
+    box-sizing: border-box;
+    padding: 16px;
+    border: 1px solid #94a3b8;
+    border-radius: 12px;
+}
+
+.measure-drawing-dialog::backdrop {
+    background: rgb(0 0 0 / 55%);
+}
+
+.measure-drawing-canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid #94a3b8;
+    touch-action: none;
+    user-select: none;
+    background: white;
+}
+
+.measure-drawing-actions {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+}
+
+.measure-drawing-actions button {
+    min-height: 46px;
+    font-size: 16px;
+    padding: 10px;
+}
+
+
+.measure-photo-section {
+    margin-top: 20px;
+    padding-top: 12px;
+    border-top: 1px solid #cbd5e1;
+}
+
+.measure-photo-category {
+    display: grid;
+    gap: 8px;
+    margin: 12px 0;
+    padding: 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+}
+
+.measure-photo-category input {
+    width: 100%;
+    min-height: 46px;
+    font-size: 16px;
+}
+
+.measure-photo-preview {
+    display: grid;
+    grid-template-columns: 90px 1fr;
+    align-items: center;
+    gap: 8px;
+}
+
+.measure-photo-preview img {
+    width: 90px;
+    height: 75px;
+    object-fit: contain;
+    border-radius: 5px;
+}
+
+.measure-photo-preview button {
+    grid-column: 1 / -1;
+}
+
+
+.measure-mobile-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px;
+    background: #18334c;
+    color: #fff;
+}
+
+.measure-mobile-header a {
+    color: #fff;
+}
+
+body:has([data-measure-kozijn-root]) {
+    margin: 0;
+    font-family: system-ui, sans-serif;
+    color: #17212b;
+    background: #f8fafc;
+}
+
+[data-measure-kozijn-root] {
+    box-sizing: border-box;
+    padding: 16px;
+}
+
+.measure-kozijn-form fieldset,
+.measure-position {
+    background: #fff;
+}

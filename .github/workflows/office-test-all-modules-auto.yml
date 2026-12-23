@@ -305,6 +305,13 @@ jobs:
         run: |
           php office-independent/tests/test_cl204_projectopname.php
           php office-independent/tests/test_cl204_draft_input.php
+          php office-independent/tests/OfficeCl204KozijnRegressionTest.php
+          node office-independent/tests/OfficeMeasureKozijnRegressionTest.mjs
+          if ! command -v mariadbd >/dev/null 2>&1 || ! command -v mariadb-install-db >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y mariadb-server mariadb-client
+          fi
+          bash scripts/ci/test_kozijnopname_mariadb.sh
           php office-independent/tests/test_cl204_building_route_contract.php
       - name: Verify Deal to Calc actions in Kanban, list and calendar
         run: php office-independent/tests/OfficeCrmDealCalcVisibilityTest.php
