@@ -149,7 +149,7 @@ if ($monitor) {
   $window = \Brebo\Office\Project\OfficeProjectPortfolioGantt::window([
     'mode'=>'planning', 'range'=>'26'
   ]);
-  echo '<section class="office-dash-panel" id="wallboard-project-planning" style="min-width:0;max-width:100%;overflow-x:auto">'
+  echo '<section class="office-dash-panel" id="wallboard-project-planning">'
     .'<h2>Integrale projectplanning</h2>'
     .\Brebo\Office\Project\OfficeProjectPortfolioGantt::renderCompact(
       $suite['projects'], '/office-test', $window,
