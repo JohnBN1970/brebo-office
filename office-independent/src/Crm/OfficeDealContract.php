@@ -38,11 +38,46 @@ final class OfficeDealContract {
         if (!$proof->fetchColumn()) throw new DomainException('Contractdocument hoort niet bij deze deal en opdrachtgever.');
     }
     public static function recognize(string $text):array {
+        $text=str_replace(["\r\n","\r","\u{00A0}"],["\n","\n"," "],$text);
         $result=[];
-        if(preg_match_all('/(?:aanneemsom|opdrachtsom|contractbedrag|opdrachtwaarde)\s*(?:excl\.?\s*btw)?\s*[:=]?\s*(?:€|EUR)\s*(\d{1,3}(?:\.\d{3})+|\d{1,12})(,\d{2})?(?![\d.,])\h+excl\.?\h*btw/iu',$text,$hits)===1)
-            $result['amount']=str_replace('.','',$hits[1][0]).$hits[2][0];
-        if(preg_match_all('/(?:contractnummer|opdrachtnummer)\h*:\h*([A-Z0-9][A-Z0-9_.\/-]{0,59})(?=\s|$)/iu',$text,$hits)===1)
-            $result['reference']=$hits[1][0];
+        $amountPatterns=[
+            '/(?:aanneemsom|opdrachtsom|contractbedrag|opdrachtwaarde|totaal(?:bedrag)?)\s*(?:excl\.?\s*btw)?\s*[:=]?\s*(?:€|EUR)\s*([0-9][0-9.,]*)\s+excl\.?\s*btw/iu',
+            '/(?:aanneemsom|opdrachtsom|contractbedrag|opdrachtwaarde|totaal(?:bedrag)?)\s*[:=]?\s*([0-9][0-9.,]*)\s*(?:EUR|€)\s*excl\.?\s*btw/iu',
+        ];
+        foreach($amountPatterns as $pattern){
+            if(preg_match($pattern,$text,$match)===1){
+                $raw=trim($match[1]);
+                if(str_contains($raw,',')&&str_contains($raw,'.')){
+                    $raw=strrpos($raw,',')>strrpos($raw,'.')?str_replace('.','',$raw):str_replace(',','',$raw);
+                }
+                if(preg_match('/^\d{1,12}(?:[,.]\d{1,2})?$/D',$raw)===1)$result['amount']=$raw;
+                break;
+            }
+        }
+        $referencePatterns=[
+            '/(?:contractnummer|contractnr\.?|opdrachtnummer|opdrachtnr\.?|referentie)\s*[:#=-]\s*([A-Z0-9][A-Z0-9_.\/-]{0,59})/iu',
+        ];
+        foreach($referencePatterns as $pattern){
+            if(preg_match($pattern,$text,$match)===1){$result['reference']=trim($match[1]);break;}
+        }
+        foreach([
+            'date'=>['contractdatum','datum overeenkomst','datum contract'],
+            'start'=>['ingangsdatum','startdatum','aanvang werkzaamheden'],
+            'end'=>['einddatum','einddatum overeenkomst','einde contract'],
+        ] as $field=>$labels){
+            foreach($labels as $label){
+                $pattern='/(?:'.preg_quote($label,'/').')\s*[:=-]?\s*(\d{1,2}[-\/.]\d{1,2}[-\/.]\d{4}|\d{4}-\d{2}-\d{2})/iu';
+                if(preg_match($pattern,$text,$match)===1){
+                    $value=$match[1];
+                    if(preg_match('/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/D',$value,$date)===1){
+                        $value=sprintf('%04d-%02d-%02d',(int)$date[3],(int)$date[2],(int)$date[1]);
+                    }
+                    if(preg_match('/^\d{4}-\d{2}-\d{2}$/D',$value)===1
+                        && checkdate((int)substr($value,5,2),(int)substr($value,8,2),(int)substr($value,0,4)))$result[$field]=$value;
+                    break;
+                }
+            }
+        }
         return $result;
     }
     public function suggestions(int $id,int $actor):array {

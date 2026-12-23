@@ -89,7 +89,8 @@ try {
         if (!isset($_SESSION['documents_csrf'])) $_SESSION['documents_csrf']=bin2hex(random_bytes(32));
         $documentsCsrf=(string)$_SESSION['documents_csrf'];
         $documentsNotice=is_string($_SESSION['documents_notice']??null)?$_SESSION['documents_notice']:null;
-        unset($_SESSION['documents_notice']);
+        $documentsExtractedText=is_string($_SESSION['documents_extracted_text']??null)?$_SESSION['documents_extracted_text']:null;
+        unset($_SESSION['documents_notice'],$_SESSION['documents_extracted_text']);
         $crmContract=(new \Brebo\Office\Crm\OfficeDealContract($db))->latest($opportunityId);
     }
     $nativeReady = getenv('OFFICE_NATIVE_PROJECTS_ENABLED') === 'enabled'
@@ -205,6 +206,13 @@ header('Content-Type: text/html; charset=utf-8');
 <p class="document-muted">Deal #<?= (int)$crmDeal['id'] ?> · <?= $e($crmDeal['relation_name']) ?> · <?= $e($crmDeal['stage']) ?></p>
 <p>Contracten worden uitsluitend via Documenten geregistreerd. Het document wordt gekoppeld aan deze deal en de opdrachtgever.</p>
 <?php if ($documentsNotice !== null): ?><p role="status"><?= $e($documentsNotice) ?></p><?php endif ?>
+<?php if (!empty($documentsExtractedText)): ?>
+<details class="document-extraction-review" open>
+<summary>Uitgelezen contracttekst controleren</summary>
+<p>Dit is de tekst die de herkenningsdienst uit de PDF heeft teruggegeven. Controleer de voorgestelde velden aan de hand van de oorspronkelijke overeenkomst.</p>
+<textarea rows="16" readonly aria-label="Uitgelezen contracttekst"><?= $e($documentsExtractedText) ?></textarea>
+</details>
+<?php endif ?>
 <?php if (!empty($crmContract['confirmed'])): ?>
 <p role="status">De contractregistratie is bevestigd. Fase: gegund.</p>
 <?php else: ?>
