@@ -22,6 +22,21 @@ final class OfficeDealContract {
         $q->execute([$id]);$raw=$q->fetchColumn();
         return $raw===false?[]:json_decode($raw,true,32,JSON_THROW_ON_ERROR);
     }
+
+    /** Verify that a pre-registered central Documents item belongs to both canonical CRM contexts. */
+    public function requireRegisteredDocument(int $documentId,int $dealId,int $relationId): void {
+        if ($documentId<1 || $dealId<1 || $relationId<1) throw new DomainException('Contractdocument ontbreekt.');
+        $proof=$this->db->prepare("SELECT d.id FROM office_documents d
+            JOIN office_document_contexts deal_context ON deal_context.document_id=d.id
+                AND deal_context.context_type='opportunity' AND deal_context.context_id=?
+                AND deal_context.relation_role='contractual'
+            JOIN office_document_contexts organization_context ON organization_context.document_id=d.id
+                AND organization_context.context_type='organization' AND organization_context.context_id=?
+                AND organization_context.relation_role='contractual'
+            WHERE d.id=? AND d.lifecycle_status='active' LIMIT 1");
+        $proof->execute([(string)$dealId,(string)$relationId,$documentId]);
+        if (!$proof->fetchColumn()) throw new DomainException('Contractdocument hoort niet bij deze deal en opdrachtgever.');
+    }
     public static function recognize(string $text):array {
         $result=[];
         if(preg_match_all('/(?:aanneemsom|opdrachtsom|contractbedrag|opdrachtwaarde)\s*(?:excl\.?\s*btw)?\s*[:=]?\s*(?:€|EUR)\s*(\d{1,3}(?:\.\d{3})+|\d{1,12})(,\d{2})?(?![\d.,])\h+excl\.?\h*btw/iu',$text,$hits)===1)
@@ -73,16 +88,7 @@ final class OfficeDealContract {
                 if ($registeredDocumentId < 1 || ($upload && ($upload['error']??null)!==UPLOAD_ERR_NO_FILE)) {
                     throw new DomainException('Gebruik één centraal geregistreerd contractdocument.');
                 }
-                $proof=$this->db->prepare("SELECT d.id FROM office_documents d
-                    JOIN office_document_contexts deal_context ON deal_context.document_id=d.id
-                        AND deal_context.context_type='opportunity' AND deal_context.context_id=?
-                        AND deal_context.relation_role='contractual'
-                    JOIN office_document_contexts organization_context ON organization_context.document_id=d.id
-                        AND organization_context.context_type='organization' AND organization_context.context_id=?
-                        AND organization_context.relation_role='contractual'
-                    WHERE d.id=? AND d.lifecycle_status='active' LIMIT 1");
-                $proof->execute([(string)$id,(string)(int)$item['relation_id'],$registeredDocumentId]);
-                if (!$proof->fetchColumn()) throw new DomainException('Contractdocument hoort niet bij deze deal en opdrachtgever.');
+                $this->requireRegisteredDocument($registeredDocumentId,$id,(int)$item['relation_id']);
                 $data['document']=$registeredDocumentId;
             }
             if($upload && ($upload['error']??null)!==UPLOAD_ERR_NO_FILE){
