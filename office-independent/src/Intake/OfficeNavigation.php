@@ -37,6 +37,84 @@ final class OfficeNavigation {
     if(str_starts_with($path,'/office-test/projecten'))return 'projecten';
     return 'bedrijf';
   }
+
+  /** Presentation only. Existing endpoint authorization remains authoritative. */
+  public static function modulePermissionVisible(
+      string $module,
+      string $permission = 'read'
+  ): bool {
+    if (getenv('OFFICE_BASE_PATH') !== '/office-test') return false;
+
+    try {
+      foreach ([
+        'OfficeMount.php',
+        'WebsiteCrmOperatorContext.php',
+        'WebsiteCrmOperatorSessionProviderInterface.php',
+        'WebsiteOfficeCrmSessionRepository.php',
+        'WebsiteOfficeCrmCookieSessionProvider.php'
+      ] as $file) require_once __DIR__.'/'.$file;
+
+      $db = new \PDO(
+        getenv('OFFICE_INTAKE_PDO_DSN') ?: '',
+        getenv('OFFICE_INTAKE_DB_USER') ?: '',
+        getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '',
+        [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]
+      );
+
+      $operator = (new WebsiteOfficeCrmCookieSessionProvider(
+        new WebsiteOfficeCrmSessionRepository($db),
+        $_COOKIE,
+        time()
+      ))->currentOperator();
+
+      if ($operator === null) return false;
+
+      $stmt = $db->prepare(
+        'SELECT 1 FROM office_module_permissions p
+         JOIN office_operator_accounts a ON a.id=p.operator_id
+         WHERE a.id=? AND a.active=1
+           AND p.module=? AND p.permission=? LIMIT 1'
+      );
+
+      $stmt->execute([
+        $operator->operatorId,
+        $module,
+        $permission
+      ]);
+
+      return (bool)$stmt->fetchColumn();
+    } catch (\Throwable) {
+      return false;
+    }
+  }
+
+  public static function permissionLinkVisible(string $url): bool {
+    $path = parse_url($url, PHP_URL_PATH);
+
+    $rules = [
+      '/office-test/inkoop' => ['procurement','read'],
+      '/office-test/kwaliteit' => ['quality','read'],
+      '/office-test/risicos' => ['risk','read'],
+      '/office-test/marketing' => ['marketing','read'],
+      '/office-test/beheer/ai-kennis' => ['ai_knowledge','read'],
+      '/office-test/beheer/marktmonitor' => ['market_monitor','read'],
+      '/office-test/finance/betaalcentrum' => ['finance','bank_read'],
+      '/office-test/directie' => ['strategy','read'],
+      '/office-test/materialen' => ['materials','read'],
+      '/office-test/resources/voorraad' => ['stock','read'],
+      '/office-test/finance' => ['finance','read'],
+    ];
+
+    foreach ($rules as $prefix => [$module,$permission]) {
+      if ($path === $prefix ||
+          str_starts_with((string)$path,$prefix.'/')) {
+        return self::modulePermissionVisible($module,$permission);
+      }
+    }
+
+    return true;
+  }
+
   public static function main(string $current):string {
     $html='<nav class="office-global-nav" aria-label="Hoofdnavigatie">';
     foreach(self::AREAS as$key=>[$label,$path]){
@@ -48,6 +126,8 @@ final class OfficeNavigation {
       if($key==='calculatie-offertes'&&!self::calculationVisible())continue;
       if($key==='rapporten'&&!self::reportStudioVisible())continue;
       if(!self::routeAvailable('/office-test'.$path))continue;
+      if(!self::permissionLinkVisible('/office-test'.$path))continue;
+
       $html.='<a'.($key===$current?' aria-current="page"':'').' href="'.self::h('/office-test'.$path).'">'.self::h($label).'</a>';
     }
     return $html.'</nav>';
@@ -189,6 +269,41 @@ final class OfficeNavigation {
     // This is presentation logic, never a substitute for per-request ACL checks.
     $crmAvailable=getenv('OFFICE_TEST_CRM_ENABLED')==='enabled'
       && getenv('OFFICE_CRM_AUTH_MODE')==='session_only';
+
+    if ($crmAvailable) {
+        try {
+            foreach ([
+                'WebsiteCrmOperatorContext.php',
+                'WebsiteCrmOperatorSessionProviderInterface.php',
+                'WebsiteOfficeCrmSessionRepository.php',
+                'WebsiteOfficeCrmCookieSessionProvider.php'
+            ] as $file) require_once __DIR__.'/'.$file;
+
+            require_once dirname(__DIR__).'/Crm/OfficeCrmScope.php';
+
+            $crmDb = new \PDO(
+                getenv('OFFICE_INTAKE_PDO_DSN') ?: '',
+                getenv('OFFICE_INTAKE_DB_USER') ?: '',
+                getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '',
+                [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]
+            );
+
+            $crmOperator = (
+                new WebsiteOfficeCrmCookieSessionProvider(
+                    new WebsiteOfficeCrmSessionRepository($crmDb),
+                    $_COOKIE,time()
+                )
+            )->currentOperator();
+
+            $crmAvailable = $crmOperator !== null
+                && (new \Brebo\Office\Crm\OfficeCrmScope($crmDb))
+                    ->hasCrmRead((int)$crmOperator->operatorId);
+
+        } catch (\Throwable) {
+            $crmAvailable = false;
+        }
+    }
+
     $projectsAvailable=getenv('OFFICE_NATIVE_PROJECTS_ENABLED')==='enabled'
       && getenv('OFFICE_NATIVE_PROJECTS_SCHEMA_VERIFIED')==='enabled';
     $quoteLinks=[];
@@ -293,7 +408,7 @@ final class OfficeNavigation {
     $requestQuery=array_filter($navQuery,static fn(mixed $value):bool=>is_string($value)||is_int($value));
     $html='<details class="office-menu-disclosure" open><summary class="office-menu-disclosure-toggle">Hoofdmenu <span aria-hidden="true">☰</span></summary><nav class="office-global-nav office-global-nav-v2" aria-label="Hoofdnavigatie">';
     foreach($groups as [$label,$key,$links]){
-      $links=array_values(array_filter($links,static fn(array $link):bool=>self::routeAvailable($link[1])));
+      $links=array_values(array_filter($links,static fn(array $link):bool=>self::routeAvailable($link[1])&&self::permissionLinkVisible($link[1])));
       if($links===[])continue;
       $open=$selected===$key;
       $html.='<details class="office-nav-group"'.($open?' open':'').' data-office-nav-area="'.self::h($key).'"><summary'.($open?' aria-current="page"':'').'>'.'<svg class="office-nav-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'. (['werkplek'=>'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','marketing'=>'M3 10v4h4l12 5V5L7 10z M7 14l2 7','sales'=>'M3 17l6-6 4 4 8-10 M15 5h6v6','relaties'=>'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M17 4a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4','gebouwen'=>'M3 21h18 M5 21V3h10v18 M15 9h4v12 M8 7h4 M8 11h4 M8 15h4','projecten'=>'M3 7h7l2 2h9v12H3z M3 7V4h7l2 3','resources'=>'M3 16h18 M5 16v-3a7 7 0 0 1 14 0v3 M12 6v6 M3 19h18','bedrijfsvoering'=>'M3 6h18v14H3z M3 6l14-3v3 M16 12h5v4h-5z','informatie'=>'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5','werkbanken'=>'M14 6l4 4 M3 21l6-6 M14 6a5 5 0 0 0-6 6L3 17v4h4l5-5a5 5 0 0 0 6-6l-4 4-4-4z','kennis'=>'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z M8 12l3 3 5-6'][$key]??'M4 4h16v16H4z') .'"></path></svg> '.self::h($label).'</summary><div class="office-nav-children">';
@@ -363,6 +478,8 @@ final class OfficeNavigation {
     $html='<section class="office-project-context" aria-label="Projectnavigatie"><p><a href="/office-test/projecten">Projecten</a> / <a href="'.self::h($base).'">Project '.$id.'</a></p><nav aria-label="Projectonderdelen">';
     foreach($links as[$key,$label,$url]){
       if(!self::routeAvailable($url))continue;
+      if(!self::permissionLinkVisible($url))continue;
+
       $html.='<a'.($key===$area?' aria-current="page"':'').' href="'.self::h($url).'">'.self::h($label).'</a>';
     }
     return $html.'</nav></section>';
@@ -392,7 +509,7 @@ final class OfficeNavigation {
     foreach(self::GOTIK as$key=>$label){
       $html.='<section id="gotik-'.$key.'"><h3>'.$label.'</h3><p>'.$descriptions[$key].'</p>';
       $available=[];
-      foreach($links[$key] as[$name,$url])if(self::routeAvailable($url))$available[]='<a href="'.self::h($url).'">'.self::h($name).'</a>';
+      foreach($links[$key] as[$name,$url])if(self::routeAvailable($url)&&self::permissionLinkVisible($url))$available[]='<a href="'.self::h($url).'">'.self::h($name).'</a>';
       $html.=$available===[]?'<p class="office-unavailable">Dit onderdeel is nog niet beschikbaar.</p>':implode(' · ',$available);
       $html.='</section>';
     }
@@ -447,6 +564,41 @@ final class OfficeNavigation {
     elseif($path==='/office-test/beheer/marktmonitor')$module='Markt- & Kennismonitor';
     elseif($path==='/office-test/instellingen/voorraad')$module='Voorraadbeheer';
     elseif(in_array($path,['/office-test/instellingen/ontwikkelen','/office-test/instellingen/ontwikkelen/opdracht'],true))$module='Ontwikkelcentrum';
+    $rolePreviewAllowed = false;
+
+    try {
+        foreach ([
+            'WebsiteCrmOperatorContext.php',
+            'WebsiteCrmOperatorSessionProviderInterface.php',
+            'WebsiteOfficeCrmSessionRepository.php',
+            'WebsiteOfficeCrmCookieSessionProvider.php'
+        ] as $file) require_once __DIR__.'/'.$file;
+
+        require_once dirname(__DIR__).'/Approval/OfficeTestSiteAdministratorAccess.php';
+
+        $previewDb = new \PDO(
+            getenv('OFFICE_INTAKE_PDO_DSN') ?: '',
+            getenv('OFFICE_INTAKE_DB_USER') ?: '',
+            getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '',
+            [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]
+        );
+
+        $previewOperator = (
+            new WebsiteOfficeCrmCookieSessionProvider(
+                new WebsiteOfficeCrmSessionRepository($previewDb),
+                $_COOKIE,time()
+            )
+        )->currentOperator();
+
+        $rolePreviewAllowed = OfficeMount::isTest()
+            && $previewOperator !== null
+            && (new \Brebo\Office\Approval\OfficeTestSiteAdministratorAccess($previewDb))
+                ->isAuthorized((string)$previewOperator->operatorId,true);
+
+    } catch (\Throwable) {
+        $rolePreviewAllowed = false;
+    }
+
     // Test-only role preview: presentation context, never an authorization identity.
     // The real Office operator and project ACL continue to govern every request.
     require_once dirname(__DIR__).'/Approval/OfficeTestRolePermissionPolicy.php';
@@ -456,7 +608,7 @@ final class OfficeNavigation {
       $groups=\Brebo\Office\Approval\OfficeTestRolePermissionPolicy::previewGroups($code);
       $roleOptions.='<option value="'.self::h($code).'" data-office-preview-groups="'.self::h($groups===null?'*':implode(',',$groups)).'">'.self::h($label).'</option>';
     }
-    $rolePreview='<label class="office-role-preview">Bekijk als <select id="office-role-preview" aria-label="Bekijk Office als functie">'.$roleOptions.'</select></label><span id="office-role-preview-status" role="status" aria-live="polite"></span>';
+    $rolePreview=$rolePreviewAllowed ? '<label class="office-role-preview">Bekijk als <select id="office-role-preview" aria-label="Bekijk Office als functie">'.$roleOptions.'</select></label><span id="office-role-preview-status" role="status" aria-live="polite"></span>' : '';
 
     // Remove only the legacy home header, now replaced by the authenticated shared bar.
     if (in_array($path,['/office-test','/office-test/'],true) && getenv('OFFICE_LOGIN_ENABLED')==='enabled') {
@@ -492,7 +644,9 @@ final class OfficeNavigation {
   public static function register():void {
     if(getenv('OFFICE_BASE_PATH')!=='/office-test'||!in_array(($_SERVER['REQUEST_METHOD']??''),['GET','POST'],true))return;
     $path=parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH);if(!is_string($path))return;
-    ob_start(static function(string $html)use($path):string{$type='';foreach(headers_list()as$header)if(str_starts_with(strtolower($header),'content-type:'))$type=trim(substr($header,13));$result=self::decorate($html,$path,$_GET,http_response_code()?:200,$type);
+    // Personnel activation is a standalone public form.
+        if($path==='/office-test/account-activeren')return;
+        ob_start(static function(string $html)use($path):string{$type='';foreach(headers_list()as$header)if(str_starts_with(strtolower($header),'content-type:'))$type=trim(substr($header,13));$result=self::decorate($html,$path,$_GET,http_response_code()?:200,$type);
       $improve=str_starts_with(strtolower($type),'text/html')&&$result!==''&&str_contains($result,'data-office-improve-url="');
       if($improve){
         require_once __DIR__.'/OfficeTheme.php';

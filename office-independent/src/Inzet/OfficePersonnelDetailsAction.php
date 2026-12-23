@@ -16,7 +16,7 @@ final class OfficePersonnelDetailsAction {
     if (!OfficeInzetPersonnelProfileCsrf::verify($post['csrf_token'] ?? null, $verifiedSessionId, $csrfSecret)) {
       throw new \DomainException('Personnel details request verification failed');
     }
-    $projectId = filter_var($post['project_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+    $projectId = filter_var($post['project_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0]]);
     $personId = filter_var($post['person_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
     if (!is_int($projectId) || !is_int($personId)) throw new \InvalidArgumentException('Invalid personnel context');
     return $this->repository->save($verifiedOperatorId, $projectId, $personId, $post);

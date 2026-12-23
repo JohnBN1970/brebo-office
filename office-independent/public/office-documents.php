@@ -66,16 +66,28 @@ try {
     }
     $crmDeal = null;
     $crmContract = [];
+    $crmCanWrite = false;
     $documentsCsrf = null;
     $documentsNotice = null;
     if ($opportunityId !== null) {
-        if ($unconnectedContext !== null || !$operator->canEditCrm) {
+        if ($unconnectedContext !== null) {
             http_response_code(404); exit('CRM-deal niet beschikbaar.');
         }
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmDocumentContextAccess.php';
         require_once dirname(__DIR__).'/src/Crm/OfficeDealContract.php';
-        (new \Brebo\Office\Crm\OfficeCrmDocumentContextAccess($db))
-            ->contextsForOpportunity((int)$operator->operatorId,$opportunityId,'read');
+        $documentAccess = new \Brebo\Office\Crm\OfficeCrmDocumentContextAccess($db);
+        $documentAccess->contextsForOpportunity(
+            (int)$operator->operatorId,$opportunityId,'read'
+        );
+
+        try {
+            $documentAccess->contextsForOpportunity(
+                (int)$operator->operatorId,$opportunityId,'upload'
+            );
+            $crmCanWrite = true;
+        } catch (\RuntimeException $denied) {
+            $crmCanWrite = false;
+        }
         $dealQuery=$db->prepare('SELECT o.id,o.title,o.stage,o.status,o.revision,o.relation_id,o.currency,r.display_name AS relation_name
             FROM office_crm_opportunities o JOIN office_crm_relations r ON r.id=o.relation_id WHERE o.id=? LIMIT 1');
         $dealQuery->execute([$opportunityId]);
@@ -215,6 +227,8 @@ header('Content-Type: text/html; charset=utf-8');
 <?php endif ?>
 <?php if (!empty($crmContract['confirmed'])): ?>
 <p role="status">De contractregistratie is bevestigd. Fase: gegund.</p>
+<?php elseif (!$crmCanWrite): ?>
+<p role="status">U heeft uitsluitend leesrechten voor deze contractregistratie.</p>
 <?php else: ?>
 <form method="post" enctype="multipart/form-data" action="/office-test/documenten/crm-overeenkomst" class="document-search">
 <input type="hidden" name="csrf" value="<?= $e($documentsCsrf) ?>">

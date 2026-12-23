@@ -16,8 +16,30 @@ final class OfficePersonnelAccountLink {
             || !OfficeInzetPersonnelProfileCsrf::verify($input['csrf_token'] ?? null, $session, $secret)) return false;
         $person = filter_var($input['person_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
         $account = filter_var($input['account_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-        $project = filter_var($input['project_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-        if (!$person || !$account || !$project) throw new \InvalidArgumentException('Invalid identity selection');
+        $project = filter_var($input['project_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0]]);
+        if (!$person || !$account || !is_int($project)) throw new \InvalidArgumentException('Invalid identity selection');
+        if ($project === 0) {
+            $q = $this->db->prepare(
+                "INSERT INTO office_account_personnel_links
+                    (operator_id, person_id, linked_by_operator_id)
+                 SELECT a.id, p.id, actor.id
+                 FROM office_operator_accounts a
+                 CROSS JOIN office_inzet_people p
+                 CROSS JOIN office_operator_accounts actor
+                 INNER JOIN office_test_site_administrators admin
+                    ON admin.operator_id=actor.id
+                 WHERE a.id=? AND p.id=? AND actor.id=?
+                   AND a.active=1 AND p.active=1 AND actor.active=1
+                   AND NOT EXISTS (
+                     SELECT 1 FROM office_account_personnel_links l
+                     WHERE l.operator_id=a.id OR l.person_id=p.id
+                   )
+                 LIMIT 1"
+            );
+            $q->execute([$account,$person,$actor]);
+            return $q->rowCount() === 1;
+        }
+
         $q = $this->db->prepare("INSERT INTO office_account_personnel_links (operator_id, person_id, linked_by_operator_id)
             SELECT a.id, p.id, actor.id FROM office_operator_accounts a
             CROSS JOIN office_inzet_people p

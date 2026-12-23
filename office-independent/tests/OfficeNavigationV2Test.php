@@ -153,6 +153,101 @@ if(str_contains($unavailable,'href="/office-test/projecten"')||str_contains($una
 putenv('OFFICE_TEST_CRM_ENABLED=enabled');
 putenv('OFFICE_CRM_AUTH_MODE=session_only');
 putenv('OFFICE_CRM_LEADS_SCHEMA_VERIFIED=enabled');
+
+// Isolated authenticated navigation fixture.
+putenv('OFFICE_BASE_PATH=/office-test');
+putenv('OFFICE_CRM_SESSION_MODE=enabled');
+putenv('OFFICE_LOGIN_ENABLED=enabled');
+
+require_once dirname(__DIR__).'/src/Intake/OfficeMount.php';
+
+$navDbPath = tempnam(sys_get_temp_dir(), 'cc-nav-');
+register_shutdown_function(static function() use ($navDbPath): void {
+    @unlink($navDbPath);
+});
+
+putenv('OFFICE_INTAKE_PDO_DSN=sqlite:'.$navDbPath);
+putenv('OFFICE_INTAKE_DB_USER=');
+putenv('OFFICE_INTAKE_DB_PASSWORD=');
+
+$navDb = new PDO('sqlite:'.$navDbPath);
+$navDb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+
+$navDb->exec("
+CREATE TABLE office_operator_accounts(
+    id INTEGER PRIMARY KEY,
+    active INTEGER,
+    can_edit_crm INTEGER
+);
+CREATE TABLE office_operator_sessions(
+    token_hash TEXT PRIMARY KEY,
+    operator_id TEXT,
+    expires_at TEXT,
+    revoked_at TEXT
+);
+CREATE TABLE office_module_permissions(
+    operator_id INTEGER,
+    module TEXT,
+    permission TEXT
+);
+CREATE TABLE office_test_site_administrators(
+    operator_id INTEGER PRIMARY KEY
+);
+INSERT INTO office_operator_accounts VALUES
+    (17,1,1),(18,1,0);
+INSERT INTO office_module_permissions VALUES
+    (17,'crm','read_all'),(17,'crm','edit');
+INSERT INTO office_test_site_administrators VALUES(17);
+");
+
+$navCookie = \Brebo\Office\Intake\OfficeMount::cookieName('session');
+$navAdminToken = bin2hex(random_bytes(32));
+$navEmployeeToken = bin2hex(random_bytes(32));
+
+$navInsert = $navDb->prepare(
+    'INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)'
+);
+
+foreach ([17=>$navAdminToken,18=>$navEmployeeToken] as $id=>$token) {
+    $navInsert->execute([
+        hash('sha256',$token),
+        (string)$id,
+        gmdate('Y-m-d H:i:s',time()+3600)
+    ]);
+}
+
+
+// Explicit permissions for the authorized navigation test account.
+foreach ([
+    'marketing',
+    'procurement',
+    'quality',
+    'risk',
+    'ai_knowledge'
+] as $module) {
+    $stmt = $navDb->prepare(
+        'INSERT OR IGNORE INTO office_module_permissions
+         (operator_id,module,permission) VALUES (?,?,?)'
+    );
+    $stmt->execute([17,$module,'read']);
+}
+
+unset($_COOKIE[$navCookie]);
+
+if (str_contains(OfficeNavigation::mainV2('/office-test/crm/aanvragen'),
+    'href="/office-test/crm/aanvragen"')) {
+    throw new RuntimeException('Anonymous CRM navigation exposed');
+}
+
+$_COOKIE[$navCookie]=$navEmployeeToken;
+
+if (str_contains(OfficeNavigation::mainV2('/office-test/crm/aanvragen'),
+    'href="/office-test/crm/aanvragen"')) {
+    throw new RuntimeException('Unauthorized CRM navigation exposed');
+}
+
+$_COOKIE[$navCookie]=$navAdminToken;
+
 $leadsNav=OfficeNavigation::mainV2('/office-test/crm/aanvragen');
 if (!str_contains($leadsNav, 'href="/office-test/crm/aanvragen"') || !str_contains($leadsNav, 'Leads') || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Sales</summary>~sU',$leadsNav)) { fwrite(STDERR, "CRM Leads link missing with schema enabled\\n"); exit(1); }
 if (str_contains($leadsNav,'href="/office-test/crm/aanvragen/nieuw"') || str_contains($leadsNav,'Nieuwe lead')
@@ -282,6 +377,8 @@ if (str_contains(OfficeNavigation::scope(1), 'href="/office-test/finance')
   fwrite(STDERR, "Finance project links exposed without session".PHP_EOL);
   exit(1);
 }
+
+$_COOKIE[$navCookie]=$navAdminToken;
 
 // The actual VPS entrypoint must dispatch Mail, not merely advertise it.
 $vpsRouter = file_get_contents(dirname(__DIR__).'/public/index.php');

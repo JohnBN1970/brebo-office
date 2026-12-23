@@ -138,6 +138,13 @@ $db->exec("INSERT INTO office_crm_opportunities VALUES(11,1,'proposal','open',1,
     VALUES(19,4,2,16,'st','FICTIEVE kozijnen','31',NULL,'K01','drawing','FICTIEVE kozijnstaat revisie 2')");
 
 $db->exec('INSERT INTO office_test_site_administrators VALUES(7)');
+// Explicit CRM permissions for the disposable Calc HTTP fixture.
+$db->exec("INSERT INTO office_module_permissions VALUES
+    (7,'crm','read_all'),(7,'crm','edit'),
+    (8,'crm','read_all'),(8,'crm','edit'),
+    (9,'crm','read_all'),(9,'crm','edit'),
+    (10,'crm','read_all')");
+
 $listener = stream_socket_server('tcp://127.0.0.1:0');
 calcCheck(is_resource($listener), 'loopback_listener');
 $address = stream_socket_get_name($listener, false);

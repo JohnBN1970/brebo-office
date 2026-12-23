@@ -73,6 +73,13 @@ try {
     );
     $operator = (new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db))->findActive($session, time());
     if ($operator === null || !$operator->canEditCrm || !ctype_digit($operator->operatorId)) $deny(403);
+    require_once dirname(__DIR__).'/src/Crm/OfficeCrmScope.php';
+    $crmScope = new \Brebo\Office\Crm\OfficeCrmScope($db);
+
+    if (!$crmScope->canEditDeal(
+        (int)$operator->operatorId,$opportunityId
+    )) $deny(403);
+
     $actor = (int)$operator->operatorId;
     if ($actor < 1) $deny(403);
     $active = $db->prepare('SELECT 1 FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1 LIMIT 1');

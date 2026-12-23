@@ -188,6 +188,17 @@ $deal = $crm->create(1,'CI quotation chain');
 check($crm->transition($deal,'prospect','opportunity',7) && $crm->transition($deal,'opportunity','proposal',7), 'Deal progression');
 $db->exec("INSERT INTO office_operator_accounts VALUES(7,1,1),(8,1,1),(9,1,1)");
 $db->exec("INSERT INTO office_module_permissions VALUES(7,'projects','create')");
+
+// Explicit CRM permissions for authorized synthetic CI operators.
+$db->exec("INSERT INTO office_module_permissions VALUES
+    (7,'crm','read_all'),
+    (7,'crm','edit'),
+    (7,'crm','assign'),
+    (8,'crm','read_all'),
+    (8,'crm','edit'),
+    (9,'crm','read_all'),
+    (9,'crm','edit')");
+
 $db->prepare('INSERT INTO office_calc_crm_drafts VALUES(12,?,456,1,7,NULL)')->execute([$deal]);
 $db->exec('INSERT INTO office_calc_crm_draft_collaborators VALUES(12,8)');
 $db->exec('INSERT INTO calculations(id,office_calculation_id) VALUES(55,456)');

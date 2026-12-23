@@ -58,7 +58,7 @@ try {
     }
     $repo=new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db);
     $items=$repo->listForViews($openOnly,(int)$operator->operatorId);
-    $openCount=$openOnly?$repo->countOpen():null;
+    $openCount=$openOnly?$repo->countOpen((int)$operator->operatorId):null;
 } catch (Throwable $e) { http_response_code(503); exit('Deals tijdelijk niet beschikbaar.'); }
 if (session_status()!==PHP_SESSION_ACTIVE) {
     session_name('BREBO_CRM_OPPORTUNITY_FORM');

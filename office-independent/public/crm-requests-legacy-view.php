@@ -41,6 +41,32 @@ try {
     $provider = new \Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider(
         new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db), $_COOKIE, time());
     $operator = $provider->currentOperator();
+
+    // CC_CRM_REMAINING_ROUTE_GUARD
+    if (getenv('OFFICE_BASE_PATH') === '/office-test'
+        && $operator !== null) {
+        try {
+            require_once dirname(__DIR__)
+                .'/src/Crm/OfficeCrmScope.php';
+
+            $routeScope = new
+                \Brebo\Office\Crm\OfficeCrmScope($db);
+
+            $routeActor = (int)$operator->operatorId;
+
+            if (!$routeScope->allows(
+                $routeActor, 'read_all'
+            )) {
+                http_response_code(403);
+                exit('Geen toegang tot dit CRM-onderdeel.');
+            }
+
+        } catch (\Throwable $e) {
+            http_response_code(503);
+            exit('CRM-autorisatie niet beschikbaar.');
+        }
+    }
+
     if ($operator === null) {
         header('Location: '.\Brebo\Office\Intake\OfficeMount::route('inloggen'), true, 302); exit;
     }
@@ -61,7 +87,7 @@ try {
         if (!$item) { http_response_code(404); exit('Aanvraag niet gevonden.'); }
     } else {
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmOpportunityRepository.php';
-        $items = (new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->listForViews();
+        $items = (new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->listForViews(false,(int)$operator->operatorId);
     }
 } catch (Throwable $e) {
     http_response_code(503); exit('Aanvragen tijdelijk niet beschikbaar.');

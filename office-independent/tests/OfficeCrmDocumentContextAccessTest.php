@@ -20,6 +20,21 @@ $expected = [
     ['context_type' => 'opportunity', 'context_id' => '23'],
     ['context_type' => 'organization', 'context_id' => '20'],
 ];
+
+$db->exec("CREATE TABLE office_module_permissions (
+    operator_id INTEGER NOT NULL,
+    module TEXT NOT NULL,
+    permission TEXT NOT NULL,
+    PRIMARY KEY(operator_id,module,permission)
+)");
+$db->exec("INSERT INTO office_module_permissions
+    SELECT id,'crm','read_all'
+    FROM office_operator_accounts WHERE active=1");
+$db->exec("INSERT INTO office_module_permissions
+    SELECT id,'crm','edit'
+    FROM office_operator_accounts
+    WHERE active=1 AND can_edit_crm=1");
+
 if ($access->contextsForOpportunity(1, 23, 'upload') !== $expected) {
     throw new RuntimeException('authorized CRM deal contexts mismatch');
 }

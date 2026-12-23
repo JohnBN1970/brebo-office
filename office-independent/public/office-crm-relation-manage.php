@@ -15,6 +15,39 @@ try {
  $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
  $provider=new \Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider(new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time());
  $operator=$provider->currentOperator();
+
+    // CC_CRM_REMAINING_ROUTE_GUARD
+    if (getenv('OFFICE_BASE_PATH') === '/office-test'
+        && $operator !== null) {
+        try {
+            require_once dirname(__DIR__)
+                .'/src/Crm/OfficeCrmScope.php';
+
+            $routeScope = new
+                \Brebo\Office\Crm\OfficeCrmScope($db);
+
+            $routeActor = (int)$operator->operatorId;
+
+            if (!$routeScope->allows(
+                $routeActor, 'read_all'
+            )) {
+                http_response_code(403);
+                exit('Geen toegang tot dit CRM-onderdeel.');
+            }
+
+            if (!$routeScope->allows(
+                $routeActor, 'edit'
+            ) || !$operator->canEditCrm) {
+                http_response_code(403);
+                exit('Geen CRM-bewerkrecht.');
+            }
+
+        } catch (\Throwable $e) {
+            http_response_code(503);
+            exit('CRM-autorisatie niet beschikbaar.');
+        }
+    }
+
  if ($operator===null) { header('Location: '.\Brebo\Office\Intake\OfficeMount::route('inloggen'),true,302); exit; }
  $stmt=$db->prepare('SELECT 1 FROM office_operator_accounts WHERE id=? AND active=1 LIMIT 1');$stmt->execute([$operator->operatorId]);
  if (!$stmt->fetchColumn()) { http_response_code(403); exit('Geen CRM-toegang.'); }

@@ -62,6 +62,26 @@ try {
     if ($active->fetchColumn() === false) {
         http_response_code(403); exit('Geen CRM-toegang.');
     }
+    require_once dirname(__DIR__).'/src/Crm/OfficeCrmScope.php';
+    $crmScope = new \Brebo\Office\Crm\OfficeCrmScope($db);
+    $crmActor = (int)$operator->operatorId;
+    $leadScope = '1=1';
+
+    if ($base === '/office-test') {
+        if (!$crmScope->hasCrmRead($crmActor)) {
+            http_response_code(403);
+            exit('Geen CRM-toegang.');
+        }
+
+        $leadScope = $crmScope->leadFilter($crmActor);
+
+        if ($requestMethod === 'POST'
+            && !$crmScope->allows($crmActor,'edit')) {
+            http_response_code(403);
+            exit('Geen CRM-bewerkingsrecht.');
+        }
+    }
+
     // Resolve operator IDs to display names without changing stored ownership IDs.
     $operatorNames = [];
     $operatorRows = $db->query('SELECT id,username FROM office_operator_accounts')->fetchAll(PDO::FETCH_ASSOC);
@@ -85,6 +105,16 @@ try {
         }
         $routeId = $_GET['id'] ?? null;
         $id = filter_var($_POST['lead_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        if (!is_int($id) || (string)$id !== $routeId) {
+            http_response_code(400);
+            exit('Ongeldig aanvraagnummer.');
+        }
+
+        if ($base === '/office-test' && !$crmScope->canEditLead($crmActor,$id)) {
+            http_response_code(403);
+            exit('Geen schrijfrecht voor deze aanvraag.');
+        }
+
         if ($convertAction) {
             if (!is_int($id) || (string)$id!==$routeId) {http_response_code(400);exit;}
             foreach (['OFFICE_CRM_LEADS_WRITE_ENABLED','OFFICE_CRM_OPPORTUNITIES_SCHEMA_VERIFIED','OFFICE_CRM_OPPORTUNITIES_WRITE_ENABLED'] as $flag) {
@@ -280,7 +310,7 @@ try {
         $stmt = $db->prepare("SELECT l.id,l.title,l.stage,l.status,l.description,l.source_detail,l.campaign,l.received_at,l.owner_operator_id,l.relation_id,l.contact_name,l.contact_email,l.converted_at,l.converted_opportunity_id,
             COALESCE(s.label,'Onbekende bron') AS source_name,s.code AS source_code,r.display_name AS relation_name
             FROM office_crm_leads l LEFT JOIN office_crm_lead_sources s ON s.id=l.source_id
-            LEFT JOIN office_crm_relations r ON r.id=l.relation_id WHERE l.id=? LIMIT 1");
+            LEFT JOIN office_crm_relations r ON r.id=l.relation_id WHERE l.id=? AND (".$leadScope.") LIMIT 1");
         $stmt->execute([(int)$rawId]);
         $item = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$item) { http_response_code(404); exit('Aanvraag niet gevonden.'); }
@@ -309,20 +339,23 @@ try {
         $ownerFilter = $_GET['eigenaar'] ?? '';
         $ownerFilterActive = array_key_exists('eigenaar', $_GET) && $ownerFilter !== 'alle';
         if (!is_string($ownerFilter) || strlen($ownerFilter) > 128 || ($ownerFilter !== '' && !preg_match('/^[a-zA-Z0-9_.@-]+$/D', $ownerFilter))) { http_response_code(400); exit('Ongeldige eigenaar.'); }
-        $ownerQuery = $db->prepare("SELECT COALESCE(NULLIF(owner_operator_id,''),'') AS owner, COUNT(*) AS total FROM office_crm_leads WHERE ?='alle' OR (status='active' AND converted_opportunity_id IS NULL) GROUP BY owner ORDER BY total DESC");
+        $ownerQuery = $db->prepare("SELECT COALESCE(NULLIF(owner_operator_id,''),'') AS owner, COUNT(*) AS total FROM office_crm_leads WHERE (?='alle' OR (status='active' AND converted_opportunity_id IS NULL)) AND (".$leadScope.") GROUP BY owner ORDER BY total DESC");
         $ownerQuery->execute([$resultScope]);
         $ownerStats = $ownerQuery->fetchAll(PDO::FETCH_ASSOC);
         $sourceStats = $db->query("SELECT s.code,s.label,s.active AS source_active,COUNT(l.id) AS total,
             COALESCE(SUM(CASE WHEN l.converted_opportunity_id IS NOT NULL THEN 1 ELSE 0 END),0) AS converted
-            FROM office_crm_lead_sources s LEFT JOIN office_crm_leads l ON l.source_id=s.id AND l.stage<>'junk'
+            FROM office_crm_lead_sources s LEFT JOIN office_crm_leads l ON l.source_id=s.id AND l.stage<>'junk' AND (".$leadScope.")
             GROUP BY s.id,s.code,s.label,s.active ORDER BY total DESC,s.label ASC")->fetchAll(PDO::FETCH_ASSOC);
-        $stageQuery = $db->prepare("SELECT stage,COUNT(*) AS total FROM office_crm_leads WHERE ?='alle' OR (status='active' AND converted_opportunity_id IS NULL) GROUP BY stage");
+        $stageQuery = $db->prepare("SELECT stage,COUNT(*) AS total FROM office_crm_leads WHERE (?='alle' OR (status='active' AND converted_opportunity_id IS NULL)) AND (".$leadScope.") GROUP BY stage");
         $stageQuery->execute([$resultScope]);
         $counts = $stageQuery->fetchAll(PDO::FETCH_KEY_PAIR);
-        $convertedCount = (int)$db->query("SELECT COUNT(*) FROM office_crm_leads WHERE converted_opportunity_id IS NOT NULL AND stage<>'junk'")->fetchColumn();
+        $convertedCount = (int)$db->query("SELECT COUNT(*) FROM office_crm_leads WHERE converted_opportunity_id IS NOT NULL AND stage<>'junk' AND (".$leadScope.")")->fetchColumn();
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmLeadConversionReport.php';
         $conversionYear=(int)gmdate('Y');
-        $conversion=\Brebo\Office\Crm\OfficeCrmLeadConversionReport::forReceivedYear($db,$conversionYear);
+        $conversion=\Brebo\Office\Crm\OfficeCrmLeadConversionReport::forReceivedYear(
+            $db,$conversionYear,
+            $base === '/office-test' ? $crmActor : null
+        );
         $exactCampaign = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
             ? 'CAST(l.campaign AS BINARY) = CAST(? AS BINARY)'
             : 'CAST(l.campaign AS BLOB) = CAST(? AS BLOB)';
@@ -331,6 +364,7 @@ try {
             FROM office_crm_leads l LEFT JOIN office_crm_lead_sources s ON s.id=l.source_id
             LEFT JOIN office_crm_relations r ON r.id=l.relation_id
             WHERE (? = 'alle' OR (l.status='active' AND l.converted_opportunity_id IS NULL))
+            AND (".$leadScope.")
             AND (? = '' OR l.stage = ?)
             AND (? = '' OR s.code = ?)
             AND (? = 'all' OR ".$exactCampaign.")
