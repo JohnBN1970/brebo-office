@@ -44,17 +44,17 @@ final class OfficeCrmDealContractDocument
             || !is_uploaded_file($path) || !is_string($filename)) {
             throw new RuntimeException('crm_agreement_upload_invalid');
         }
-        $filename = trim(basename(str_replace('\\\\', '/', $filename)));
+        $filename = trim(basename(str_replace('\\', '/', $filename)));
         $size = filesize($path);
         if ($filename === '' || strlen($filename) > 255 || $size === false
             || $size < 1 || $size > 25 * 1024 * 1024
-            || (new \\finfo(FILEINFO_MIME_TYPE))->file($path) !== 'application/pdf') {
+            || (new \finfo(FILEINFO_MIME_TYPE))->file($path) !== 'application/pdf') {
             throw new RuntimeException('crm_agreement_pdf_invalid');
         }
 
         $contexts = (new OfficeCrmDocumentContextAccess($this->db))
             ->contextsForOpportunity($operatorId, $opportunityId, 'upload');
-        $gate = new OfficeDocumentAccessGate(\\Closure::fromCallable($canAccessContext));
+        $gate = new OfficeDocumentAccessGate(\Closure::fromCallable($canAccessContext));
         $gate->requireAccess((string)$operatorId, $contexts, 'upload');
 
         $this->db->beginTransaction();
