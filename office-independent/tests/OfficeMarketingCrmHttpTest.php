@@ -20,6 +20,8 @@ if ($mysql) {
 $db = new PDO($dsn,$dbUser,$dbPassword,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
 if ($mysql && $db->query('SELECT DATABASE()')->fetchColumn() !== 'office_marketing_crm_ci') throw new RuntimeException('Wrong Marketing CRM fixture database');
 $schema = "CREATE TABLE office_operator_accounts(id INTEGER PRIMARY KEY,username TEXT,active INTEGER,can_edit_crm INTEGER);
+CREATE TABLE office_module_permissions(operator_id INTEGER,module VARCHAR(32),permission VARCHAR(32));
+INSERT INTO office_module_permissions VALUES (17,'crm','read_all'),(17,'crm','edit'),(17,'crm','assign');
 CREATE TABLE office_operator_sessions(token_hash VARCHAR(64) PRIMARY KEY,operator_id TEXT,expires_at TEXT,revoked_at TEXT);
 CREATE TABLE office_crm_lead_sources(id INTEGER PRIMARY KEY,code TEXT,label TEXT,active INTEGER);
 CREATE TABLE office_crm_relations(id INTEGER PRIMARY KEY,display_name TEXT,email TEXT,status TEXT);
