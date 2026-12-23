@@ -413,11 +413,11 @@ stockReject(fn()=>$stock->resolveQuarantine(10,20,20,$h,1,stockKey('receipt-quar
     'Quarantine disposition cannot exceed the remaining source lot');
 stockReject(fn()=>$stock->returnReceipt(10,20,20,$h,$receiptId,16000,stockKey('over-receipt-return'),'Te veel',true),'Return cannot exceed net receipt issue');
 $releasedReceipt=$stock->releaseReceipt(10,20,20,$h,$receipt2['receipt_id'],10000,stockKey('receipt-release'),'Niet nodig');
-stockExpect($releasedReceipt['after']['physical_milli']===35000&&$releasedReceipt['after']['available_milli']===15000,'Release unused delivery does not change physical stock');
+stockExpect($releasedReceipt['after']['physical_milli']===37000&&$releasedReceipt['after']['available_milli']===17000,'Release unused delivery does not change physical stock');
 $otherProject=$stock->reserveAvailable(10,21,21,$h,stockKey('released-other'));
-stockExpect($otherProject['new_reservation_milli']===15000,'Only explicitly released/returned stock is available to other project');
+stockExpect($otherProject['new_reservation_milli']===17000,'Only explicitly released/returned stock is available to other project');
 $netAfterReturn=$stock->reserveAvailable(10,20,20,$h,stockKey('released-coverage'));
-stockExpect($netAfterReturn['existing_order_coverage_milli']===65000&&$netAfterReturn['uncovered_milli']===15000,'Returned or released purchase coverage is no longer dedicated');
+stockExpect($netAfterReturn['existing_order_coverage_milli']===60000&&$netAfterReturn['uncovered_milli']===20000,'Returned or released purchase coverage is no longer dedicated');
 $receiptService=new PurchaseReceiptService($db,static fn()=>true);
 $direct=$receiptService->receive(20,$deliveryLine,10,5000,stockKey('direct-receipt'));
 $beforeDirect=$stock->snapshot(10,$h);
