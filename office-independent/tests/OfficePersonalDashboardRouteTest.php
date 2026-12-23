@@ -129,6 +129,9 @@ try{
   [$status]=$request('view=finance',$token);
   $must($status===403,'CRM access incorrectly granted Finance access');
   $db->exec("INSERT INTO office_module_permissions VALUES(17,'finance','read')");
+  $db->exec("CREATE TABLE office_test_site_administrators(operator_id INTEGER PRIMARY KEY)");
+  $db->exec("INSERT INTO office_test_site_administrators VALUES(17)");
+
   // Real native invoice reads produce chart data and a long currency value in
   // the browser fixture; no financial markup or totals are invented by a test.
   $db->exec('CREATE TABLE office_finance_sales_invoice(id INTEGER PRIMARY KEY,operator_id INTEGER,office_project_id INTEGER,invoice_date TEXT,due_date TEXT,net_cents INTEGER,gross_cents INTEGER,paid_cents INTEGER,status TEXT,invoice_number TEXT)');
