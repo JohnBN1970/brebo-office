@@ -32,6 +32,16 @@ $post = [
   'skills'=>['Glaszetten','Kozijnmontage']
 ];
 if (!$action->update($post,'manager',$session,$secret)) throw new RuntimeException('Authorized save failed');
+
+// Apply extended personnel schema to the isolated CI database.
+$migrationSql = file_get_contents(
+    dirname(__DIR__).'/database/office_personnel_extended_details.sql'
+);
+if ($migrationSql === false) {
+    throw new RuntimeException('Personnel migration unavailable');
+}
+$db->exec($migrationSql);
+
 $read = $repo->find('manager',17,101);
 if (!is_array($read) || $read['phone_e164'] !== '+32470123456' || $read['nationality'] !== 'NL'
   || $read['vca_expiry'] !== '2027-12-31' || count($read['skills']) !== 2) {
