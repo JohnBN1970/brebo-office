@@ -87,7 +87,7 @@ try {
         if (!$item) { http_response_code(404); exit('Aanvraag niet gevonden.'); }
     } else {
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmOpportunityRepository.php';
-        $items = (new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->listForViews();
+        $items = (new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->listForViews(false,(int)$operator->operatorId);
     }
 } catch (Throwable $e) {
     http_response_code(503); exit('Aanvragen tijdelijk niet beschikbaar.');
