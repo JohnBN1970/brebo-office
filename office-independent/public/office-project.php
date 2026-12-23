@@ -2720,8 +2720,72 @@ if ($simpleWorkspace && $activeTab==='overzicht') {
       $projectAllocationHtml='<section class="project-panel">'.\Brebo\Office\Dashboard\OfficeMainKpiView::allocation($allocation).'</section>';
     }catch(Throwable $ignored){}
   }
+  $purchaseInvoiceReconciliation=null;
+
+  if (
+      $financeVisible
+      && isset($workBudgetView)
+      && is_array($workBudgetView)
+      && getenv('OFFICE_BASE_PATH')==='/office-test'
+      && getenv('OFFICE_TEST_PURCHASE_INVOICE_RECONCILIATION_ENABLED')==='enabled'
+  ) {
+      try {
+          require_once dirname(__DIR__).'/src/Finance/Center/Ledger.php';
+          require_once dirname(__DIR__).'/src/WorkingBudget/PurchaseInvoiceDashboardReader.php';
+
+          $purchaseInvoiceActor = (string)$operator->operatorId;
+          $purchaseInvoiceProject = (int)$projectId;
+
+          $purchaseInvoiceProjectAccess =
+              new \Brebo\Office\Project\OfficeNativeProjectAccess($db);
+
+          $purchaseInvoiceReader =
+              new \Brebo\Office\WorkingBudget\PurchaseInvoiceDashboardReader(
+                  $db,
+                  $purchaseInvoiceActor,
+                  static function(
+                      string $actor,
+                      string $type,
+                      string $context,
+                      string $action
+                  ) use (
+                      $purchaseInvoiceActor,
+                      $purchaseInvoiceProject,
+                      $purchaseInvoiceProjectAccess
+                  ): bool {
+                      return
+                          $actor === $purchaseInvoiceActor &&
+                          $type === 'project' &&
+                          $context === (string)$purchaseInvoiceProject &&
+                          $action === 'read' &&
+                          $purchaseInvoiceProjectAccess->canRead(
+                              (int)$actor,
+                              $purchaseInvoiceProject
+                          );
+                  }
+              );
+
+          $purchaseInvoiceReconciliation =
+              $purchaseInvoiceReader->read((int)$projectId);
+
+      } catch (\Throwable $error) {
+          $purchaseInvoiceReconciliation=null;
+
+          error_log(
+              'Office purchase invoice reconciliation unavailable: '
+              .$error::class
+          );
+      }
+  }
+
   $scenarioHtml=$financeVisible && isset($workBudgetView) && is_array($workBudgetView)
-    ? $dashboardView::costScenario($budget,$visibleCostTotal,$workBudgetView['kpis']['awarded_cents']??null,$contract)
+    ? $dashboardView::costScenario(
+        $budget,
+        $visibleCostTotal,
+        $workBudgetView['kpis']['awarded_cents']??null,
+        $contract,
+        $purchaseInvoiceReconciliation
+      )
     : '';
   $dashboardDetails=$dashboardView::details(
     $dashboardPlanHtml.$communicationHtml.$chartContent.$scenarioHtml.$projectAllocationHtml

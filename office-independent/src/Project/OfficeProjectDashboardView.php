@@ -7,7 +7,43 @@ namespace Brebo\Office\Project;
 final class OfficeProjectDashboardView
 {
     /** Estimates stay in this browser. Never infer matched orders from invoice totals. */
-    public static function costScenario(?int $budget, ?int $posted, ?int $orders, ?int $contract): string
+
+    public static function costScenario(
+        ?int $budget,
+        ?int $posted,
+        ?int $orders,
+        ?int $contract,
+        ?array $reconciliation = null
+    ): string {
+        $html = self::costScenarioOriginal(
+            $budget,
+            $posted,
+            $orders,
+            $contract,
+            $reconciliation
+        );
+
+        if ($reconciliation !== null &&
+            isset($reconciliation['receipt_evidence'])) {
+            require_once __DIR__.
+                '/../WorkingBudget/PurchaseInvoiceReceiptDashboardView.php';
+
+            $html .=
+                \Brebo\Office\WorkingBudget\PurchaseInvoiceReceiptDashboardView::render(
+                    $reconciliation
+                );
+        }
+
+        return $html;
+    }
+
+private static function costScenarioOriginal(
+        ?int $budget,
+        ?int $posted,
+        ?int $orders,
+        ?int $contract,
+        ?array $reconciliation = null
+    ): string
     {
         $html='<section class="project-panel"><h3>Budgetruimte en resterend werk</h3>'
             .'<p>Bedragen in euro’s, exclusief btw. De geboekte kosten bevatten de zichtbare inkoop, overige boekingen en gewaardeerde arbeid.</p>'
@@ -15,18 +51,101 @@ final class OfficeProjectDashboardView
             .self::metric('Werkbegroting',self::money($budget),'Vastgestelde kostprijs')
             .self::metric('Geboekt inclusief arbeid',self::money($posted),'Tot de peildatum')
             .self::metric('Verstrekte inkooporders',self::money($orders),'Kan al gedeeltelijk zijn gefactureerd');
+
+        $projection = null;
+
+        if ($reconciliation !== null) {
+            require_once __DIR__.
+                '/../WorkingBudget/PurchaseInvoiceReceiptDashboardView.php';
+
+            require_once __DIR__.
+                '/../WorkingBudget/PurchaseInvoiceDashboardProjection.php';
+
+            $projection =
+                \Brebo\Office\WorkingBudget\PurchaseInvoiceDashboardProjection::project(
+                    $budget,
+                    $contract,
+                    $posted,
+                    $reconciliation
+                );
+
+            $html.=self::metric(
+                'Geboekte inkoopfacturen',
+                self::money($projection['posted_purchase_cents']),
+                'Onderdeel van de geboekte kosten'
+            );
+
+            $html.=self::metric(
+                'Aan orders gekoppelde facturen',
+                self::money($projection['matched_purchase_cents']),
+                'Niet opnieuw als kosten toevoegen'
+            );
+
+            $html.=self::metric(
+                'Nog niet gekoppelde facturen',
+                self::money($projection['unmatched_purchase_cents']),
+                'Afzonderlijke factuurcontrole'
+            );
+
+            $html.=self::metric(
+                $projection['automatic']
+                    ? 'Resterende inkooporders'
+                    : 'Voorlopig resterende inkooporders',
+                self::money(
+                    $projection['automatic']
+                        ? $projection['open_commitment_cents']
+                        : $projection['provisional_open_cents']
+                ),
+                $projection['automatic']
+                    ? 'Automatisch gereconcilieerd'
+                    : 'Nog niet definitief geverifieerd'
+            );
+
+            $html.=self::metric(
+                'Openstaande controles',
+                (string)$projection['review_count'],
+                'Factuur- en bronverificatie'
+            );
+        }
+
         $room=$budget!==null && $posted!==null?$budget-$posted:null;
         $html.=self::metric($room!==null && $room<0?'Boven begroting':'Budget na boekingen',
             self::money($room===null?null:abs($room)),'Vóór resterend werk en open verplichtingen').'</div>';
         if($posted===null || $budget===null){
             return $html.'<p>Voor het rekenscenario zijn een vastgestelde werkbegroting en een controleerbaar totaal van boekingen en arbeid nodig.</p></section>';
         }
+
+        if ($projection !== null) {
+            if ($projection['automatic']) {
+                $html.='<p>Het resterende orderbedrag is automatisch vastgesteld. Vul uitsluitend resterend werk buiten de orders in.</p>';
+            } else {
+                $html.='<p><strong>Voorlopige reconciliatie.</strong> De automatische orderbedragen zijn nog niet definitief. Controleer het resterende orderbedrag voordat dit in het rekenscenario wordt gebruikt.</p>';
+            }
+        }
+
         $html.='<details data-cost-scenario data-posted="'.$posted.'" data-budget="'.$budget.'" data-contract="'.$contract.'">'
             .'<summary>Verwachte eindkosten berekenen</summary>'
-            .'<p>Vul alleen kosten in die nog niet zijn geboekt. Controleer per order welk deel al op een factuur staat. Neem elk bedrag één keer op. Vul 0 in als er niets resteert.</p>'
+            .($projection !== null && $projection['automatic']
+                ? '<p>Het orderbedrag is automatisch ingevuld. Neem resterend werk buiten orders één keer op. Vul 0 in als er niets resteert.</p>'
+                : '<p>Vul alleen kosten in die nog niet zijn geboekt. Controleer per order welk deel al op een factuur staat. Neem elk bedrag één keer op. Vul 0 in als er niets resteert.</p>')
             .'<p>Dit scenario blijft in dit scherm en verandert de werkbegroting en de boekhouding niet.</p>'
             .'<fieldset><legend>Nog te boeken, excl. btw</legend>';
         foreach(['Open orderbedrag na factuurcontrole','Resterende arbeid buiten orders','Materiaal buiten orders','Overige kosten buiten orders'] as $label){
+            if ($label === 'Open orderbedrag na factuurcontrole'
+                && $projection !== null
+                && $projection['automatic']) {
+
+                $cents = $projection['open_commitment_cents'];
+                $value = intdiv($cents, 100).','.
+                    str_pad((string)($cents % 100), 2, '0', STR_PAD_LEFT);
+
+                $html.='<label>Automatisch resterend orderbedrag (€) '
+                    .'<input data-estimate data-automatic-order type="text" '
+                    .'readonly value="'.self::e($value).'"></label>';
+
+                continue;
+            }
+
             $html.='<label>'.$label.' (€) <input data-estimate type="text" inputmode="decimal" maxlength="16" autocomplete="off" placeholder="0,00"></label>';
         }
         return $html.'</fieldset><p><button type="button" data-reset-estimate>Invoer wissen</button></p>'
