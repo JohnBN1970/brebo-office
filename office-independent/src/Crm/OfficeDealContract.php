@@ -44,7 +44,7 @@ final class OfficeDealContract {
         }
         return $out;
     }
-    public function save(array $item,int $actor,array $post,?array $upload,bool $confirm):array {
+    public function save(array $item,int $actor,array $post,?array $upload,bool $confirm,?int $registeredDocumentId=null):array {
         $id=(int)$item['id'];$rev=(int)$item['revision'];
         if(!self::enabled()||$actor<1||$id<1||$rev<1||($post['revision']??null)!==(string)$rev
             ||($item['currency']??'')!=='EUR'||!in_array($item['stage'],self::PHASES,true))throw new DomainException('Ververs de deal en controleer de valuta.');
@@ -63,12 +63,28 @@ final class OfficeDealContract {
         if($confirm && (($post['confirmed']??null)!=='1'||$data['date']===''||!preg_match('/[1-9]/',$data['amount'])||(int)$item['relation_id']<1))
             throw new DomainException('Bevestig de opdrachtgever, datum en positieve opdrachtsom.');
         $data['confirmed']=$confirm;
-        $write=function()use($id,$rev,$actor,$item,$upload,&$data){
+        $write=function()use($id,$rev,$actor,$item,$upload,$registeredDocumentId,&$data){
             $old=$this->latest($id);
             if(!empty($old['confirmed']))throw new DomainException('Contract reeds bevestigd.');
             $data['relation_id']=(int)$item['relation_id'];
             if(isset($old['relation_id'])&&$old['relation_id']!==$data['relation_id'])throw new DomainException('Opdrachtgever is gewijzigd.');
             $data['document']=$old['document']??null;
+            if ($registeredDocumentId !== null) {
+                if ($registeredDocumentId < 1 || ($upload && ($upload['error']??null)!==UPLOAD_ERR_NO_FILE)) {
+                    throw new DomainException('Gebruik één centraal geregistreerd contractdocument.');
+                }
+                $proof=$this->db->prepare("SELECT d.id FROM office_documents d
+                    JOIN office_document_contexts deal_context ON deal_context.document_id=d.id
+                        AND deal_context.context_type='opportunity' AND deal_context.context_id=?
+                        AND deal_context.relation_role='contractual'
+                    JOIN office_document_contexts organization_context ON organization_context.document_id=d.id
+                        AND organization_context.context_type='organization' AND organization_context.context_id=?
+                        AND organization_context.relation_role='contractual'
+                    WHERE d.id=? AND d.lifecycle_status='active' LIMIT 1");
+                $proof->execute([(string)$id,(string)(int)$item['relation_id'],$registeredDocumentId]);
+                if (!$proof->fetchColumn()) throw new DomainException('Contractdocument hoort niet bij deze deal en opdrachtgever.');
+                $data['document']=$registeredDocumentId;
+            }
             if($upload && ($upload['error']??null)!==UPLOAD_ERR_NO_FILE){
                 if(getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_ENABLED')!=='enabled'||getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_SCHEMA_VERIFIED')!=='enabled'||$data['relation_id']<1)throw new DomainException('Upload niet beschikbaar.');
                 $data['document']=(new OfficeCrmDirectProjectAcceptance($this->db))->registerContractPdf($actor,$item,$upload);
