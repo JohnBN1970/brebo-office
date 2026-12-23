@@ -50,6 +50,21 @@ try {
   require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetManageablePeopleRepository.php';
   require_once dirname(__DIR__) . '/src/Inzet/OfficePersonnelProfileForm.php';
   $detailsEnabled = getenv('OFFICE_TEST_PERSONNEL_DETAILS_SCHEMA_VERIFIED') === 'enabled';
+
+require_once dirname(__DIR__).'/src/Inzet/OfficePersonnelIndependentReadiness.php';
+
+if ($detailsEnabled) {
+    try {
+        $personnelSchema =
+            \Brebo\Office\Inzet\OfficePersonnelIndependentReadiness::verify($db);
+
+        $detailsEnabled = $personnelSchema['ready'] === true;
+    } catch (\Throwable $error) {
+        $detailsEnabled = false;
+        error_log('Personnel schema readiness failed');
+    }
+}
+
   if ($detailsEnabled) {
     foreach (['OfficePersonnelDetailsRepository.php','OfficePersonnelDetailsAction.php',
       'OfficePersonnelDetailsReadForm.php','OfficePersonnelCreateAction.php','OfficePersonnelStatusAction.php','OfficeInzetPersonnelProfileCsrf.php'] as $file) {
@@ -139,7 +154,42 @@ try {
 $detailPage = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) === '/office-test/personeel/medewerkers/detail';
 $e = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $selected = filter_input(INPUT_GET, 'person_id', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-$creating = ($_GET['view'] ?? '') === 'new' && $detailsEnabled && $projects !== [];
+require_once dirname(__DIR__).'/src/Approval/OfficeTestSiteAdministratorAccess.php';
+
+$personnelAdmin = (new \Brebo\Office\Approval\OfficeTestSiteAdministratorAccess($db))->isAuthorized(
+    $operator->operatorId,
+    getenv('OFFICE_BASE_PATH') === '/office-test'
+);
+
+// Central personnel overview, independent of project assignment.
+if ($personnelAdmin) {
+    $centralPeople = $db->query(
+        "SELECT id, display_name, personnel_number, active
+         FROM office_inzet_people
+         ORDER BY display_name, id"
+    )->fetchAll(\PDO::FETCH_ASSOC);
+
+    foreach ($centralPeople as $centralPerson) {
+        $centralId = (int)$centralPerson['id'];
+
+        if (isset($people[$centralId])) continue;
+
+        $active = (int)$centralPerson['active'] === 1;
+
+        if ($status === 'active' && !$active) continue;
+        if ($status === 'inactive' && $active) continue;
+        if ($status === 'archived' && $active) continue;
+
+        $centralPerson['projects'] = [];
+        $centralPerson['project_id'] = 0;
+
+        $people[$centralId] = $centralPerson;
+    }
+}
+
+$creating = ($_GET['view'] ?? '') === 'new'
+    && $detailsEnabled
+    && ($personnelAdmin || $projects !== []);
 header('Content-Type: text/html; charset=utf-8');
 header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Medewerkers · BREBO Office</title></head><body class="office-personnel-page"><main><div class="office-personnel-head"><div><h1>Personeel · Medewerkers</h1><p>Centraal medewerkersoverzicht. Alleen medewerkers uit projecten die je mag beheren.</p></div></div>';
@@ -169,8 +219,9 @@ if ($creating && !$detailPage) {
       . '<input type="hidden" name="csrf_token" value="' . $e($csrf) . '">'
       . '<input type="hidden" name="personnel_action" value="create">'
       . '<label>Naam <input name="display_name" required maxlength="200"></label> '
-      . '<label>Personeelsnummer <input name="personnel_number" maxlength="64"></label> '
-      . '<label>Project <select name="project_id" required>';
+      . '<label>Personeelsnummer <input value="Wordt automatisch toegekend" readonly></label> <label>Voornaam <input name="first_name" type="text" maxlength="100"></label> <label>Achternaam <input name="last_name" type="text" maxlength="150"></label> <label>E-mailadres <input name="email" type="email" maxlength="190"></label> ' . ($personnelAdmin ? '<label><input type="checkbox" name="create_account" value="1"> Gebruikersaccount aanmaken</label> ' : '') . '<label>Telefoonnummer <input name="phone_number" type="tel" maxlength="30"></label> <label>Straat <input name="street" type="text" maxlength="190"></label> <label>Huisnummer <input name="house_number" type="text" maxlength="20"></label> <label>Postcode <input name="postal_code" type="text" maxlength="20"></label> <label>Woonplaats <input name="city" type="text" maxlength="120"></label> <label>Landcode <input name="country" type="text" maxlength="2"></label> <label>Functie <input name="job_title" type="text" maxlength="150"></label> <label>Afdeling <input name="department" type="text" maxlength="150"></label> <label>Datum in dienst <input name="employment_start" type="date" maxlength="10"></label> <label>Telefoonland <select name="phone_country"> <option value="NL">Nederland +31</option> <option value="BE">Belgie +32</option> <option value="DE">Duitsland +49</option> <option value="PL">Polen +48</option> <option value="RO">Roemenie +40</option> <option value="TR">Turkije +90</option> </select></label> <label>Dienstverband <select name="employment_type"> <option value="">Selecteren</option> <option value="employee">Eigen personeel</option> <option value="self_employed">ZZP</option> <option value="agency">Inleen</option> <option value="intern">Stagiair</option> <option value="other">Overig</option> </select></label> <label>Contracturen per week <input type="number" name="weekly_hours" min="0" max="60" step="0.25"></label> '
+      . '<label>Project <select name="project_id"' . ($personnelAdmin ? '' : ' required') . '>'
+      . ($personnelAdmin ? '<option value="">Geen project - later toewijzen</option>' : '');
     foreach ($projects as $project) echo '<option value="' . (int)$project['id'] . '">' . $e($project['title']) . '</option>';
     echo '</select></label> <button type="submit">Medewerker aanmaken</button></form></section>';
   }
