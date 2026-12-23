@@ -49,10 +49,8 @@ final class OfficeDealContract {
                 $raw=trim($match[1]);
                 if(str_contains($raw,',')&&str_contains($raw,'.')){
                     $raw=strrpos($raw,',')>strrpos($raw,'.')?str_replace('.','',$raw):str_replace(',','',$raw);
-                }elseif(str_contains($raw,',')){
-                    $raw=str_replace(',','.',$raw);
                 }
-                if(preg_match('/^\d{1,12}(?:\.\d{1,2})?$/D',$raw)===1)$result['amount']=$raw;
+                if(preg_match('/^\d{1,12}(?:[,.]\d{1,2})?$/D',$raw)===1)$result['amount']=$raw;
                 break;
             }
         }
