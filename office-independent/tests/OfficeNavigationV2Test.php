@@ -216,6 +216,22 @@ foreach ([17=>$navAdminToken,18=>$navEmployeeToken] as $id=>$token) {
     ]);
 }
 
+
+// Explicit permissions for the authorized navigation test account.
+foreach ([
+    'marketing',
+    'procurement',
+    'quality',
+    'risk',
+    'ai_knowledge'
+] as $module) {
+    $stmt = $navDb->prepare(
+        'INSERT OR IGNORE INTO office_module_permissions
+         (operator_id,module,permission) VALUES (?,?,?)'
+    );
+    $stmt->execute([17,$module,'read']);
+}
+
 unset($_COOKIE[$navCookie]);
 
 if (str_contains(OfficeNavigation::mainV2('/office-test/crm/aanvragen'),
