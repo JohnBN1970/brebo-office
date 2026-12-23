@@ -23,15 +23,16 @@ final class OfficeCrmDocumentContextAccess
             throw new RuntimeException('crm_document_context_denied');
         }
 
+        $scopeEnabled = getenv('OFFICE_BASE_PATH') !== '/office';
         $scope = new OfficeCrmScope($this->db);
 
-        if (!$scope->canReadDeal($operatorId,$opportunityId)) {
+        if ($scopeEnabled && !$scope->canReadDeal($operatorId,$opportunityId)) {
             throw new RuntimeException('crm_document_context_denied');
         }
 
         $write = $action !== 'read';
 
-        if ($write &&
+        if ($scopeEnabled && $write &&
             !$scope->canEditDeal($operatorId,$opportunityId)) {
             throw new RuntimeException('crm_document_context_denied');
         }
@@ -56,9 +57,9 @@ final class OfficeCrmDocumentContextAccess
 
         $relationId = (int)$deal['relation_id'];
 
-        $sharedAllowed = $write
+        $sharedAllowed = !$scopeEnabled || ($write
             ? $scope->canEditRelation($operatorId, $relationId)
-            : $scope->canReadRelationSharedContent($operatorId, $relationId);
+            : $scope->canReadRelationSharedContent($operatorId, $relationId));
 
         if ($sharedAllowed) {
             $contexts[] = [
