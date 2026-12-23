@@ -39,6 +39,7 @@ on:
       - 'office-independent/src/Resources/OfficeStockLotMetadata.php'
       - 'office-independent/schema/office-stock-lot-metadata.sql'
       - 'office-independent/deployment/vps/stock-lot-metadata-migrate.php'
+      - 'office-independent/deployment/vps/stock-quarantine-migrate.php'
       - 'office-independent/deployment/vps/material-catalog-install.sh'
       - 'office-independent/public/office-stock.php'
       - 'office-independent/resources/office-stock.css'
@@ -51,7 +52,6 @@ on:
       - 'office-independent/schema/office-stock-ledger.sql'
       - 'office-independent/schema/office-stock-quarantine.sql'
       - 'scripts/deployment/office_test_stock_ledger_migration.php'
-      - 'scripts/deployment/office_test_stock_quarantine_migration.php'
       - 'office-independent/src/WorkingBudget/MaterialSupplyPlanner.php'
       - 'office-independent/src/WorkingBudget/ProjectMaterialSchedule.php'
       - 'office-independent/tests/StockMaterialPlanningFixture.php'
@@ -104,6 +104,7 @@ jobs:
           php -l office-independent/src/Resources/OfficeStockWorkspace.php
           php -l office-independent/src/Resources/OfficeStockLotMetadata.php
           php -l office-independent/deployment/vps/stock-lot-metadata-migrate.php
+          php -l office-independent/deployment/vps/stock-quarantine-migrate.php
           bash -n office-independent/deployment/vps/material-catalog-install.sh
           php -l office-independent/public/office-stock.php
           php -l office-independent/tests/OfficeStockWorkspaceHttpFixture.php
@@ -122,7 +123,6 @@ jobs:
           php -l office-independent/tests/StockReceiptPickFixture.php
           php -l office-independent/tests/StockLedgerMariaDbTest.php
           php -l scripts/deployment/office_test_stock_ledger_migration.php
-          php -l scripts/deployment/office_test_stock_quarantine_migration.php
           php -l office-independent/src/WorkingBudget/MaterialSupplyPlanner.php
           php -l office-independent/src/WorkingBudget/ProjectMaterialSchedule.php
           php -l office-independent/tests/StockMaterialPlanningFixture.php
@@ -191,6 +191,11 @@ jobs:
           set -euo pipefail
           grep -Fq 'CREATE TABLE IF NOT EXISTS office_work_budget_material_identity' office-independent/deployment/hostinger/sql/office-work-budget-material-identity.sql
           grep -Fq 'CREATE TABLE IF NOT EXISTS office_work_budget_receipts' office-independent/deployment/hostinger/sql/office-work-budget-procurement.sql
+          test "$(grep -Eic '^ALTER TABLE ' office-independent/schema/office-stock-quarantine.sql)" -eq 2
+          if grep -Ei '(^|[[:space:]])(DROP|TRUNCATE|DELETE|UPDATE)[[:space:]]' office-independent/schema/office-stock-quarantine.sql; then
+            echo 'Unexpected destructive quarantine DDL rejected' >&2
+            exit 1
+          fi
           if grep -Ei '(^|[[:space:]])(DROP|TRUNCATE|DELETE|UPDATE|ALTER)[[:space:]]' office-independent/deployment/hostinger/sql/office-work-budget-material-identity.sql office-independent/deployment/hostinger/sql/office-work-budget-procurement.sql office-independent/schema/office-stock-ledger.sql office-independent/schema/office-stock-lot-metadata.sql office-independent/schema/office-material-supplier-events.sql; then
             echo 'Destructive migration operation rejected' >&2
             exit 1

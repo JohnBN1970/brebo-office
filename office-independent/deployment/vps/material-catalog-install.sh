@@ -28,6 +28,11 @@ case "$mode" in
     target=lot-metadata
     mode="${mode%-lot-metadata}"
     ;;
+  --plan-stock-quarantine|--apply-stock-quarantine)
+    test "$confirmation" = CONFIRM-OFFICE-TEST-STOCK-QUARANTINE
+    target=stock-quarantine
+    mode="${mode%-stock-quarantine}"
+    ;;
   *) exit 2 ;;
 esac
 release="/srv/brebo/office-test/releases/$sha"
@@ -72,6 +77,15 @@ case "$target" in
     test "$(git hash-object "$stage/schema/office-stock-ledger.sql")" = f7a7550308f027f0227cc3c430f000c44e8aa946
     migration_id=stock-lot-metadata-20261213-v1
     ;;
+  stock-quarantine)
+    cp "$release/deployment/vps/stock-quarantine-migrate.php" "$stage/migrate.php"
+    test "$(git hash-object "$stage/migrate.php")" = 22b863764b2e373c4cf84b15308b5264d35e6188
+    cp "$release/schema/office-stock-quarantine.sql" "$stage/schema/"
+    cp "$release/schema/office-stock-ledger.sql" "$stage/schema/"
+    test "$(git hash-object "$stage/schema/office-stock-quarantine.sql")" = 0a7f2b8ba7cdb78da2f2f5a5d4dbb3ecd9412888
+    test "$(git hash-object "$stage/schema/office-stock-ledger.sql")" = f7a7550308f027f0227cc3c430f000c44e8aa946
+    migration_id=stock-quarantine-20261223-v1
+    ;;
 esac
 php -l "$stage/migrate.php"
 cat > "$stage/run.php" <<'PHP'
@@ -86,6 +100,7 @@ echo match($argv[3]){
     'supplier-events'=>materialSupplierEventsMigrate($db,__DIR__,$argv[1]==='--apply'),
     'supplier-profiles'=>materialSupplierProfilesMigrate($db,__DIR__,$argv[1]==='--apply'),
     'lot-metadata'=>stockLotMetadataMigrate($db,__DIR__,$argv[1]==='--apply'),
+    'stock-quarantine'=>stockQuarantineMigrate($db,__DIR__,$argv[1]==='--apply'),
     default=>throw new RuntimeException('UNKNOWN_MIGRATION_TARGET'),
 },PHP_EOL;
 PHP

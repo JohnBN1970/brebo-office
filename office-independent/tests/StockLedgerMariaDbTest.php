@@ -5,7 +5,7 @@ require_once __DIR__.'/../src/WorkingBudget/StockLedgerService.php';
 require_once __DIR__.'/../src/WorkingBudget/PurchaseOrderService.php';
 require_once __DIR__.'/../src/WorkingBudget/PurchaseOrderIssueService.php';
 require_once dirname(__DIR__,2).'/scripts/deployment/office_test_stock_ledger_migration.php';
-require_once dirname(__DIR__,2).'/scripts/deployment/office_test_stock_quarantine_migration.php';
+require_once dirname(__DIR__).'/deployment/vps/stock-quarantine-migrate.php';
 
 use Brebo\Office\WorkingBudget\StockLedgerService;
 use Brebo\Office\WorkingBudget\PurchaseOrderService;
@@ -106,9 +106,9 @@ foreach (['office-work-budget-material-identity.sql','office-work-budget-procure
 }
 officeTestMigrateStockLedger($db,dirname(__DIR__));
 officeTestMigrateStockLedger($db,dirname(__DIR__));
-stockExpect(officeTestMigrateStockQuarantine($db,dirname(__DIR__),false)==='PENDING_STOCK_QUARANTINE','Quarantine migration preflight is read-only');
-stockExpect(officeTestMigrateStockQuarantine($db,dirname(__DIR__),true)==='CREATED_REQUIRES_RUNTIME_ACTIVATION','Quarantine migration applies only to isolated fixture');
-stockExpect(officeTestMigrateStockQuarantine($db,dirname(__DIR__),true)==='ALREADY_REGISTERED','Quarantine migration retry is idempotent');
+stockExpect(stockQuarantineMigrate($db,dirname(__DIR__),false)==='PENDING_STOCK_QUARANTINE','Quarantine migration preflight is read-only');
+stockExpect(stockQuarantineMigrate($db,dirname(__DIR__),true)==='CREATED_REQUIRES_RUNTIME_ACTIVATION','Quarantine migration applies only to isolated fixture');
+stockExpect(stockQuarantineMigrate($db,dirname(__DIR__),true)==='ALREADY_REGISTERED','Quarantine migration retry is idempotent');
 putenv('OFFICE_TEST_STOCK_QUARANTINE_ENABLED=enabled');
 stockExpect((int)$db->query("SELECT COUNT(*) FROM office_development_migrations WHERE migration_id='stock-ledger-20261212-v1'")->fetchColumn()===1,'Idempotent registered migration');
 
