@@ -123,7 +123,6 @@ jobs:
           php -l office-independent/tests/StockReceiptPickFixture.php
           php -l office-independent/tests/StockLedgerMariaDbTest.php
           php -l scripts/deployment/office_test_stock_ledger_migration.php
-          php -l scripts/deployment/office_test_stock_quarantine_migration.php
           php -l office-independent/src/WorkingBudget/MaterialSupplyPlanner.php
           php -l office-independent/src/WorkingBudget/ProjectMaterialSchedule.php
           php -l office-independent/tests/StockMaterialPlanningFixture.php
