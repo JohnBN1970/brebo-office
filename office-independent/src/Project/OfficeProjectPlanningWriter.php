@@ -323,9 +323,6 @@ final class OfficeProjectPlanningWriter
             $deps=$this->db->prepare('SELECT * FROM office_project_plan_dependencies WHERE project_id=? ORDER BY predecessor_id,successor_id'.$lock);
             $deps->execute([$projectId]);
             OfficeProjectPlanningPolicy::assertBaseline($rows,$deps->fetchAll(PDO::FETCH_ASSOC));
-            $team=$this->db->prepare('SELECT t.person_id FROM office_inzet_project_team t JOIN office_inzet_people p ON p.id=t.person_id WHERE t.project_id=? AND p.active=1'.$lock);
-            $team->execute([$projectId]);
-            $personnel=$team->fetchAll(PDO::FETCH_COLUMN)!==[];
             $budget=$this->db->prepare('SELECT b.id FROM office_calc_work_budget_baselines b JOIN office_calc_crm_acceptance_transfers t ON t.id=b.acceptance_transfer_id WHERE t.office_project_id=? AND b.locked_at IS NOT NULL'.$lock);
             $budget->execute([$projectId]);
             $lockedBudget=$budget->fetchAll(PDO::FETCH_COLUMN)!==[];
@@ -338,7 +335,7 @@ final class OfficeProjectPlanningWriter
                 $questions->execute([$id]); $questions->fetchAll(PDO::FETCH_COLUMN);
             }
             $released=(new OfficeProjectPlanningTakeoffGate($this->db))->isReleased($projectId);
-            $ready=OfficeProjectPlanningReadiness::assess($rows,$released,$personnel,$lockedBudget);
+            $ready=OfficeProjectPlanningReadiness::assessBaseline($rows,$released,$lockedBudget);
             if(!$ready['ready']) throw new DomainException(implode('; ',$ready['blockers']));
             $update=$this->db->prepare("UPDATE office_project_plan_activities SET status='planned',revision=revision+1,updated_by=? WHERE project_id=? AND id=? AND revision=? AND status='draft'");
             foreach($rows as $row){

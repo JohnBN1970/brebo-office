@@ -496,6 +496,7 @@ final class OfficeProjectPortfolioGantt {
  };
  all.onchange=()=>{boxes.forEach(b=>b.checked=all.checked&&!b.closest('tr').hidden);reset()};
  boxes.forEach(b=>b.onchange=reset);reset();
+ preview.textContent='Geselecteerde planningen definitief maken';
  preview.onclick=async()=>{
    reset();busy(true);
    for(const box of boxes.filter(b=>b.checked)){
@@ -520,9 +521,11 @@ final class OfficeProjectPortfolioGantt {
        pending.push({url:link.href,data,result});result.textContent='Klaar voor vaststelling';
      }catch{result.textContent='Controle mislukt. Open de basisplanning.'}
    }
-   busy(false);publish.hidden=!pending.length;
+   busy(false);
+   publish.hidden=!pending.length;
    publish.textContent='Definitief vaststellen ('+pending.length+')';
    message.textContent=pending.length+' klaar. Vaststellen vergrendelt de conceptactiviteiten.';
+   if(pending.length>0) await publish.onclick();
  };
  publish.onclick=async()=>{
    if(!pending.length||publish.disabled)return;

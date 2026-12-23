@@ -14,6 +14,17 @@ final class OfficeProjectPlanningReadiness
      * @param list<array<string,mixed>> $activities
      * @return array{ready:bool,blockers:list<string>}
      */
+
+    public static function assessBaseline(
+        array $rows,
+        bool $released,
+        bool $lockedBudget
+    ): array {
+        return self::assess(
+            $rows, $released, true, $lockedBudget
+        );
+    }
+
     public static function assess(
         array $activities,
         bool $takeoffReleased,

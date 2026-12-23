@@ -142,6 +142,27 @@ foreach($groups as $heading=>$ids){
 $cards=array_values(array_filter($display,static fn($w)=>in_array($w['id'],$ids,true)));
 if(!$cards&&$heading!=='')continue;
 if($heading!=='')echo '<h2 class="office-dash-section-heading">'.$e($heading).'</h2>';
+
+if ($monitor) {
+  require_once __DIR__.'/../src/Project/OfficeProjectPortfolioGantt.php';
+
+  $planningWindow = \Brebo\Office\Project\OfficeProjectPortfolioGantt::window([]);
+
+  echo '<section class="office-dash-panel" id="wallboard-project-planning">'
+    .'<h2>Integrale projectplanning</h2>'
+    .\Brebo\Office\Project\OfficeProjectPortfolioGantt::renderCompact(
+      $suite['projects'],
+      '/office-test',
+      $planningWindow,
+      null,
+      false,
+      null,
+      false,
+      []
+    )
+    .'</section>';
+}
+
 echo '<div class="office-dash-grid" data-columns="'.(in_array($view,['builder','wallboard'],true)?(int)$board['columns']:min(3,count($cards))).'">';
 foreach($cards as $w){echo '<article class="office-dash-card" data-tone="'.$e($w['tone']).'" data-data-state="'.$e($w['state']).'"><span>'.$e($w['label']).'</span><strong>'.$e($w['value']).'</strong><small>'.$e($w['note']).'</small>';if($w['state']==='unavailable')echo '<span class="office-dash-data-label">Bron niet beschikbaar</span>';elseif($w['state']==='zero')echo '<span class="office-dash-data-label">Nul voor deze selectie</span>';if(isset($w['visual'])&&$w['visual']['kind']==='project-status'){
   $parts=$w['visual']['parts'];
