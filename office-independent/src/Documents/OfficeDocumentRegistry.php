@@ -111,7 +111,7 @@ final class OfficeDocumentRegistry
     /** Context identifiers are resolved and authorized by their owning Office module. */
     public static function allowedContextTypes(): array
     {
-        return ['building', 'project', 'organization', 'contact', 'brebo', 'personnel'];
+        return ['building', 'project', 'opportunity', 'organization', 'contact', 'brebo', 'personnel'];
     }
 
     /** Call only after authorization against the requested business context. */
