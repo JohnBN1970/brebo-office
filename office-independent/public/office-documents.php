@@ -75,7 +75,7 @@ try {
         require_once dirname(__DIR__).'/src/Crm/OfficeCrmDocumentContextAccess.php';
         require_once dirname(__DIR__).'/src/Crm/OfficeDealContract.php';
         (new \Brebo\Office\Crm\OfficeCrmDocumentContextAccess($db))
-            ->contextsForOpportunity((int)$operator->operatorId,$opportunityId,'upload');
+            ->contextsForOpportunity((int)$operator->operatorId,$opportunityId,'read');
         $dealQuery=$db->prepare('SELECT o.id,o.title,o.stage,o.status,o.revision,o.relation_id,o.currency,r.display_name AS relation_name
             FROM office_crm_opportunities o JOIN office_crm_relations r ON r.id=o.relation_id WHERE o.id=? LIMIT 1');
         $dealQuery->execute([$opportunityId]);
