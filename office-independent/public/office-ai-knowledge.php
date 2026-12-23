@@ -49,7 +49,67 @@ try {
     if ($project!==''&&!$access($actor,'project',$project,'read')) {http_response_code(403);exit('Geen toegang tot projectkennis.');}
     $store=new OfficeAiKnowledgeStore($db,Closure::fromCallable($access));
     $secret=getenv('OFFICE_CL204_CSRF_SECRET');
-    $withdrawError='';$retryReason='';$actualsPanel='';
+    $withdrawError='';$retryReason='';$revisionError='';$retryFields=[];$actualsPanel='';
+    $normPanel='';$glassSupplierPanel='';
+    if($project!==''&&$domain==='calculation'){
+        require_once $src.'Calculation/OfficeCalcKnowledgeNorm.php';
+        $canCreateNorm=$id===''&&is_string($secret)&&strlen($secret)>=32&&$access($actor,'project',$project,'create');
+        require_once $src.'Calculation/OfficeGlassSupplierKnowledge.php';
+        $glassKnowledge=\Brebo\Office\Calculation\OfficeGlassSupplierKnowledge::class;
+        if($method==='POST'&&($_POST['action']??null)==='create_glass_supplier_reference'){
+            if(!$canCreateNorm||!is_string($_POST['csrf']??null)
+                ||!hash_equals($glassKnowledge::token($operator->sessionId,$secret,$project),$_POST['csrf'])
+                ||($_POST['glass_confirm']??null)!=='yes'){
+                http_response_code(403);exit('Leverancierskennisconcept niet toegestaan.');
+            }
+            // Reuse the existing reference rather than creating duplicate drafts on a repeated submission.
+            $newId=$store->createReferenceOnce($actor,'project',$project,'calculation',$glassKnowledge::TITLE,$glassKnowledge::content(),$glassKnowledge::SOURCE);
+            header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'domain'=>'calculation','knowledge_id'=>$newId]),true,303);exit;
+        }
+        if($method==='GET'){
+            $glassSupplierPanel=$glassKnowledge::render();
+            if($canCreateNorm){
+                $glassToken=htmlspecialchars($glassKnowledge::token($operator->sessionId,$secret,$project),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+                $glassSupplierPanel.='<form method="post" class="office-dossier-form"><input type="hidden" name="action" value="create_glass_supplier_reference"><input type="hidden" name="csrf" value="'.$glassToken.'"><label><input type="checkbox" name="glass_confirm" value="yes" required> Vastleggen als historische bron; geen actuele prijs of uitvoerbare norm.</label><button type="submit">Vandaglas-bron aan projectkennis toevoegen</button></form>';
+            }
+        }
+        if($method==='POST'&&($_POST['action']??null)==='create_calc_norm_draft'){
+            if(!$canCreateNorm||!is_string($_POST['csrf']??null)
+                ||!hash_equals(\Brebo\Office\Calculation\OfficeCalcKnowledgeNorm::createToken($operator->sessionId,$secret,$project),$_POST['csrf'])
+                ||($_POST['norm_confirm']??null)!=='yes'){
+                http_response_code(403);exit('Kennisnormconcept niet toegestaan.');
+            }
+            $title=$_POST['norm_title']??null;$evidence=$_POST['norm_evidence']??null;
+            if(!is_string($title)||trim($title)===''||strlen($title)>255||!is_string($evidence)||trim($evidence)===''||strlen($evidence)>1000){
+                http_response_code(400);exit('Vul de normomschrijving en een controleerbare bronverwijzing in.');
+            }
+            try{
+                $content=\Brebo\Office\Calculation\OfficeCalcKnowledgeNorm::content([
+                    'cost_type'=>$_POST['norm_cost_type']??null,'basis_unit'=>$_POST['norm_basis_unit']??null,
+                    'unit'=>$_POST['norm_unit']??null,'factor'=>$_POST['norm_factor']??null
+                ]);
+                $newId=$store->create($actor,'project',$project,'calculation',trim($title),$content,trim($evidence));
+            }catch(DomainException $error){http_response_code(400);exit('Controleer de norm, meetbasis en verbruikseenheid.');}
+            header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'domain'=>'calculation','knowledge_id'=>$newId]),true,303);exit;
+        }
+        if($method==='GET'){
+            $escapeNorm=static fn(string $v):string=>htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+            if($canCreateNorm){
+                $normCsrf=\Brebo\Office\Calculation\OfficeCalcKnowledgeNorm::createToken($operator->sessionId,$secret,$project);
+                $units='<option value="">Kies eenheid</option>';
+                foreach(['st','m','m2','m²','m3','m³','kg','uur','dag','l','set'] as $unit)$units.='<option value="'.$escapeNorm($unit).'">'.$escapeNorm($unit).'</option>';
+                $normPanel='<details><summary>Calculatienorm als kennisconcept vastleggen</summary><p>Leg uitsluitend een onderbouwde verbruiksfactor of arbeidsnorm per bronmeeteenheid vast. Dit is nog geen goedgekeurde norm en bevat geen prijs.</p><form method="post" class="office-dossier-form"><input type="hidden" name="action" value="create_calc_norm_draft"><input type="hidden" name="csrf" value="'.$escapeNorm($normCsrf).'"><label>Omschrijving<input name="norm_title" maxlength="255" required></label><label>Controleerbare bron en revisie<input name="norm_evidence" maxlength="1000" required></label><label>Kostensoort<select name="norm_cost_type"><option value="labor">Arbeid</option><option value="material">Materiaal</option></select></label><label>Bronmeeteenheid<select name="norm_basis_unit" required>'.$units.'</select></label><label>Verbruikseenheid (arbeid: uur)<select name="norm_unit" required>'.$units.'</select></label><label>Factor per bronmeeteenheid<input name="norm_factor" inputmode="decimal" maxlength="13" required></label><label><input type="checkbox" name="norm_confirm" value="yes" required> Ik geef deze onderbouwde invoer ter beoordeling vrij, niet als direct uitvoerbare norm.</label><button type="submit">Opslaan als kennisconcept</button></form></details>';
+            }
+            if($id!==''){
+                try{
+                    $row=$store->approvedSelected($actor,'project',$project,'calculation',[$id])[0];
+                    $reference=\Brebo\Office\Calculation\OfficeCalcKnowledgeNorm::reference($project,$row);
+                    $norm=\Brebo\Office\Calculation\OfficeCalcKnowledgeNorm::parse($row['content']);
+                    $normPanel='<section><h2>Goedgekeurde calculatienorm</h2><p>'.$escapeNorm($norm['factor'].' '.$norm['unit'].' per '.$norm['basis_unit']).' · revisie '.$escapeNorm((string)$row['revision']).'</p><label>Exacte normreferentie voor het recept<input readonly value="'.$escapeNorm($reference).'"></label><p>Kopieer de referentie in Normbron / aanname op de receptregel; kies Bronhoeveelheid, dezelfde factor en eenheid en een actuele catalogusprijs of arbeidstarief. Wijzigingen in deze kennisbron vereisen opnieuw selecteren.</p></section>';
+                }catch(DomainException|RuntimeException){/* Ordinary knowledge or unapproved item is not a usable norm. */}
+            }
+        }
+    }
     $actualsRequested=($_GET['actuals']??null)==='1';
     if($actualsRequested&&$project!==''&&$domain==='calculation'&&$id===''){
         require_once $src.'WorkingBudget/ProjectActualsKnowledge.php';
@@ -85,27 +145,32 @@ try {
     }
     if($method==='POST'){
         $action=$_POST['action']??null;
-        if(!is_string($action)||!in_array($action,['approve','withdraw'],true)){http_response_code(400);exit('Ongeldige kennisactie.');}
-        $permission=$action==='approve'?'review':'withdraw';
+        if(!is_string($action)||!in_array($action,['approve','approve_own','withdraw','revise'],true)){http_response_code(400);exit('Ongeldige kennisactie.');}
+        $permission=match($action){'approve'=>'review','approve_own'=>'approve_own','withdraw'=>'withdraw','revise'=>'create'};
         if ($id===''||!is_string($secret)||strlen($secret)<32||!$access($actor,'project',$project,$permission)) {http_response_code(403);exit('Kennisactie niet toegestaan.');}
         $service=new OfficeAiKnowledgeReview($store);
         try {
-            if($action==='approve')$service->approve($actor,$operator->sessionId,$secret,$project,$domain,$id,$_POST);
-            else $service->withdraw($actor,$operator->sessionId,$secret,$project,$domain,$id,$_POST);
+            if($action==='approve'||$action==='approve_own')$service->approve($actor,$operator->sessionId,$secret,$project,$domain,$id,$_POST);
+            elseif($action==='withdraw')$service->withdraw($actor,$operator->sessionId,$secret,$project,$domain,$id,$_POST);
+            else $service->revise($actor,$operator->sessionId,$secret,$project,$domain,$id,$_POST);
         } catch(InvalidArgumentException $e){http_response_code(400);exit('Ongeldig of onvolledig beoordelingsformulier.');}
         catch(RuntimeException $e){
             if(in_array($e->getMessage(),['knowledge_access_denied','knowledge_csrf_denied'],true)){http_response_code(403);exit('Kennisactie niet toegestaan.');}
-            if(in_array($e->getMessage(),['knowledge_approval_denied','knowledge_approval_conflict','knowledge_revision_conflict','knowledge_withdrawal_conflict'],true)){http_response_code(409);exit('De bron of revisie is gewijzigd, of de actie is niet mogelijk. Open de bron opnieuw.');}
+            if(in_array($e->getMessage(),['knowledge_approval_denied','knowledge_approval_conflict','knowledge_revision_conflict','knowledge_withdrawal_conflict','knowledge_source_unavailable'],true)){http_response_code(409);exit('De bron of revisie is gewijzigd, of de actie is niet mogelijk. Open de bron opnieuw.');}
             if($action==='withdraw'&&$e->getMessage()==='knowledge_withdrawal_reason_required'){
                 // Only a valid, authorized withdrawal envelope reaches this case.
                 // Recheck identity below before restoring input; never rebase stale actions.
                 $withdrawError='Vul een geldige reden voor intrekking in (maximaal 1000 bytes).';
                 $retryReason=is_string($_POST['reason']??null)?$_POST['reason']:'';
                 http_response_code(422);
+            } elseif($action==='revise'&&$e->getMessage()==='knowledge_revision_input_invalid'){
+                $revisionError='Controleer de bron, maatregel, cyclus, eenheid en eventuele bronraming met prijspeil.';
+                $retryFields=$_POST['knowledge_rule'];
+                http_response_code(422);
             } else throw $e;
         }
-        if($withdrawError===''){
-            $notice=$action==='approve'?'approved':'withdrawn';
+        if($withdrawError===''&&$revisionError===''){
+            $notice=match($action){'approve','approve_own'=>'approved','withdraw'=>'withdrawn','revise'=>'revised'};
             header('Location: '.$path.'?'.http_build_query(['project_id'=>$project,'domain'=>$domain,'knowledge_id'=>$id,$notice=>'1']),true,303);exit;
         }
     }
@@ -113,9 +178,10 @@ try {
     $q->execute([$actor]);$projects=[];
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $p) if($access($actor,'project',(string)$p['id'],'read')) $projects[]=$p;
     if(!$projects){http_response_code(403);exit('Geen toegankelijke projectkennis.');}
-    $rows=[];$history=[];$panel='';
+    $rows=[];$history=[];$panel='';$hasMore=false;
     if($project!==''){
-        $rows=$store->catalogue($actor,'project',$project,$domain,(int)$offset);
+        $page=$store->cataloguePage($actor,'project',$project,$domain,(int)$offset);
+        $rows=$page['rows'];$hasMore=$page['has_more'];
         if($id!==''){
             $history=$store->history($actor,'project',$project,$id);
             if(!$history||$history[0]['domain_code']!==$domain){http_response_code(404);exit('Kennisbron niet gevonden.');}
@@ -123,15 +189,28 @@ try {
             $validContext=is_string($secret) && strlen($secret)>=32
                 && preg_match('/^[a-f0-9]{64}$/D',(string)$latest['content_sha256'])
                 && hash_equals((string)$latest['content_sha256'],hash('sha256',(string)$latest['content']));
-            $mayReview=$validContext && $access($actor,'project',$project,'review') && (string)$latest['authored_by']!==$actor && $latest['status']==='draft';
-            if($mayReview)$csrf=OfficeAiKnowledgeReview::token($operator->sessionId,$secret,$project,$domain,$id,(string)$latest['revision'],(string)$latest['content_sha256']);
+            $own=(string)$latest['authored_by']===$actor;
+            $mayReview=$validContext && $latest['status']==='draft'
+                && (!$own || array_key_exists('self_approved',$latest))
+                && $access($actor,'project',$project,$own?'approve_own':'review');
+            if($mayReview)$csrf=OfficeAiKnowledgeReview::token($operator->sessionId,$secret,$project,$domain,$id,(string)$latest['revision'],(string)$latest['content_sha256'],$own);
             if($validContext&&in_array($latest['status'],['draft','approved'],true)&&$access($actor,'project',$project,'withdraw'))
                 $withdrawCsrf=OfficeAiKnowledgeReview::withdrawalToken($operator->sessionId,$secret,$project,$domain,$id,(string)$latest['revision'],(string)$latest['content_sha256'],(string)$latest['status']);
             if($withdrawError!==''&&($withdrawCsrf===''||(string)$latest['revision']!==($_POST['revision']??null)
                 ||$latest['status']!==($_POST['expected_status']??null)||!hash_equals($withdrawCsrf,(string)($_POST['csrf']??'')))){
                 http_response_code(409);exit('Kennisbron gewijzigd. Open de bron opnieuw.');
             }
-            $panel=OfficeAiKnowledgeView::reviewPanel($history,$actor,$csrf,$mayReview,$withdrawCsrf,$retryReason,$withdrawError!=='');
+            $revisionForm=[];
+            if($validContext&&(int)$latest['revision']<4294967295&&in_array($latest['status'],['draft','approved','withdrawn'],true)
+                &&$access($actor,'project',$project,'create')&&($fields=OfficeAiKnowledgeReview::revisionFields($latest))!==null){
+                $revisionCsrf=OfficeAiKnowledgeReview::revisionToken($operator->sessionId,$secret,$project,$domain,$id,(string)$latest['revision'],(string)$latest['content_sha256'],(string)$latest['status']);
+                if($revisionError!==''&&(!hash_equals($revisionCsrf,(string)($_POST['csrf']??'')))){
+                    http_response_code(409);exit('Kennisbron gewijzigd. Open de bron opnieuw.');
+                }
+                $revisionForm=['csrf'=>$revisionCsrf,'fields'=>$revisionError!==''?$retryFields:$fields,'retry'=>$revisionError!==''];
+            }
+            if($revisionError!==''&&!$revisionForm){http_response_code(409);exit('Kennisbron gewijzigd. Open de bron opnieuw.');}
+            $panel=OfficeAiKnowledgeView::reviewPanel($history,$actor,$csrf,$mayReview,$withdrawCsrf,$retryReason,$withdrawError!=='',$revisionForm,$own && $mayReview);
         }
     }
     $e=static fn(string $s):string=>htmlspecialchars($s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
@@ -145,14 +224,18 @@ try {
     echo '</select></label><button type="submit">Kennis openen</button></form>';
     if($project!==''){
         echo $actualsPanel;
+        echo $normPanel;
+        echo $glassSupplierPanel;
         echo OfficeAiKnowledgeView::render($rows,$domain,$project,$status,true);
         if(!$rows)echo '<p>Geen kennisregels op deze pagina.</p>';
         $pageQuery=['project_id'=>$project,'domain'=>$domain,'status'=>$status];
         if((int)$offset>0)echo '<p><a href="'.$e($path.'?'.http_build_query($pageQuery+['offset'=>max(0,(int)$offset-100)])).'">Vorige 100 regels</a></p>';
-        if(count($rows)===100&&(int)$offset<100000)echo '<p><a href="'.$e($path.'?'.http_build_query($pageQuery+['offset'=>(int)$offset+100])).'">Volgende 100 regels</a></p>';
+        if($hasMore)echo '<p><a href="'.$e($path.'?'.http_build_query($pageQuery+['offset'=>(int)$offset+100])).'">Volgende 100 regels</a></p>';
         if(($_GET['approved']??null)==='1'&&$history&&$history[0]['status']==='approved')echo '<p role="status">Revisie is goedgekeurd.</p>';
         if(($_GET['withdrawn']??null)==='1'&&$history&&$history[0]['status']==='withdrawn')echo '<p role="status">Revisie is ingetrokken.</p>';
+        if(($_GET['revised']??null)==='1'&&$history&&$history[0]['status']==='draft')echo '<p role="status">Nieuwe conceptrevisie opgeslagen; goedkeuring is nog nodig.</p>';
         if($withdrawError!=='')echo '<p role="alert">'.$e($withdrawError).'</p>';
+        if($revisionError!=='')echo '<p role="alert">'.$e($revisionError).'</p>';
         echo $panel;
     }
     echo '</main></body></html>';

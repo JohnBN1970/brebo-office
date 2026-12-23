@@ -58,3 +58,15 @@
 .office-building-dossier-grid.office-building-dossier-single{grid-template-columns:minmax(0,1fr)}
 .office-building-dossier-grid:empty{display:none}
 .office-buildings main .office-building-tabs a[aria-current=page]{color:var(--office-ink,#175a91);background:var(--office-ground,#e5f1fb);border-color:var(--office-blue,#175a91);font-weight:750}
+
+/* Model-specific geometry controls; CompanyControl theme tokens remain authoritative. */
+.office-building-model-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:20px;align-items:start}
+.office-building-model-stage{background:var(--office-ground,#e5ebf1);border:1px solid var(--office-line,#dbe1e8);border-radius:8px;overflow:hidden}
+.office-building-model-stage canvas{display:block;width:100%;height:auto;touch-action:none;cursor:grab}
+.office-building-model-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.office-building-model-layout label{display:grid;gap:4px;margin:6px 0}
+.office-building-model-layout input:not([type=hidden]),.office-building-model-layout select,.office-building-model-layout textarea{width:100%;min-width:0}
+.office-building-model-reference:not([hidden]){display:block;max-width:100%;height:auto;cursor:crosshair;margin-top:8px}
+.office-building-model-layout [data-position-list] p{overflow-wrap:anywhere}
+.office-building-model-layout [aria-pressed=true]{border:2px solid var(--office-blue,#175a91)}
+@media(max-width:850px){.office-building-model-layout{grid-template-columns:minmax(0,1fr)}}

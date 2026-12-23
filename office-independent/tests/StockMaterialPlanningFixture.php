@@ -114,7 +114,7 @@ function stockMaterialPlanningFixture(PDO $db):void
         $r=$row($schedule->forProject(13,10),13);
         $s=$findDelivery($r,$auto);
         stockExpect($r['delivery_scope_complete']&&$s['open_milli']===49000&&$s['expected_on']==='2027-03-25'
-            &&$s['risk']==='after_needed_date','Supplier-confirmed remaining quantity and late arrival read directly into planning');
+            &&$s['risk']==='after_needed_date'&&$s['late_days']===1,'Supplier-confirmed remaining quantity and late arrival read directly into planning');
         stockExpect(!array_key_exists('unit_price_cents',$s)&&!array_key_exists('last_evidence',$s),'Resources sees no price or supplier evidence');
         $r=$row($schedule->forProject(13,31),13);
         stockExpect($findDelivery($r,$auto)['expected_on']==='2027-03-25','Read-only authorized project and Resources user sees operational date');

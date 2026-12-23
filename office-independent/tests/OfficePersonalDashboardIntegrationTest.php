@@ -47,3 +47,5 @@ if (in_array('sqlite',PDO::getAvailableDrivers(),true)) {
   catch(PDOException $e) {}
 }
 echo "Dashboard integration boundary checks passed\n";
+
+require __DIR__.'/OfficeAgendaTest.php';

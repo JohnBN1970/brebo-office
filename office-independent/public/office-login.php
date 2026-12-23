@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+require_once dirname(__DIR__) . '/src/Intake/OfficeProductionRuntime.php';
+\Brebo\Office\Intake\OfficeProductionRuntime::requireDispatchedHandler(__FILE__, $_SERVER);
+
+
 use Brebo\Office\Intake\OfficeMount;
 use Brebo\Office\Intake\WebsiteOfficeLoginController;
 use Brebo\Office\Intake\WebsiteOfficeLoginCsrf;
@@ -73,7 +77,9 @@ try {
   $clientIp = $_SERVER['REMOTE_ADDR'] ?? '';
   $identity = 'account:' . strtolower(trim($username));
   $ipIdentity = 'ip:' . (is_string($clientIp) ? $clientIp : 'unknown');
-  if (!$throttle->allowed($identity, $now) || !$throttle->allowed($ipIdentity, $now)) {
+  $db->beginTransaction();
+  if (!$throttle->lockAndCheck($identity, $ipIdentity, $now)) {
+    $db->rollBack();
     http_response_code(429);
     header('Retry-After: 900');
     exit('Te veel aanmeldpogingen. Probeer het later opnieuw.');
@@ -87,8 +93,12 @@ try {
   else {
     $throttle->reset($identity);
   }
+  $db->commit();
 }
 catch (Throwable $exception) {
+  if (isset($db) && $db->inTransaction()) {
+    try { $db->rollBack(); } catch (Throwable) { /* fail closed */ }
+  }
   error_log('Office login unavailable: ' . get_class($exception));
   http_response_code(503);
   exit('Office-aanmelding is tijdelijk niet beschikbaar.');

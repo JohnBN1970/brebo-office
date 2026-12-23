@@ -10,8 +10,13 @@ header('Referrer-Policy: same-origin');
 $notificationRequest=($_GET['onsite_notifications']??null)==='1'
   && getenv('OFFICE_BASE_PATH')==='/office-test'
   && in_array(parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH),['/office-test','/office-test/'],true);
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
+$homeClockNonce=base64_encode(random_bytes(18));
+$homeClockCsp=getenv('OFFICE_BASE_PATH')==='/office-test'&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled'
+  ?" script-src 'nonce-{$homeClockNonce}'; connect-src 'self';":"";
+header("Content-Security-Policy: default-src 'none'; style-src 'self';".$homeClockCsp." form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+$agendaPost=($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_GET['agenda_save']??null)==='1'
+  && getenv('OFFICE_BASE_PATH')==='/office-test' && ($_SERVER['REQUEST_URI']??'')==='/office-test/?agenda_save=1';
+if (!$agendaPost && ($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
   header('Allow: GET');
   http_response_code(405);
   exit;
@@ -53,6 +58,19 @@ try {
   if($notificationRequest){header('Content-Type: application/json; charset=utf-8');exit('{"available":false}');}
   exit('Office is tijdelijk niet beschikbaar.');
 }
+$agenda=null;
+if(getenv('OFFICE_BASE_PATH')==='/office-test'){
+  try {
+    require_once dirname(__DIR__).'/src/Dashboard/OfficeAgenda.php';
+    if(\Brebo\Office\Dashboard\OfficeAgenda::enabled($db))$agenda=new \Brebo\Office\Dashboard\OfficeAgenda($db,$operator);
+  }catch(Throwable $error){$agenda=null;}
+}
+if($agendaPost){
+  if(!$agenda){http_response_code(503);exit('Agenda niet beschikbaar.');}
+  try {header('Location: '.$agenda->save($_POST),true,303);exit;}
+  catch(DomainException $ex){http_response_code(422);exit(htmlspecialchars($ex->getMessage(),ENT_QUOTES,'UTF-8'));}
+  catch(Throwable $ex){http_response_code(409);exit('Opslaan mislukt. Ververs de agenda.');}
+}
 if($notificationRequest){
   header('Content-Type: application/json; charset=utf-8');
   try{
@@ -64,7 +82,9 @@ if($notificationRequest){
       ||$db->query('SELECT DATABASE()')->fetchColumn()!=='brebo_office_test')
         throw new RuntimeException('notification_source_unavailable');
     $db->exec("SET time_zone = '+00:00'");
-    echo json_encode(\Brebo\Office\Dashboard\OfficeProjectActivity::notificationFeed($db,(string)$operator->operatorId),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+    $feed=\Brebo\Office\Dashboard\OfficeProjectActivity::notificationFeed($db,(string)$operator->operatorId);
+    if($agenda){try{$feed['agenda']=$agenda->reminders();}catch(Throwable $ex){}}
+    echo json_encode($feed,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
   }catch(Throwable $e){http_response_code(503);echo '{"available":false}';}
   exit;
 }
@@ -257,8 +277,26 @@ foreach ($modules as [$groupName, $description, $entries]) {
   }
   $navItems[] = [$groupName, $description, $links];
 }
+// Personalize only with the authenticated account's active personnel link.
+// The current profile stores a display name rather than a separate given name.
+$greeting = 'Welkom in CompanyControl';
+try {
+  $nameStatement = $db->prepare('SELECT p.display_name FROM office_account_personnel_links l
+    INNER JOIN office_inzet_people p ON p.id = l.person_id AND p.active = 1
+    WHERE l.operator_id = :operator_id LIMIT 2');
+  $nameStatement->execute([':operator_id' => $operator->operatorId]);
+  $names = $nameStatement->fetchAll(PDO::FETCH_COLUMN);
+  if (count($names) === 1 && is_string($names[0])) {
+    $parts = preg_split('/\s+/u', trim($names[0]), 2, PREG_SPLIT_NO_EMPTY);
+    if (is_array($parts) && isset($parts[0])) {
+      $greeting .= ', ' . $parts[0];
+    }
+  }
+} catch (PDOException $exception) {
+  // A missing/unavailable optional profile must not prevent the home from loading.
+}
 $e = static fn(string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mijn werkplek · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-home.css"></head><body class="office-home"><div class="shell"><aside class="sidebar"><div class="brand">CompanyControl</div><nav id="office-navigation" aria-label="Hoofdnavigatie"><a class="current" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath()) . '">Mijn werkplek</a>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mijn werkplek · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-home.css"><link rel="stylesheet" href="/office-test/assets/office-dashboard.css"></head><body class="office-home"><div class="shell"><aside class="sidebar"><div class="brand">CompanyControl</div><nav id="office-navigation" aria-label="Hoofdnavigatie"><a class="current" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath()) . '">Mijn werkplek</a>';
 foreach ($navItems as [$groupName, $description, $links]) {
   echo '<h2>' . $e($groupName) . '</h2>';
   if ($links === []) {
@@ -283,7 +321,23 @@ if (\Brebo\Office\Intake\OfficeMount::isTest()
   $navItems[] = ['Mijn dashboard', 'Persoonlijke KPI-indeling',
     [['Mijn dashboard', \Brebo\Office\Intake\OfficeMount::basePath() . '/mijn-dashboard']]];
 }
-echo '<header class="topbar"><strong>Mijn werkplek</strong><form method="post" action="' . $e($logoutUrl) . '"><button type="submit">Uitloggen</button></form></header><main class="content"><nav class="office-home-tabs" aria-label="Werkplek tabbladen"><a class="office-home-tab" aria-current="page" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath() . '/') . '">Overzicht</a></nav><h1>Welkom in CompanyControl</h1><p class="intro">Jouw projecten, aandachtspunten en beschikbare werkzaamheden.</p><div class="cards">';
+echo '<header class="topbar"><strong>Mijn werkplek</strong><form method="post" action="' . $e($logoutUrl) . '"><button type="submit">Uitloggen</button></form></header><main class="content"><nav class="office-home-tabs" aria-label="Werkplek tabbladen"><a class="office-home-tab" aria-current="page" href="' . $e(\Brebo\Office\Intake\OfficeMount::basePath() . '/') . '">Overzicht</a></nav><h1>' . $e($greeting) . '</h1><p class="intro">Jouw projecten, aandachtspunten en beschikbare werkzaamheden.</p>';
+if($agenda){
+  try{echo $agenda->render($_GET);}catch(Throwable $ex){echo '<p>Agenda tijdelijk niet beschikbaar.</p>';}
+}
+echo '<div class="cards office-home-top-kpis">';
+if ($isTestEnvironment && $crmEnabled) {
+  require_once dirname(__DIR__).'/src/Dashboard/OfficeCommercialKpis.php';
+  foreach (\Brebo\Office\Dashboard\OfficeCommercialKpis::cards($db,(string)$operator->operatorId,$calcEnabled) as $card) {
+    $value=$card['value'];
+    echo '<section class="panel office-home-commercial-kpi" data-commercial-kpi="'.$e($card['id']).'" data-data-state="'.($value===null?'unavailable':($value===0?'zero':'available')).'"><h2>'.$e($card['label']).'</h2><div class="number">'.($value===null?'—':$e((string)$value)).'</div><p class="muted-text">'.($value===null?'Niet beschikbaar':$e($card['note'])).'</p>';
+    if ($card['url']!==null) {
+      $linkLabel=['leads'=>'Open leads','deals'=>'Open deals','calculations'=>'Open calculaties','quotations'=>'Open offertes'][$card['id']];
+      echo '<a href="'.$e($card['url']).'">'.$e($linkLabel).' →</a>';
+    }
+    echo '</section>';
+  }
+}
 if ($projectsEnabled && $myProjectCount !== null) {
   echo '<section class="panel"><h2>Mijn projecten</h2><div class="number">' . $myProjectCount . '</div><p class="muted-text">Projecten waartoe je toegang hebt</p><a href="' . $e((string)$projectsUrl) . '">Open projecten →</a></section>';
 }
@@ -291,6 +345,10 @@ if ($importReviewEnabled) {
   echo '<section class="panel"><h2>Urenverantwoording</h2><div class="number">' . ($importIssueCount === null ? '—' : (string)$importIssueCount) . '</div><p class="muted-text">Afwijkingen ter controle</p><a href="' . $e(\Brebo\Office\Intake\OfficeMount::route('inzet/importcontrole')) . '#afwijkingen">Bekijk afwijkingen →</a></section>';
 }
 echo '</div>';
+if ($projectsEnabled && $isTestEnvironment) {
+  require_once dirname(__DIR__).'/src/Dashboard/OfficeMainKpiView.php';
+  echo \Brebo\Office\Dashboard\OfficeMainKpiView::dashboard($db,(string)$operator->operatorId,$financeVisible,$homeClockNonce);
+}
 require_once dirname(__DIR__).'/src/Dashboard/OfficeProjectActivity.php';
 echo \Brebo\Office\Dashboard\OfficeProjectActivity::panel($db,(string)$operator->operatorId,'panel');
 if ($recentProjectsUnavailable) {

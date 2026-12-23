@@ -96,6 +96,14 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(54));p.topMargin=dp(12);root.addView(b,p);
         b.setEnabled(!busy);b.setOnClickListener(v->action.run());
     }
+    private void captureButton(LinearLayout row,int icon,String label,Runnable action){
+        ImageButton button=new ImageButton(this);
+        button.setImageResource(icon);
+        button.setContentDescription(label);
+        button.setEnabled(!busy);
+        button.setOnClickListener(v->action.run());
+        row.addView(button,new LinearLayout.LayoutParams(0,dp(54),1));
+    }
     private boolean linked() {
         try { return new Vault(this).token()!=null; }catch(Exception e) { return false; }
     }
@@ -216,8 +224,12 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
     private void openReport(String project,boolean voice){
+        openReport(project,voice,false);
+    }
+    private void openReport(String project,boolean voice,boolean camera){
         if(!linked()||!Api.isCurrentOfficeTest())return;
         Intent intent=new Intent(this,ProjectReportsActivity.class);
+        if(camera)intent.putExtra("start_with_camera",true);
         if(project!=null)intent.putExtra("selected_project_id",project);
         if(voice)intent.putExtra("start_with_voice",true);
         startActivity(intent);
@@ -226,6 +238,7 @@ public final class MainActivity extends Activity {
         heading("Vandaag");
         text(employee==null?"Je toestel is gekoppeld":"Hallo, "+employee.optString("display_name",""),21,INK);
         text(java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM",java.util.Locale.forLanguageTag("nl-NL"))),15,MUTED);
+        java.util.List<JSONObject> recognized = new java.util.ArrayList<>();
         text("AANWEZIGHEID",13,GREEN);
         if(!Zones.allowed(this)){
             text("Automatische aanwezigheid uit",17,INK);
@@ -241,6 +254,7 @@ public final class MainActivity extends Activity {
                 for(int j=0;j<zones.length();j++){
                     JSONObject z=zones.optJSONObject(j);
                     if(z!=null&&inside.contains(p.optString("id")+":"+z.optString("id"))){
+                        recognized.add(p);
                         text("Aanwezig op "+name(p),18,GREEN);shown=true;break;
                     }
                 }
@@ -252,15 +266,16 @@ public final class MainActivity extends Activity {
         if(Api.isCurrentOfficeTest()){
             button("Ontvangen berichten",()->startActivity(new Intent(this,WorkPackagesActivity.class).putExtra("office_mailbox",true)));
             button("Mijn werkpakketten",()->startActivity(new Intent(this,WorkPackagesActivity.class)));
-            button("Melding, foto of materiaal",()->openReport(null,false));
-            text("SPRAAKMELDING NAAR COMPANYCONTROL",13,GREEN);
-            boolean available=false;
-            for(int i=0;i<assigned.length();i++){
-                JSONObject p=assigned.optJSONObject(i);if(p==null)continue;
-                String id=p.optString("id","");
-                if(id.matches("[1-9][0-9]{0,18}")){button("Inspreken · "+name(p),()->openReport(id,true));available=true;}
+            if(recognized.size()==1){
+                JSONObject project=recognized.get(0);
+                String id=project.optString("id");
+                LinearLayout actions=new LinearLayout(this);
+                root.addView(actions);
+                captureButton(actions,android.R.drawable.ic_btn_speak_now,"Werk inspreken",()->openReport(id,true));
+                captureButton(actions,android.R.drawable.ic_menu_camera,"Foto maken",()->openReport(id,false,true));
+            }else if(assigned.length()>0){
+                button("Project kiezen en melden",()->openReport(null,false));
             }
-            if(!available)text("Geen project beschikbaar voor een spraakmelding.",14,MUTED);
         }else button("Inspreken (lokale opname)",this::openVoiceCapture);
         text("MIJN PROJECTEN",13,GREEN);projectRows(assigned);
         text("LAATSTE REGISTRATIE",13,GREEN);

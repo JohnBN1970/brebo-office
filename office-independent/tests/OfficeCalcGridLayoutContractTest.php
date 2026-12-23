@@ -45,7 +45,54 @@ foreach([
  if(!str_contains($source,$contract))throw new RuntimeException('Calc grid regression: '.$contract);
 }
 if(!str_contains($styles,'grid-template-columns:minmax(0,1fr) 300px') && !str_contains($styles,'.gridlayout{display:block}'))throw new RuntimeException('Grid layout missing');
-if(substr_count($source,"echo '<!doctype")!==2)throw new RuntimeException('List and draft views must both exist');
+if(substr_count($source,"echo '<!doctype")!==3)throw new RuntimeException('List, editable draft and confirmed external views must exist');
+foreach(['Gezamenlijke calculaties','Bevestigde WpCalc-calculatie (alleen lezen)','Financiële calculatieregels','OfficeCalcExternalHistoryStore::confirmedWorkbench','EXTERNAL_READ_ONLY'] as $required)
+    if(!str_contains($source,$required))throw new RuntimeException('Calc view contract missing: '.$required);
+$externalStart=strpos($source,'$external=\\Brebo\\Office\\Calculation\\OfficeCalcExternalHistoryStore::confirmedWorkbench');
+$externalEnd=strpos($source,'$lines=$repo->list',$externalStart===false?0:$externalStart);
+if($externalStart===false||$externalEnd===false||$externalEnd<=$externalStart)throw new RuntimeException('External view must be dispatched before editable draft');
+$externalView=substr($source,$externalStart,$externalEnd-$externalStart);
+// Confirmed financial source stays immutable. Only the dedicated, guarded
+// revision promotion command may create a new native revision.
+$promotionGuard="if((\$_POST['action']??null)!=='promote_external_revision')\$deny(409,'EXTERNAL_READ_ONLY')";
+foreach([$promotionGuard,"if(\$collaboration===null)\$deny(403,'COLLABORATION_REQUIRED')",
+    "hash_equals(\$externalCsrf,\$_POST['csrf'])","if(!is_int(\$selectedVersion)||!is_string(\$expected))",
+    "if(!empty(\$source['can_promote'])&&\$collaboration!==null)",
+    'OfficeCalcExternalRevisionPromoter','->promote($draft,$actor,$selectedVersion,$expected,$rights,$uploads)',
+    'name="source_version_id"','name="expected_revision"','name="csrf"',
+    'name="action" value="promote_external_revision"','Omzetten naar bewerkbare revisie'] as $required){
+    if(!str_contains($externalView,$required))throw new RuntimeException('External promotion guard missing: '.$required);
+}
+if(substr_count($externalView,'<form')!==1||substr_count($externalView,'name="action"')!==1
+    ||str_contains($externalView,'name="quantity"')||str_contains($externalView,'name="unit_cost"')
+    ||strpos($externalView,$promotionGuard)>strpos($externalView,'->promote('))
+    throw new RuntimeException('Confirmed financial source must not expose edit controls; only guarded promotion is allowed');
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalDisplayNumber.php';
+foreach([
+    ['quantity','1.0000','1'],['quantity','44.0000','44'],['quantity','1.2345','1,2345'],
+    ['quantity','1000.0100','1.000,01'],['quantity',null,'—'],['quantity','0.0000','0'],
+    ['money','448.0000','448,00'],['money','14914.00000000','14.914,00'],
+    ['money','21661.49','21.661,49'],['money','0.0000','0,00'],
+    ['money','9.995','10,00'],['money','-0.005','-0,01'],['money',null,'—']
+] as [$method,$raw,$expected]){
+    if(\Brebo\Office\Calculation\OfficeCalcExternalDisplayNumber::$method($raw)!==$expected)
+        throw new RuntimeException('External Calc number display regression: '.$method);
+}
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcExternalTailView.php';
+$tailHtml=\Brebo\Office\Calculation\OfficeCalcExternalTailView::render([
+    ['itemtype'=>'32','volgnr'=>'0','loon'=>'4.48e2','materiaal'=>'__OFFICE_NULL_REVIEW__','totaal'=>'448.0000'],
+    ['itemtype'=>'1','volgnr'=>'1','percentage'=>'1e-1','subtotaal'=>'44.8'],
+    ['itemtype'=>'8','percentage'=>'0.02','bedrag'=>'492.80','subtotaal'=>'9.856'],
+    ['itemtype'=>'64','totaal'=>'502.656'],
+]);
+foreach(['Staartblad · originele bron','448,00','10%','2%','492,80','9,86','502,66','—'] as $required)
+    if(!str_contains($tailHtml,$required))throw new RuntimeException('Source tail display missing: '.$required);
+if(str_contains($tailHtml,'<form')||str_contains($tailHtml,'__OFFICE_NULL_REVIEW__'))throw new RuntimeException('Source tail must be read-only and hide null sentinel');
+foreach(['OfficeCalcExternalTailView::render','calc_labor_hourly_rate','hours_complete'] as $required)
+    if(!str_contains($externalView,$required))throw new RuntimeException('Source tail/hours view wiring missing: '.$required);
+if(!str_contains($source,'OfficeCalcProjectLaborTotal::byHeading'))throw new RuntimeException('Native heading hours wiring missing');
+foreach(['$money($summary[','$quantity($external[','$quantity($value)','$money($value)','$money(bcmul('] as $contract)
+    if(!str_contains($externalView,$contract))throw new RuntimeException('External Calc number display wiring missing: '.$contract);
 if(!str_contains($source,'colspan="21"')||!str_contains($source,'<th>Btw</th><th>Controle</th>'))throw new RuntimeException('Empty grid column count mismatch');
 foreach(['calc-inline-new','calc-inline-row','Verliesfactor %','name="material_loss_percent"'] as $inline)if(!str_contains($source,$inline))throw new RuntimeException('Inline entry missing: '.$inline);
 foreach(['calc-inline-material-picker','class="calc-element-select"','href="#calc-inline-new"','aria-current'] as $uiContract){
@@ -272,3 +319,38 @@ echo "OFFICE_CALC_DWELLING_PRICE_SUMMARY=PASS\n";
         throw new RuntimeException('Enabled empty recipe workspace must open and show next actions');
 })();
 echo "OFFICE_CALC_RECIPE_EMPTY_STATE=PASS\n";
+
+
+(function (): void {
+    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcHistoricalRecipeProposals.php';
+    $class = \Brebo\Office\Calculation\OfficeCalcHistoricalRecipeProposals::class;
+    $id = 'hist-calc-'.str_repeat('a',64);
+    $item = [
+        'schema'=>'historical_calc_recipe_proposal_v1','recipe_proposal_id'=>$id,'revision'=>1,
+        'name_proposed'=>'Fictieve gevelafwerking', 'discipline_proposed'=>'gevel_metselwerk', 'proposed_unit'=>'m2',
+        'review_status'=>'requires_human_review','approved'=>false,'executable'=>false,'canonical_import_allowed'=>false,
+        'lines'=>[],'source_refs'=>[['source_id'=>'private-fixture']],
+    ];
+    $raw = json_encode($item, JSON_THROW_ON_ERROR);
+    $proposals = $class::parse($raw."\n");
+    $instance = $proposals[$id]['instance'];
+    $batch = ['sha256'=>hash('sha256',$raw),'proposals'=>$proposals];
+    $request = ['proposal_id'=>$id,'batch_sha256'=>$batch['sha256'],'confirmed'=>'1'];
+    $lines = [['norm_source'=>'Gecontroleerde proefnorm']];
+    $origin = $class::verifyApplication($batch,$request,$instance,['unit'=>'m2'],$lines);
+    if ($origin['proposal_id'] !== $id || strlen($instance) !== 32 || isset($proposals[$id]['source_refs'])
+        || $class::forDraft(1,1,null) !== null) {
+        throw new RuntimeException('Historical proposal must have a stable identity and private origin.');
+    }
+    $reject = static function (callable $call): void {
+        try {$call();} catch (DomainException) {return;}
+        throw new RuntimeException('Unsafe historical recipe proposal was accepted.');
+    };
+    $reject(static fn()=>$class::parse($raw."\n".$raw));
+    $reject(static fn()=>$class::parse(json_encode(array_replace($item,['approved'=>true]),JSON_THROW_ON_ERROR)));
+    $reject(static fn()=>$class::verifyApplication(null,$request,$instance,['unit'=>'m2'],$lines));
+    $reject(static fn()=>$class::verifyApplication($batch,array_replace($request,['batch_sha256'=>str_repeat('0',64)]),$instance,['unit'=>'m2'],$lines));
+    $reject(static fn()=>$class::verifyApplication($batch,$request,$instance,['unit'=>'st'],$lines));
+    $reject(static fn()=>$class::verifyApplication($batch,$request,$instance,['unit'=>'m2'],[['norm_source'=>'']]));
+})();
+echo "OFFICE_CALC_HISTORICAL_RECIPE_PROPOSALS=PASS\n";

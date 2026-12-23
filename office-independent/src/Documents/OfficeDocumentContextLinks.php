@@ -16,6 +16,7 @@ final class OfficeDocumentContextLinks
     {
         $parameters = [
             'project' => 'project_id',
+            'opportunity' => 'opportunity_id',
             'building' => 'building_id',
             'organization' => 'organization_id',
             'contact' => 'contact_id',

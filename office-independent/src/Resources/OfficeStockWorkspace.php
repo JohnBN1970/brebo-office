@@ -15,6 +15,7 @@ require_once dirname(__DIR__).'/Approval/OfficeTestSiteAdministratorAccess.php';
 require_once dirname(__DIR__).'/Materials/OfficeMaterialAccess.php';
 require_once dirname(__DIR__).'/Materials/MaterialCatalogConnection.php';
 require_once dirname(__DIR__).'/WorkingBudget/StockLedgerService.php';
+require_once dirname(__DIR__).'/Project/OfficeNativeProjectAccess.php';
 
 /** Resources operations and site-administration configuration over one ledger.
  * No grants on construction, no HTTP DDL, no alternative article database.
@@ -46,6 +47,38 @@ final class OfficeStockWorkspace
         }
     }
 
+    public static function quarantineSchemaInstalled(PDO $db):bool
+    {
+        $path=dirname(__DIR__,2).'/schema/office-stock-quarantine.sql';
+        $expected=is_file($path)?hash_file('sha256',$path):false;
+        if(!is_string($expected))return false;
+        try{
+            $q=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
+            $q->execute(['stock-quarantine-20261223-v1']);$actual=$q->fetchColumn();
+            if(!is_string($actual)||!hash_equals($expected,$actual))return false;
+            $column=$db->prepare("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+                AND TABLE_NAME='office_stock_positions' AND COLUMN_NAME='quarantined_milli'");
+            $column->execute();
+            $event=$db->prepare("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+                AND TABLE_NAME='office_stock_events' AND COLUMN_NAME='event_type'");
+            $event->execute();$type=$event->fetchColumn();
+            $constraint=$db->prepare("SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+                WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='office_stock_positions'
+                  AND CONSTRAINT_NAME='chk_stock_quarantine_balance' AND CONSTRAINT_TYPE='CHECK'");
+            $constraint->execute();
+            return (int)$column->fetchColumn()===1&&is_string($type)
+                &&str_contains($type,'quarantine_return')&&str_contains($type,'quarantine_receipt_return')
+                &&str_contains($type,'quarantine_release')&&str_contains($type,'quarantine_dispose')
+                &&(int)$constraint->fetchColumn()===1;
+        }catch(Throwable){return false;}
+    }
+
+    public static function quarantineSchemaReady(PDO $db):bool
+    {
+        return getenv('OFFICE_TEST_STOCK_QUARANTINE_ENABLED')==='enabled'
+            &&self::quarantineSchemaInstalled($db);
+    }
+
     public static function allows(PDO $db,int $actor,string $permission):bool
     {
         if ($actor<1||!in_array($permission,['read','count'],true)) return false;
@@ -63,6 +96,11 @@ final class OfficeStockWorkspace
     public function canCount():bool
     {
         return self::allows($this->db,$this->actor,'read')&&self::allows($this->db,$this->actor,'count');
+    }
+
+    public function canManageQuarantine():bool
+    {
+        return $this->canCount()&&self::quarantineSchemaReady($this->db);
     }
 
     private function admin():void
@@ -144,6 +182,127 @@ final class OfficeStockWorkspace
             });
     }
 
+    /** Return intake is restricted to warehouse/count users and readable project sources. */
+    private function returnLedger():StockLedgerService
+    {
+        return new StockLedgerService($this->db,
+            fn(int $actor,?int $location,string $action):bool=>
+                $actor===$this->actor&&$this->canCount()
+                &&in_array($action,['return','quarantine_return'],true),
+            function(int $project,int $actor,string $action,int $line):bool {
+                if($actor!==$this->actor||!$this->canCount())return false;
+                return (new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db))->canRead($actor,$project);
+            },
+            static fn()=>null);
+    }
+
+    /** Active issued quantities that can still be returned, separated by source. */
+    public function returnCandidates():array
+    {
+        if(!$this->canCount())return [];
+        $rows=$this->query("SELECT x.source_type,x.position_id,x.project_id,x.baseline_line_id,x.receipt_id,x.returnable_milli,
+            p.article_code,p.specification,p.unit,l.code AS location_code
+            FROM (
+              SELECT 'ordinary' AS source_type,position_id,project_id,baseline_line_id,
+                     NULL AS receipt_id,issued_milli AS returnable_milli
+              FROM office_stock_reservations WHERE issued_milli>0
+              UNION ALL
+              SELECT 'receipt' AS source_type,position_id,project_id,baseline_line_id,
+                     receipt_id,issued_milli-returned_milli AS returnable_milli
+              FROM office_stock_receipt_allocations WHERE issued_milli>returned_milli
+            ) x
+            JOIN office_stock_positions p ON p.id=x.position_id
+            JOIN office_stock_locations l ON l.id=p.location_id
+            ORDER BY x.project_id,x.baseline_line_id,x.position_id,x.receipt_id LIMIT 201")->fetchAll(PDO::FETCH_ASSOC);
+        $access=new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db);
+        $result=[];
+        foreach($rows as $row){
+            $project=self::integer($row['project_id'],true);
+            if(!$access->canRead($this->actor,$project))continue;
+            foreach(['position_id','baseline_line_id','returnable_milli'] as $field)$row[$field]=self::integer($row[$field],true);
+            $row['project_id']=$project;
+            $row['receipt_id']=$row['receipt_id']===null?null:self::integer($row['receipt_id'],true);
+            $result[]=$row;
+            if(count($result)>=200)break;
+        }
+        return $result;
+    }
+
+    public function registerReturn(int $project,int $line,int $position,int $quantity,string $key,string $reason,
+        string $sourceType,?int $receipt,bool $reusable,string $evidenceRef):array
+    {
+        if(!$this->canCount())throw new DomainException('Geen magazijnrecht voor retourregistratie.');
+        if(!in_array($sourceType,['ordinary','receipt'],true)||($sourceType==='receipt'&&($receipt===null||$receipt<1))
+            ||($sourceType==='ordinary'&&$receipt!==null))throw new DomainException('Ongeldige retourbron.');
+        if(!(new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db))->canRead($this->actor,$project))
+            throw new DomainException('Geen projecttoegang voor deze retour.');
+        if(!$reusable&&!self::quarantineSchemaReady($this->db))
+            throw new DomainException('Beschadigde retouren blijven geblokkeerd totdat quarantaine is vrijgegeven.');
+        $evidenceRef=trim($evidenceRef);
+        if(!$reusable||$evidenceRef!=='')$evidenceRef=self::reason($evidenceRef);
+        $reason=self::reason($reason);
+        $ledger=$this->returnLedger();
+        return $sourceType==='receipt'
+            ?$ledger->returnReceipt($this->actor,$project,$line,$position,(int)$receipt,$quantity,$key,$reason,$reusable,$evidenceRef)
+            :$ledger->returnIssued($this->actor,$project,$line,$position,$quantity,$key,$reason,$reusable,$evidenceRef);
+    }
+
+    /** Separate server adapter: warehouse count permission plus active project read access. */
+    private function quarantineLedger():StockLedgerService
+    {
+        return new StockLedgerService($this->db,
+            fn(int $actor,?int $location,string $action):bool=>
+                $actor===$this->actor&&$this->canManageQuarantine()
+                &&in_array($action,['quarantine_release','quarantine_dispose'],true),
+            function(int $project,int $actor,string $action,int $line):bool {
+                if($actor!==$this->actor||!$this->canManageQuarantine())return false;
+                return (new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db))->canRead($actor,$project);
+            },
+            static fn()=>null);
+    }
+
+    /** Open quarantine is grouped by exact project line and optional source receipt. */
+    public function quarantineItems():array
+    {
+        if(!$this->canManageQuarantine())return [];
+        $receiptExpr="COALESCE(CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(e.result_json,'$.receipt_id')),'null') AS UNSIGNED),0)";
+        $quantityExpr="COALESCE(SUM(CASE WHEN e.event_type IN ('quarantine_return','quarantine_receipt_return')
+            THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(e.result_json,'$.quantity_milli')) AS UNSIGNED) ELSE 0 END),0)
+            - COALESCE(SUM(CASE WHEN e.event_type IN ('quarantine_release','quarantine_dispose')
+            THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(e.result_json,'$.quantity_milli')) AS UNSIGNED) ELSE 0 END),0)";
+        $rows=$this->query("SELECT e.position_id,e.project_id,e.baseline_line_id,$receiptExpr AS receipt_id,
+            $quantityExpr AS quantity_milli,p.article_code,p.specification,p.unit,l.code AS location_code
+            FROM office_stock_events e
+            JOIN office_stock_positions p ON p.id=e.position_id
+            JOIN office_stock_locations l ON l.id=p.location_id
+            WHERE e.event_type IN ('quarantine_return','quarantine_receipt_return','quarantine_release','quarantine_dispose')
+              AND e.project_id IS NOT NULL AND e.baseline_line_id IS NOT NULL
+            GROUP BY e.position_id,e.project_id,e.baseline_line_id,$receiptExpr,p.article_code,p.specification,p.unit,l.code
+            HAVING quantity_milli>0
+            ORDER BY e.project_id,e.baseline_line_id,e.position_id,$receiptExpr LIMIT 201")->fetchAll(PDO::FETCH_ASSOC);
+        $access=new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db);
+        $result=[];
+        foreach($rows as $row){
+            $project=self::integer($row['project_id'],true);
+            if(!$access->canRead($this->actor,$project))continue;
+            foreach(['position_id','baseline_line_id','quantity_milli'] as $field)$row[$field]=self::integer($row[$field],true);
+            $row['project_id']=$project;
+            $row['receipt_id']=(int)$row['receipt_id']>0?self::integer($row['receipt_id'],true):null;
+            $result[]=$row;
+            if(count($result)>=200)break;
+        }
+        return $result;
+    }
+
+    public function resolveQuarantine(int $project,int $line,int $position,int $quantity,string $key,string $reason,string $disposition,string $evidenceRef,?int $receipt=null):array
+    {
+        if(!$this->canManageQuarantine())throw new DomainException('Quarantainebeheer niet vrijgegeven voor deze magazijngebruiker.');
+        if(!(new \Brebo\Office\Project\OfficeNativeProjectAccess($this->db))->canRead($this->actor,$project))
+            throw new DomainException('Geen projecttoegang voor deze retour.');
+        return $this->quarantineLedger()->resolveQuarantine($this->actor,$project,$line,$position,$quantity,
+            $key,$reason,$disposition,$evidenceRef,$receipt);
+    }
+
     /** Active base articles with reviewed import evidence; no free-text article
      * creation, substitution from a supplier variant or inferred supplier mapping.
      * Exact catalogue code, description and base unit must match project identity.
@@ -202,12 +361,21 @@ final class OfficeStockWorkspace
     {
         $this->read($settings);
         if ($page<0||$page>10000) throw new DomainException('Ongeldige pagina.');
-        $sql='SELECT p.id,p.location_id,p.article_code,p.specification,p.unit,p.physical_milli,p.reserved_milli,p.revision,
+        $quarantineReady=self::quarantineSchemaInstalled($this->db);
+        $quarantineColumn=$quarantineReady?'p.quarantined_milli':'0 AS quarantined_milli';
+        $actualQuarantine=$quarantineReady?"COALESCE((SELECT
+            COALESCE(SUM(CASE WHEN e.event_type IN ('quarantine_return','quarantine_receipt_return')
+                THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(e.result_json,'$.quantity_milli')) AS UNSIGNED) ELSE 0 END),0)
+            - COALESCE(SUM(CASE WHEN e.event_type IN ('quarantine_release','quarantine_dispose')
+                THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(e.result_json,'$.quantity_milli')) AS UNSIGNED) ELSE 0 END),0)
+            FROM office_stock_events e WHERE e.position_id=p.id),0)":"0";
+        $sql="SELECT p.id,p.location_id,p.article_code,p.specification,p.unit,p.physical_milli,p.reserved_milli,$quarantineColumn AS quarantine_balance,p.revision,
             l.code AS location_code,l.name AS location_name,s.mode,s.min_milli,s.max_milli,s.revision AS policy_revision,
             COALESCE((SELECT SUM(r.held_milli) FROM office_stock_reservations r WHERE r.position_id=p.id),0)
-            +COALESCE((SELECT SUM(a.held_milli) FROM office_stock_receipt_allocations a WHERE a.position_id=p.id),0) AS actual_reserved
+            +COALESCE((SELECT SUM(a.held_milli) FROM office_stock_receipt_allocations a WHERE a.position_id=p.id),0) AS actual_reserved,
+            $actualQuarantine AS actual_quarantined
             FROM office_stock_positions p JOIN office_stock_locations l ON l.id=p.location_id
-            LEFT JOIN office_stock_policies s ON s.position_id=p.id WHERE l.active=1';
+            LEFT JOIN office_stock_policies s ON s.position_id=p.id WHERE l.active=1";
         $params=[];
         if ($position!==null) {$sql.=' AND p.id=?';$params[]=$position;}
         $search=mb_substr(trim($search),0,120);
@@ -215,11 +383,16 @@ final class OfficeStockWorkspace
         $rows=$this->query($sql.' ORDER BY p.article_code,l.code,p.id LIMIT 51 OFFSET '.($page*50),$params)->fetchAll(PDO::FETCH_ASSOC);
         $more=count($rows)>50;if($more)array_pop($rows);
         foreach($rows as &$r) {
-            foreach(['id','location_id','reserved_milli','revision','actual_reserved'] as $field) $r[$field]=self::integer($r[$field]);
+            foreach(['id','location_id','reserved_milli','quarantined_milli','revision','actual_reserved','actual_quarantined'] as $field) {
+                $source=$field==='quarantined_milli'?'quarantine_balance':$field;
+                $r[$field]=self::integer($r[$source]);
+            }
             foreach(['physical_milli','min_milli','max_milli','policy_revision'] as $field) $r[$field]=$r[$field]===null?null:self::integer($r[$field]);
-            $valid=$r['reserved_milli']===$r['actual_reserved']&&($r['physical_milli']===null?$r['reserved_milli']===0:$r['reserved_milli']<=$r['physical_milli']);
+            $valid=$r['reserved_milli']===$r['actual_reserved']&&$r['quarantined_milli']===$r['actual_quarantined']
+                &&($r['physical_milli']===null?($r['reserved_milli']+$r['quarantined_milli'])===0:
+                    ($r['reserved_milli']+$r['quarantined_milli'])<=$r['physical_milli']);
             $r['reconciled']=$valid;
-            $r['available_milli']=$valid&&$r['physical_milli']!==null?$r['physical_milli']-$r['reserved_milli']:null;
+            $r['available_milli']=$valid&&$r['physical_milli']!==null?$r['physical_milli']-$r['reserved_milli']-$r['quarantined_milli']:null;
             // Physical threshold only, not net purchase advice.
             $r['below_minimum']=$r['mode']==='min_max'&&$r['available_milli']!==null&&$r['min_milli']!==null&&$r['available_milli']<$r['min_milli'];
         }
@@ -238,6 +411,7 @@ final class OfficeStockWorkspace
             $event['physical_before']=$data['before']['physical_milli']??null;
             $event['physical_after']=$data['after']['physical_milli']??null;
             $event['reserved_after']=$data['after']['reserved_milli']??null;
+            $event['quarantined_after']=$data['after']['quarantined_milli']??null;
             if ($event['event_type']!=='count') $event['reason']='';
             unset($event['result_json']);
         }

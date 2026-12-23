@@ -32,7 +32,7 @@ final class OfficeDocumentAccessGate
         foreach ($contexts as $context) {
             $type = $context['context_type'] ?? '';
             $id = $context['context_id'] ?? '';
-            if (!in_array($type, ['building', 'project', 'organization', 'contact', 'brebo'], true) || !is_string($id) || $id === '') {
+            if (!in_array($type, ['building', 'project', 'opportunity', 'organization', 'contact', 'brebo'], true) || !is_string($id) || $id === '') {
                 throw new RuntimeException('document_access_denied');
             }
             // Require access to EVERY linked context to prevent cross-dossier leakage.

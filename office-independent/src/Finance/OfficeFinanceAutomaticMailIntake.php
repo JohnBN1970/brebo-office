@@ -5,6 +5,7 @@ namespace Brebo\Office\Finance;
 use PDO;
 require_once __DIR__.'/OfficeFinanceMailIntake.php';
 require_once __DIR__.'/OfficeFinanceExtractionQueue.php';
+require_once __DIR__.'/OfficeFinanceNativeSourceSchema.php';
 
 /** Conservative intake for one explicitly approved Office-test mailbox and accountable operator.
  * No inferred supplier/project, no new mailbox, no financial posting.
@@ -36,11 +37,11 @@ final class OfficeFinanceAutomaticMailIntake {
           AND EXISTS(SELECT 1 FROM office_mail_mailbox_access x WHERE x.mailbox_id=b.id AND x.operator_id=? AND x.can_read=1)");
         $q->execute([$this->mailbox,$this->actor]);
         if($q->fetchColumn()===false)throw new \DomainException('Zakelijke mailbox niet toegankelijk.');
-        // Fail closed on missing source-hash column or route schema.
-        $this->db->query('SELECT sha256 FROM office_finance_invoice_documents WHERE 1=0');
+        // A column alone is not protection: require proven registered originals and unique keys.
+        OfficeFinanceNativeSourceSchema::requireVerified($this->db);
         $this->rows(0);
     }
-    private function rows(int $after,?int $id=null):array {
+    private function rows(int $after,?int $id=null,?string $sourceHash=null):array {
         $sql="SELECT a.id,a.message_id,a.filename,m.subject,m.received_at,a.sha256
           FROM office_mail_attachments a JOIN office_mail_messages m ON m.id=a.message_id
           JOIN office_mail_mailboxes b ON b.id=m.mailbox_id JOIN office_mail_board_routes r ON r.message_id=m.id
@@ -51,6 +52,10 @@ final class OfficeFinanceAutomaticMailIntake {
           AND a.content_type='application/pdf' AND a.byte_size BETWEEN 1 AND 10485760
           AND NOT EXISTS(SELECT 1 FROM office_mail_attachments z WHERE z.message_id=m.id AND z.id<>a.id)";
         $args=[$this->mailbox,$this->actor,$this->from.' 00:00:00','Voorstel op basis van gecontroleerde Zoho-map'];
+        if ($sourceHash !== null) {
+            $sql .= ' AND a.sha256=?';
+            $args[] = $sourceHash;
+        }
         if($id===null){$sql.=' AND a.id>? ORDER BY a.id LIMIT '.self::SCAN_LIMIT;$args[]=$after;}
         else{$sql.=' AND a.id=? LIMIT 1';$args[]=$id;}
         $q=$this->db->prepare($sql);$q->execute($args);return $q->fetchAll(PDO::FETCH_ASSOC);
@@ -87,9 +92,13 @@ final class OfficeFinanceAutomaticMailIntake {
         try{if(!chmod($tmp,0600)||file_put_contents($tmp,(string)$cursor,LOCK_EX)===false||!rename($tmp,$path))throw new \RuntimeException('Cursoropslag mislukt.');}
         finally{if(is_file($tmp))unlink($tmp);}
     }
-    public function run(string $root):array {
+    public function run(string $root, ?string $sourceHash=null):array {
         $this->preflight();
         $key=hash('sha256',$this->actor.':'.$this->mailbox.':'.$this->from);
+        if ($sourceHash !== null) {
+            if (!preg_match('/^[a-f0-9]{64}$/D', $sourceHash)) throw new \InvalidArgumentException('Ongeldige PDF-bron.');
+            $key .= '-'.$sourceHash;
+        }
         $path=$root.'/.finance-auto-'.$key.'.cursor';$lockPath=$root.'/.finance-auto-'.$key.'.lock';
         if(is_link($lockPath)||file_exists($lockPath)&&!is_file($lockPath))throw new \RuntimeException('Ongeldig mailintakeslot.');
         $lock=fopen($lockPath,'c+b');if($lock===false)throw new \RuntimeException('Mailintakeslot niet beschikbaar.');
@@ -97,7 +106,7 @@ final class OfficeFinanceAutomaticMailIntake {
         try{
             if(!chmod($lockPath,0600))throw new \RuntimeException('Mailintakeslot niet beschikbaar.');
             if(!flock($lock,LOCK_EX|LOCK_NB)){$counts['busy']=1;return $counts;}
-            $after=self::cursor($path);$rows=$this->rows($after);$intake=new OfficeFinanceMailIntake($this->db);$attempts=0;
+            $after=self::cursor($path);$rows=$this->rows($after,null,$sourceHash);$intake=new OfficeFinanceMailIntake($this->db);$attempts=0;
             foreach($rows as $row){
                 if($attempts>=self::IMPORT_LIMIT)break;
                 $id=(int)$row['id'];$counts['scanned']++;

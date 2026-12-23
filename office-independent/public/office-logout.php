@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+require_once dirname(__DIR__) . '/src/Intake/OfficeProductionRuntime.php';
+\Brebo\Office\Intake\OfficeProductionRuntime::requireDispatchedHandler(__FILE__, $_SERVER);
+
+
 use Brebo\Office\Intake\OfficeMount;
 use Brebo\Office\Intake\WebsiteOfficeCrmSessionIssuer;
 

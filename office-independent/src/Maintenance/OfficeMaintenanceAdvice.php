@@ -12,6 +12,8 @@ require_once __DIR__.'/OfficeMaintenanceInput.php';
  */
 final class OfficeMaintenanceAdvice
 {
+    public const PRICE_KINDS = ['estimate'=>'Onderhoudsraming','cost'=>'Kostprijs','offer'=>'Offerteprijs','actual'=>'Werkelijk gerealiseerde kosten'];
+
     /** A deliberately small versioned contract, not an official norm or a second catalogue. */
     public static function rule(array $source): ?array
     {
@@ -33,27 +35,50 @@ final class OfficeMaintenanceAdvice
         if (($price===null)!==($priceYear===null)
             || ($price!==null&&(!is_int($price)||$price<=0||$price>OfficeMaintenanceInput::MAX_CENTS
                 ||!is_int($priceYear)||$priceYear<1900||$priceYear>2260))) throw new DomainException('Ongeldige bronraming of prijspeil.');
+        if (array_key_exists('price_kind',$r) && ($price===null || !is_string($r['price_kind']) || !array_key_exists($r['price_kind'],self::PRICE_KINDS))) {
+            throw new DomainException('Ongeldige herkomstsoort van de bronprijs.');
+        }
         $r['unit_cost_cents']=$price;$r['price_year']=$priceYear;
         return $r;
     }
 
-    /** The caller supplies only the server-validated selected source and current building dossier. */
-    public static function preview(array $dossier,array $source,string $edit,array $query,int $currentYear): array
+    public static function target(array $dossier,string $edit): array
     {
         if (!preg_match('/^(new-measure|new-measure-for-defect):([a-zA-Z0-9_-]{1,64})$/D',$edit,$m)) {
             throw new DomainException('Open een nieuwe maatregel vanuit de inspectiematrix.');
         }
-        $r=self::rule($source);
-        if ($r===null) return ['available'=>false,'message'=>'Deze bron bevat geen gestructureerde onderhoudsregel. Raadpleeg de tekst handmatig.'];
         $elements=array_column($dossier['elements'],null,'id');
         $defects=array_column($dossier['defects'],null,'id');
         $defect=$m[1]==='new-measure-for-defect'?($defects[$m[2]]??null):null;
         if ($m[1]==='new-measure-for-defect' && $defect===null) throw new DomainException('Gebrek niet gevonden.');
         $element=$elements[$defect['element_id']??$m[2]]??null;
         if ($element===null) throw new DomainException('Bouwdeel niet gevonden.');
-        if (($element['classification']??'')!==$r['classification']
-            || ($defect!==null&&(($defect['code']??'')===''||$defect['code']!==$r['defect_code']))
-            || ($defect===null&&$r['defect_code']!==null)) {
+        return [$element,$defect];
+    }
+
+    private static function matches(array $element,?array $defect,array $r): bool
+    {
+        return ($element['classification']??'')===$r['classification']
+            && ($defect===null ? $r['defect_code']===null
+                : (($defect['code']??'')!=='' && $defect['code']===$r['defect_code']));
+    }
+
+    /** Catalogue summaries never contain raw content or amounts. */
+    public static function suggestion(array $target,array $source): ?array
+    {
+        try { $rule=self::rule($source); }
+        catch (DomainException $e) { return null; }
+        if ($rule===null || !self::matches($target[0],$target[1],$rule)) return null;
+        return array_intersect_key($rule,array_flip(['description','material','kind','cycle_years','unit','price_year','price_kind']));
+    }
+
+    /** The caller supplies only the server-validated selected source and current building dossier. */
+    public static function preview(array $dossier,array $source,string $edit,array $query,int $currentYear): array
+    {
+        [$element,$defect]=self::target($dossier,$edit);
+        $r=self::rule($source);
+        if ($r===null) return ['available'=>false,'message'=>'Deze bron bevat geen gestructureerde onderhoudsregel. Raadpleeg de tekst handmatig.'];
+        if (!self::matches($element,$defect,$r)) {
             return ['available'=>false,'message'=>'Classificatie of gebrekcode komt niet overeen met de gekozen onderhoudsregel.'];
         }
         $result=['available'=>true,'calculated'=>false,'description'=>$r['description'],'material'=>$r['material'],
@@ -62,7 +87,7 @@ final class OfficeMaintenanceAdvice
             'element_name'=>$element['name'],'condition'=>($element['condition_verified']??false)?$element['condition_score']:null,
             'risk'=>$defect['risk']??null,'technical_latest'=>$defect['latest_year']??null,
             'reference_year'=>null,'reference_basis'=>'','recommended_year'=>null,'cycle_due'=>null,
-            'unit_cost_cents'=>null,'price_year'=>$r['price_year'],'warnings'=>[],
+            'unit_cost_cents'=>null,'price_year'=>$r['price_year'],'price_kind'=>$r['price_kind']??null,'warnings'=>[],
             'source'=>['id'=>$source['id'],'revision'=>$source['revision'],'sha256'=>$source['sha256'],'reference'=>$source['source']]];
         if (($query['advice_preview']??null)!=='1') return $result;
         if (($query['advice_material_confirm']??null)!=='1') throw new DomainException('Bevestig eerst materiaal en toepasselijkheid van de bron.');
@@ -92,8 +117,15 @@ final class OfficeMaintenanceAdvice
         } else $result['warnings'][]='Geen bekend onderhoudsjaar of technische uiterste termijn: geen planjaar afgeleid.';
         if ($r['cycle_years']>0&&$result['reference_year']===null) $result['warnings'][]='Onderhoudscyclus niet doorgerekend wegens ontbrekend referentiejaar.';
         if ($result['condition']===null) $result['warnings'][]='Conditie is niet bevestigd; geen normscore afgeleid.';
-        if ($r['unit_cost_cents']!==null&&$r['price_year']===$dossier['settings']['price_year']) $result['unit_cost_cents']=$r['unit_cost_cents'];
-        else $result['warnings'][]='Geen passende bronraming op het dossierprijspeil; bepaal de raming afzonderlijk.';
+        $priceKind=$r['price_kind']??null;
+        if ($priceKind!==null) $result['warnings'][]='Herkomstsoort bronprijs: '.self::PRICE_KINDS[$priceKind].'.';
+        if ($priceKind===null && $r['unit_cost_cents']!==null) {
+            $result['warnings'][]='Oude bronprijs heeft geen herkomstclassificatie en wordt daarom niet als onderhoudsraming overgenomen.';
+        } elseif ($priceKind!==null && $priceKind!=='estimate') {
+            $result['warnings'][]='Historische prijs is bewijsmateriaal, geen vrijgegeven onderhoudsraming. Bepaal de raming afzonderlijk.';
+        } elseif ($priceKind==='estimate' && $r['unit_cost_cents']!==null && $r['price_year']===$dossier['settings']['price_year']) {
+            $result['unit_cost_cents']=$r['unit_cost_cents'];
+        } else $result['warnings'][]='Geen passende bronraming op het dossierprijspeil; bepaal de raming afzonderlijk.';
         $result['warnings'][]='Hoeveelheid, btw, factoren en definitieve maatregel blijven te bevestigen in het bestaande formulier.';
         $result['calculated']=true;
         return $result;

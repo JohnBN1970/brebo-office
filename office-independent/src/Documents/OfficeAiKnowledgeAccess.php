@@ -16,7 +16,7 @@ final class OfficeAiKnowledgeAccess
             || getenv('OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED') !== 'enabled'
             || !preg_match('/^[1-9][0-9]*$/D', $actor)
             || (string)(int)$actor !== $actor
-            || !in_array($action, ['read','create','review','withdraw'], true)) {
+            || !in_array($action, ['read','create','review','withdraw','approve_own'], true)) {
             return false;
         }
         // Company-wide access requires an authoritative administration resolver.
@@ -27,10 +27,12 @@ final class OfficeAiKnowledgeAccess
         }
         $projects = new OfficeNativeProjectAccess($this->db);
         if (!$projects->canRead((int)$actor, (int)$scope)
-            || (in_array($action, ['create','withdraw'], true)
+            || (in_array($action, ['create','withdraw','approve_own'], true)
                 && !$projects->canManage((int)$actor, (int)$scope))) {
             return false;
         }
+        // Separate account grant. The browser role preview is never authoritative.
+        if ($action === 'approve_own' && !$this($actor,$type,$scope,'create')) return false;
         $q = $this->db->prepare("SELECT 1 FROM office_module_permissions p
             JOIN office_operator_accounts a ON a.id=p.operator_id
             WHERE p.operator_id=? AND p.module='ai_knowledge' AND p.permission=?

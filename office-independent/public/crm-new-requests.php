@@ -105,6 +105,14 @@ try {
                     $q=$db->prepare("SELECT id FROM office_crm_relations WHERE id=? AND status='active' FOR UPDATE");
                     $q->execute([$lead['relation_id']]);
                     if (!$q->fetchColumn()) throw new DomainException('Koppel eerst een actieve relatie.');
+                    if (getenv('OFFICE_TEST_FR201_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_TEST_FR201_WRITE_ENABLED')==='enabled' && getenv('OFFICE_TEST_FR201_READINESS_ENABLED')==='enabled') {
+                        require_once dirname(__DIR__).'/src/Process/OfficeLeadQualificationReview.php';
+                        require_once dirname(__DIR__).'/src/Process/OfficeFr201Repository.php';
+                        $review=(new \Brebo\Office\Process\OfficeFr201Repository($db))->load((int)$id)['data'];
+                        $relation=\Brebo\Office\Process\OfficeLeadQualificationReview::relation($db,(int)$id,true);
+                        $owner=$db->prepare('SELECT owner_operator_id FROM office_crm_leads WHERE id=?');$owner->execute([$id]);
+                        if ((string)$owner->fetchColumn()!==(string)$operator->operatorId || !\Brebo\Office\Process\OfficeLeadQualificationReview::validDecision($review,$relation,(int)$operator->operatorId,\Brebo\Office\Process\OfficeLeadQualificationReview::leadFingerprint($db,(int)$id))) throw new DomainException('Leg eerst een actueel menselijk kwalificatiebesluit vast.');
+                    }
                     $ids=[];
                     if (getenv('OFFICE_CRM_LEAD_BUILDINGS_SCHEMA_VERIFIED')==='enabled') {
                         $q=$db->prepare('SELECT building_id FROM office_crm_lead_buildings WHERE lead_id=? ORDER BY building_id FOR UPDATE');
@@ -125,6 +133,11 @@ try {
                     $dealId=(new \Brebo\Office\Crm\OfficeCrmOpportunityRepository($db))->create((int)$lead['relation_id'],(string)$lead['title']);
                     require_once dirname(__DIR__).'/src/Process/OfficeLeadQualification.php';
                     \Brebo\Office\Process\OfficeLeadQualification::seedDealCategories($db,(int)$id,$dealId,(string)$operator->operatorId);
+                    if (isset($review) && getenv('OFFICE_CRM_DEAL_INTAKE_SCHEMA_VERIFIED')==='enabled') {
+                        require_once dirname(__DIR__).'/src/Crm/OfficeCrmDealIntake.php';
+                        $facts=array_intersect_key($review,\Brebo\Office\Crm\OfficeCrmDealIntake::FIELDS);
+                        if ($facts!==[]) (new \Brebo\Office\Crm\OfficeCrmDealIntake($db))->save($dealId,(int)$operator->operatorId,0,$facts,'Overname gecontroleerde leadintake');
+                    }
                     $q=$db->prepare('UPDATE office_crm_opportunities SET description=? WHERE id=?');
                     $q->execute([$lead['description'],$dealId]);
                     if ($ids!==[]) {
@@ -230,9 +243,11 @@ try {
         if (($_POST['fr201_action'] ?? null) !== 'save_supplement'
             || !is_int($id) || !is_int($revision) || !is_string($reason)
             || !is_string($routeId) || !ctype_digit($routeId) || (string)$id !== $routeId
-            || !is_array($values) || count($values) > 40) {
+            || !is_array($values) || count($values) > 65
+            || !is_string($_POST['fr201_decision']??'')) {
             http_response_code(400); exit('Ongeldige formuliergegevens.');
         }
+        if (!$operator->canEditCrm || getenv('OFFICE_CRM_LEADS_WRITE_ENABLED')!=='enabled') {http_response_code(403);exit('Geen CRM-schrijfrecht.');}
         // A lead supplement is editable only for its assigned owner while the
         // lead remains active and has not been converted to a deal.
         $exists = $db->prepare("SELECT owner_operator_id FROM office_crm_leads WHERE id=? AND status='active' AND converted_opportunity_id IS NULL");
@@ -245,7 +260,7 @@ try {
         require_once dirname(__DIR__).'/src/Process/OfficeFr201Repository.php';
         try {
             (new \Brebo\Office\Process\OfficeFr201Repository($db))->save(
-                (int)$id, (string)$operator->operatorId, (int)$revision, $values, $reason
+                (int)$id, (string)$operator->operatorId, (int)$revision, $values, $reason, $_POST['fr201_decision']??''
             );
         } catch (\InvalidArgumentException $e) {
             http_response_code(400); exit('Ongeldige aanvulling of wijzigingsreden.');
@@ -340,12 +355,12 @@ $h = static fn(mixed $value): string => htmlspecialchars((string)($value ?? ''),
 header('Content-Type: text/html; charset=utf-8');
 $leadDetail=isset($item);
 $leadDocumentsRequested=$leadDetail && $base==='/office-test' && ($_GET['tab']??null)==='documenten';
-$leadDocumentsCss='';
-if ($leadDocumentsRequested) {
+$leadSourceCss='';
+if ($leadDetail && $base==='/office-test') {
     require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingLayout.php';
-    $leadDocumentsCss='<link rel="stylesheet" href="'.$h($base.\Brebo\Office\Marketing\OfficeMarketingLayout::assetPath('office-marketing.css')).'">';
+    $leadSourceCss='<link rel="stylesheet" href="'.$h($base.\Brebo\Office\Marketing\OfficeMarketingLayout::assetPath('office-marketing.css')).'">';
 }
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aanvragen · BREBO Office</title>'.($leadDetail?'<link rel="stylesheet" href="'.$h($base).'/assets/office-forms.css">':'<link rel="stylesheet" href="'.$h($base).'/crm/aanvragen/stijl.css"><link rel="stylesheet" href="'.$h($base).'/crm/board.css">').$leadDocumentsCss.'</head><body'.($leadDetail?' class="office-lead-detail"':'').'><main>'.($leadDetail?'<header class="office-dossier-head"><a href="'.$h($base).'/crm/aanvragen">← Leads</a>':'').'<p><a href="'.$h($base).'/crm/verkoopkansen">Deals</a> · <a href="'.$h($base).'/crm/relaties">Relaties</a></p>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aanvragen · BREBO Office</title>'.($leadDetail?'<link rel="stylesheet" href="'.$h($base).'/assets/office-forms.css">':'<link rel="stylesheet" href="'.$h($base).'/crm/aanvragen/stijl.css"><link rel="stylesheet" href="'.$h($base).'/crm/board.css">').$leadSourceCss.'</head><body'.($leadDetail?' class="office-lead-detail"':'').'><main>'.($leadDetail?'<header class="office-dossier-head"><a href="'.$h($base).'/crm/aanvragen">← Leads</a>':'').'<p><a href="'.$h($base).'/crm/verkoopkansen">Deals</a> · <a href="'.$h($base).'/crm/relaties">Relaties</a></p>';
 if (\Brebo\Office\Marketing\OfficeMarketingAvailability::enabled()) {
     $marketingFilters = [];
     if (isset($item)) {
@@ -380,8 +395,20 @@ if (isset($item)) {
         $statusAction=$item['status']==='active'?'archive':'restore';
         echo '<p><a href="'.$h($base).'/crm/aanvragen/status?id='.(int)$item['id'].'&amp;action='.$statusAction.'">'.($statusAction==='archive'?'Archiveren':'Herstellen').'</a></p>';
     }
+    $qualificationReady=true;
+    if ($base==='/office-test' && getenv('OFFICE_TEST_FR201_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_TEST_FR201_WRITE_ENABLED')==='enabled' && getenv('OFFICE_TEST_FR201_READINESS_ENABLED')==='enabled') {
+        $qualificationReady=false;
+        if ($operator->canEditCrm && (string)$item['owner_operator_id']===(string)$operator->operatorId && $item['status']==='active') {
+            try {
+                require_once dirname(__DIR__).'/src/Process/OfficeLeadQualificationReview.php';
+                require_once dirname(__DIR__).'/src/Process/OfficeFr201Repository.php';
+                $qualificationReady=\Brebo\Office\Process\OfficeLeadQualificationReview::validDecision((new \Brebo\Office\Process\OfficeFr201Repository($db))->load((int)$item['id'])['data'],\Brebo\Office\Process\OfficeLeadQualificationReview::relation($db,(int)$item['id']),(int)$operator->operatorId,\Brebo\Office\Process\OfficeLeadQualificationReview::leadFingerprint($db,(int)$item['id']));
+            } catch (Throwable $e) { $qualificationReady=false; }
+        }
+    }
     if ($item['converted_opportunity_id']) echo '<p>Omgezet naar <a href="'.$h($base).'/crm/verkoopkansen/fase?id='.(int)$item['converted_opportunity_id'].'">deal #'.(int)$item['converted_opportunity_id'].'</a></p>';
-    elseif ($item['stage']==='qualified' && $item['status']==='active' && !empty($item['relation_name'])) echo '<form method="post" action="'.$h($base).'/crm/aanvragen/detail?id='.(int)$item['id'].'"><input type="hidden" name="csrf_token" value="'.$h($_SESSION['crm_lead_board_csrf']).'"><input type="hidden" name="lead_id" value="'.(int)$item['id'].'"><button type="submit" name="lead_action" value="convert">Omzetten naar Deal</button></form>';
+    elseif ($item['stage']==='qualified' && $item['status']==='active' && !empty($item['relation_name']) && $qualificationReady) echo '<form method="post" action="'.$h($base).'/crm/aanvragen/detail?id='.(int)$item['id'].'"><input type="hidden" name="csrf_token" value="'.$h($_SESSION['crm_lead_board_csrf']).'"><input type="hidden" name="lead_id" value="'.(int)$item['id'].'"><button type="submit" name="lead_action" value="convert">Omzetten naar Deal</button></form>';
+    elseif ($item['stage']==='qualified' && !$qualificationReady) echo '<p><a href="'.$h($base).'/crm/aanvragen/detail?id='.(int)$item['id'].'&amp;tab=kwalificatie">Leg eerst het actuele kwalificatiebesluit vast</a></p>';
     elseif ($item['stage']==='qualified') echo '<p>Koppel eerst een bestaande CRM-relatie voordat deze lead naar een deal kan.</p>';
     echo '</div>';
     $leadPanels=[];
@@ -483,18 +510,27 @@ if (isset($item)) {
             require_once dirname(__DIR__).'/src/Process/OfficeFr201Repository.php';
             require_once dirname(__DIR__).'/src/Process/OfficeFr201FormView.php';
             $fr201 = (new \Brebo\Office\Process\OfficeFr201Repository($db))->load((int)$item['id']);
-            $fr201CanEdit = getenv('OFFICE_TEST_FR201_WRITE_ENABLED') === 'enabled'
+            $fr201CanEdit = $operator->canEditCrm && getenv('OFFICE_CRM_LEADS_WRITE_ENABLED')==='enabled' && getenv('OFFICE_TEST_FR201_WRITE_ENABLED') === 'enabled'
                 && getenv('OFFICE_TEST_FR201_READINESS_ENABLED') === 'enabled'
                 && $item['status'] === 'active' && !$item['converted_opportunity_id']
                 && is_scalar($item['owner_operator_id']) && (string)$item['owner_operator_id'] !== ''
                 && hash_equals((string)$item['owner_operator_id'], (string)$operator->operatorId);
+            require_once dirname(__DIR__).'/src/Process/OfficeLeadQualificationReview.php';
+            $context=[];
+            if (($_GET['tab']??null)==='kwalificatie') {
+                $context=['lead'=>$item,'relation'=>\Brebo\Office\Process\OfficeLeadQualificationReview::relation($db,(int)$item['id'])];
+                try {$context['estimate']=\Brebo\Office\Process\OfficeLeadQualificationReview::estimate($db,$fr201['data'],(int)$operator->operatorId);}
+                catch (Throwable $e) {$context['estimate']=['count'=>0,'reason'=>'Historische bronnen tijdelijk niet beschikbaar.'];}
+                $q=$db->prepare('SELECT revision,actor_operator_id,reason,data_json FROM office_crm_lead_fr201_events WHERE lead_id=? ORDER BY revision DESC LIMIT 20');
+                $q->execute([(int)$item['id']]);$context['history']=$q->fetchAll(PDO::FETCH_ASSOC);
+            }
             echo \Brebo\Office\Process\OfficeFr201FormView::render(
                 (int)$item['id'], $fr201['data'], $fr201['revision'],
                 $base.'/crm/aanvragen/detail?id='.(int)$item['id'].'&tab=kwalificatie',
-                (string)$_SESSION['crm_lead_board_csrf'], $fr201CanEdit
+                (string)$_SESSION['crm_lead_board_csrf'], $fr201CanEdit, $context
             );
         } catch (Throwable $ignored) {
-            // Fail closed when optional schema or view is unavailable.
+            echo '<p>Kwalificatie tijdelijk niet beschikbaar.</p>';
         }
     }
     $leadPanels['kwalificatie']=ob_get_clean();
@@ -530,7 +566,7 @@ if (isset($item)) {
     }
     $leadPanels['communicatie']=ob_get_clean();
     // The document tab is available in every native test lead, even when
-    // no verified 12Build association exists. Only the selected tab reads source data.
+    // no verified 12Build association exists. It reads documents only when selected.
     if ($base==='/office-test') {
         $leadPanels['documenten']='<section class="office-dossier-panel"><h2>Documenten</h2></section>';
         if ($leadDocumentsRequested) {
@@ -547,6 +583,16 @@ if (isset($item)) {
     $leadTabs=array_filter($leadTabs,static fn(string $label,string $key):bool=>trim($leadPanels[$key]??'')!=='',ARRAY_FILTER_USE_BOTH);
     $requestedTab=$_GET['tab']??'overzicht';
     $leadTab=is_string($requestedTab)&&isset($leadTabs[$requestedTab])?$requestedTab:'overzicht';
+    if ($base==='/office-test' && $leadTab==='overzicht') {
+        require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingAccess.php';
+        require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingTwelveBuildSyncProjection.php';
+        require_once dirname(__DIR__).'/src/Marketing/OfficeMarketingTwelveBuildDetails.php';
+        require_once dirname(__DIR__).'/src/Crm/OfficeCrmLeadSourceDocuments.php';
+        $sourceContext=new \Brebo\Office\Crm\OfficeCrmLeadSourceDocuments($db);
+        $leadPanels['overzicht'].=\Brebo\Office\Crm\OfficeCrmLeadSourceDocuments::renderOverview(
+            $sourceContext->snapshot((int)$item['id'],(string)$operator->operatorId),
+            strcasecmp((string)$item['source_detail'],'12Build')===0);
+    }
     echo '<nav class="tabs office-dossier-tabs" aria-label="Leadwerkruimte">';
     foreach ($leadTabs as $key=>$label) echo '<a href="'.$h($base.'/crm/aanvragen/detail?id='.(int)$item['id'].'&tab='.$key).'"'.($key===$leadTab?' aria-current="page" class="active"':'').'>'.$h($label).'</a>';
     echo '</nav></header><div class="office-dossier-workspace">'.$leadPanels[$leadTab].'</div>';
@@ -610,3 +656,4 @@ if (isset($item)) {
 }
 if (isset($item) || $resultScope !== 'alle') echo '<p id="crm-board-feedback" role="status" aria-live="polite"></p><script src="'.$h($base).'/crm/aanvragen/board.js" defer></script>';
 echo '</main></body></html>';
+

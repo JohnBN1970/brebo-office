@@ -7,9 +7,22 @@ require_once __DIR__.'/OfficeCrmProjectHandoff.php';
 
 final class OfficeCrmOpportunityRepository {
     public function __construct(private PDO $db) {}
-    public function listForViews(): array {
-        $stmt=$this->db->query("SELECT o.id,o.relation_id,o.title AS name,o.stage,o.next_action,DATE(o.next_action_at) AS due_date,r.display_name AS relation_name FROM office_crm_opportunities o JOIN office_crm_relations r ON r.id=o.relation_id WHERE (o.status='open' OR (o.status IN ('closed','won') AND o.stage IN ('won','lost'))) ORDER BY o.next_action_at IS NULL,o.next_action_at,o.id LIMIT 500");
+    private const OPEN_FILTER = "o.status='open' AND o.stage IN ('prospect','opportunity','proposal','negotiation','onhold')";
+    public function countOpen(): int {
+        $raw=$this->db->query("SELECT COUNT(*) FROM office_crm_opportunities o JOIN office_crm_relations r ON r.id=o.relation_id WHERE ".self::OPEN_FILTER)->fetchColumn();
+        if ((!is_int($raw)&&!is_string($raw))||!ctype_digit((string)$raw)||(float)$raw>PHP_INT_MAX) throw new \RuntimeException('Deal count unavailable');
+        return (int)$raw;
+    }
+    public function listForViews(bool $openOnly=false,?int $actorId=null): array {
+        $filter=$openOnly?self::OPEN_FILTER:"(o.status='open' OR (o.status IN ('closed','won') AND o.stage IN ('won','lost')))";
+        $stmt=$this->db->query("SELECT o.id,o.relation_id,o.title AS name,o.stage,o.next_action,DATE(o.next_action_at) AS due_date,r.display_name AS relation_name FROM office_crm_opportunities o JOIN office_crm_relations r ON r.id=o.relation_id WHERE ".$filter." ORDER BY o.next_action_at IS NULL,o.next_action_at,o.id LIMIT 500");
         $items=$stmt->fetchAll(PDO::FETCH_ASSOC);
+        // Derive Intake/Calculatie/Offerte from actual artifacts. Manual terminal states remain explicit.
+        if (getenv('OFFICE_CALC_CRM_SCHEMA_VERIFIED')==='enabled'
+            && getenv('OFFICE_QUOTATIONS_SCHEMA_VERIFIED')==='enabled') {
+            require_once __DIR__.'/OfficeCrmOpportunityProgress.php';
+            $items=OfficeCrmOpportunityProgress::enrich($this->db,$items,(int)($actorId??0));
+        }
         // Resolve only persisted project links, from either accepted transfer path.
         $handoff = new OfficeCrmProjectHandoff($this->db);
         foreach ($items as &$item) {
@@ -31,8 +44,20 @@ final class OfficeCrmOpportunityRepository {
         $stmt->execute([$relationId,$contactId,$title]);
         return (int)$this->db->lastInsertId();
     }
-    public function transition(int $id,string $from,string $to,?int $actorId=null,?array $evaluation=null): bool {
-        if ($id<1 || !OfficeCrmFunnel::canTransition($from,$to)) return false;
+    public function transition(int $id,string $from,string $to,?int $actorId=null,?array $evaluation=null,?string $effectiveFrom=null,?int $manualRevision=null,?callable $contractWrite=null): bool {
+        $decisionFrom=$effectiveFrom??$from;
+        $manual=$manualRevision!==null;
+        if ($contractWrite!==null && (!$manual || $to!=='won')) return false;
+        if ($manual) {
+            require_once __DIR__.'/OfficeDealContract.php';
+            if (!OfficeDealContract::enabled() || !$actorId || $manualRevision<1 || $id<1
+                || !in_array($from,OfficeDealContract::PHASES,true)
+                || !in_array($to,OfficeDealContract::PHASES,true)
+                || ($to===$decisionFrom && $contractWrite===null)) return false;
+        } elseif ($id<1 || !OfficeCrmFunnel::canTransition($decisionFrom,$to)) return false;
+        if (($from==='onhold'||$to==='onhold') && getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')!=='enabled') {
+            throw new \DomainException('On hold vereist vastgelegde hervatfase; fasehistorie is niet vrijgegeven.');
+        }
         $recordAward=$to==='won' && getenv('OFFICE_CRM_AWARD_HISTORY_SCHEMA_VERIFIED')==='enabled';
          $recordHistory=getenv('OFFICE_CRM_DEAL_STAGE_HISTORY_SCHEMA_VERIFIED')==='enabled';
         $recordLoss=$to==='lost' && getenv('OFFICE_CRM_DEAL_EVALUATION_SCHEMA_VERIFIED')==='enabled';
@@ -54,14 +79,24 @@ final class OfficeCrmOpportunityRepository {
                 $actor->execute([$actorId]);
                 if (!$actor->fetchColumn()) throw new \DomainException('CRM write permission required');
             }
-            $stmt=$this->db->prepare("UPDATE office_crm_opportunities SET stage=?,status=?,revision=revision+1 WHERE id=? AND stage=? AND status='open'");
-            $stmt->execute([$to,in_array($to,['won','lost'],true)?'closed':'open',$id,$from]);
+            $where=$manual ? "revision=? AND ".(in_array($from,['won','lost'],true)?"status IN ('closed',?)":"status='open'") : "status='open'";
+            $args=[$to,in_array($to,['won','lost'],true)?'closed':'open',$id,$from];
+            if($manual){
+                $args[]=$manualRevision;
+                if(in_array($from,['won','lost'],true))$args[]=$from;
+            }
+            $stmt=$this->db->prepare("UPDATE office_crm_opportunities SET stage=?,status=?,revision=revision+1 WHERE id=? AND stage=? AND ".$where);
+            $stmt->execute($args);
             $ok=$stmt->rowCount()===1;
             if ($transactional) {
                 if ($ok) {
-                    if ($recordHistory) {
+                    if ($contractWrite!==null) $contractWrite();
+                    if ($manual && $decisionFrom!==$to) {
+                        (new OfficeDealMutationHistory($this->db))->record($id,$actorId,$manualRevision+1,['manual_phase'=>$decisionFrom],['manual_phase'=>$to],'manual');
+                    }
+                    if ($recordHistory && $decisionFrom!==$to) {
                         $event=$this->db->prepare('INSERT INTO office_crm_opportunity_stage_events (opportunity_id,actor_operator_id,old_stage,new_stage) VALUES (?,?,?,?)');
-                        $event->execute([$id,$actorId,$from,$to]);
+                        $event->execute([$id,$actorId,$decisionFrom,$to]);
                     }
                     if ($recordAward) {
                     require_once __DIR__.'/OfficeCrmAwardRecorder.php';
@@ -72,7 +107,7 @@ final class OfficeCrmOpportunityRepository {
                         $event->execute([$evaluation['primary'],json_encode(array_values(array_unique($evaluation['reasons'])),JSON_THROW_ON_ERROR),trim($evaluation['explanation']),$actorId,$id]);
                         if ($event->rowCount()!==1) throw new \RuntimeException('Evaluation not recorded.');
                     }
-                    if ($recordAwardEvaluation) {
+                    if ($recordAwardEvaluation && $decisionFrom!==$to) {
                         // Until offer release and change completeness are proven, never infer direct award.
                         $event=$this->db->prepare("INSERT INTO office_crm_deal_evaluations (opportunity_id,outcome,primary_reason,reasons_json,explanation,currency,data_version,recorded_by) SELECT id,'won','unknown',?,'',currency,revision,? FROM office_crm_opportunities WHERE id=? AND stage='won'");
                         $event->execute([json_encode(['unknown'],JSON_THROW_ON_ERROR),$actorId,$id]);

@@ -5,6 +5,21 @@ on:
   push:
     branches: [develop, 'feature/**', 'fix/**']
   workflow_dispatch:
+    inputs:
+      deploy_accounting_acceptance:
+        description: "Deploy the isolated read-only Moneybird acceptance worker"
+        required: false
+        default: false
+        type: boolean
+      deploy_moneybird_roundtrip_acceptance:
+        description: "Publish the separate Moneybird round-trip acceptance Worker CLOSED (no provider credentials or intake)"
+        required: false
+        default: false
+        type: boolean
+      configure_cc_2752_01:
+        description: "With isolated round-trip publication, open the CC-2752-01 source for one hour"
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -80,6 +95,10 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: integration-api/package-lock.json
+      - name: Verify disabled legacy production deployment guard
+        run: python3 scripts/ci/test_production_release_quarantine.py
+      - name: Verify offline immutable release plan and independent approval guards
+        run: python3 scripts/ci/test_companycontrol_release_policy.py
       - name: Verify Hostinger deployment shell syntax
         run: bash -n scripts/deployment/deploy_office_test.sh
       - name: Verify VPS deployment shell syntax
@@ -94,6 +113,49 @@ jobs:
           bash scripts/deployment/check_office_test_governance_readiness.sh --self-test
       - name: Verify Office-test migration statement parameter contracts
         run: python3 scripts/ci/test_office_test_migration_contract.py
+      - name: Verify isolated production runtime contract (no live access)
+        run: php office-independent/tests/OfficeProductionRuntimeContractTest.php
+      - name: Verify production password recovery in isolated fixture
+        run: |
+          set -euo pipefail
+          CONTAINER=brebo-recovery-ci
+          docker run -d --name "$CONTAINER" \
+            -p 127.0.0.1:13317:3306 \
+            -e MARIADB_ROOT_PASSWORD=fixture_root_only \
+            -e MARIADB_DATABASE=brebo_office_prod \
+            -e MARIADB_USER=recovery_test \
+            -e MARIADB_PASSWORD=recovery_fixture_only \
+            public.ecr.aws/docker/library/mariadb@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
+          trap 'docker rm -f "$CONTAINER" >/dev/null 2>&1 || true' EXIT
+          READY=0
+          for i in $(seq 1 90); do
+            if docker exec "$CONTAINER" mariadb -h127.0.0.1 -urecovery_test -precovery_fixture_only brebo_office_prod -e "SELECT 1" >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          test "$READY" = 1
+          docker exec -i "$CONTAINER" mariadb -h127.0.0.1 -urecovery_test -precovery_fixture_only brebo_office_prod <<'SQL'
+          CREATE TABLE office_operator_accounts (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            display_name VARCHAR(200) NOT NULL,
+            username VARCHAR(190) UNIQUE,
+            password_hash VARCHAR(255),
+            active TINYINT NOT NULL DEFAULT 1,
+            can_edit_crm TINYINT NOT NULL DEFAULT 0
+          ) ENGINE=InnoDB;
+          CREATE TABLE office_operator_sessions (
+            token_hash CHAR(64) PRIMARY KEY,
+            operator_id BIGINT UNSIGNED NOT NULL,
+            expires_at DATETIME NOT NULL,
+            revoked_at DATETIME DEFAULT NULL
+          ) ENGINE=InnoDB;
+          SQL
+          for FILE in office-independent/database/office_production_password_reset.sql office-independent/database/office_production_recovery_addresses.sql; do
+            docker exec -i "$CONTAINER" mariadb -h127.0.0.1 -urecovery_test -precovery_fixture_only brebo_office_prod < "$FILE"
+          done
+          php office-independent/tests/OfficeProductionPasswordResetTest.php
       - name: Verify approved OnSite hours against disposable MariaDB
         env:
           OFFICE_TEST_DB_DSN: mysql:host=127.0.0.1;port=3306;dbname=brebo_report_studio_ci_actions;charset=utf8mb4
@@ -152,6 +214,7 @@ jobs:
           php office-independent/tests/OfficeMarketingWorkspaceViewTest.php
           php office-independent/tests/OfficeMarketingAuthenticatedHttpTest.php
           php office-independent/tests/OfficeMarketingCrmHttpTest.php
+          php office-independent/tests/OfficeLeadQualificationReviewTest.php
           php office-independent/tests/OfficeMarketingContentDraftTest.php
           php office-independent/tests/OfficeMarketingContentPromptTest.php
           php office-independent/tests/OfficeMarketingContentPreviewTest.php
@@ -395,6 +458,14 @@ jobs:
           php office-independent/tests/OfficeBuildingRecipeProposalTest.php
           php office-independent/tests/OfficeDealBuildingRecipeContextTest.php
           php office-independent/tests/OfficeDealBuildingRealElementsTest.php
+      - name: Verify spatial concept revisions on disposable MariaDB
+        env:
+          OFFICE_BUILDING_MODEL_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_building_model_ci;charset=utf8mb4
+          OFFICE_BUILDING_MODEL_CI_USER: root
+          OFFICE_BUILDING_MODEL_CI_PASSWORD: report_ci_root
+        run: |
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_BUILDING_MODEL_CI_USER"), getenv("OFFICE_BUILDING_MODEL_CI_PASSWORD")); $db->exec("CREATE DATABASE office_building_model_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeBuildingModelMariaDbTest.php
       - name: Validate calculation arithmetic contracts
         run: |
           set -euo pipefail
@@ -423,6 +494,8 @@ jobs:
           php -l office-independent/public/office-calc-crm-collaboration-panels.php
           php -l office-independent/public/office-calc-crm-material-panel.php
           php office-independent/tests/OfficeCalcGridLayoutContractTest.php
+          php office-independent/tests/OfficeCalcSheetCuttingPlanTest.php
+          php office-independent/tests/OfficeCalcProfileCuttingPlanTest.php
           php office-independent/tests/OfficeCalcUnifiedRouterContractTest.php
           php office-independent/tests/OfficeCalcDraftCollaborationTest.php
           php -l office-independent/src/Calculation/OfficeCalcDraftPriceSourceSchema.php
@@ -432,8 +505,12 @@ jobs:
           php -d zend.assertions=1 -d assert.exception=1 office-independent/tests/OfficeProjectPagesV3Test.php
           php office-independent/tests/test_project_portfolio_gantt.php
           php office-independent/tests/test_project_planning_writer.php
+          php office-independent/tests/test_project_planning_source_progress.php
+          python3 scripts/ci/test_project_planning_events_migration_contract.py
       - name: Validate project WBS and RBS projections
         run: php office-independent/tests/OfficeProjectBreakdownTest.php
+      - name: Guard v25 planboard import boundaries
+        run: python3 scripts/ci/test_planboard_v25_import_contract.py
       - name: Verify native project mail context and direct message authorization
         run: |
           php office-independent/tests/office_mail_context_access_smoke.php
@@ -554,6 +631,8 @@ jobs:
           find packages/brebo-finance-core -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l
           php office-independent/tests/OfficeFinanceIntegrationRegressionTest.php
           php office-independent/tests/OfficeFinanceSessionIntegrationTest.php
+          php office-independent/tests/OfficeFinancePrivateStorageRootTest.php
+          php office-independent/tests/OfficeInvoiceLabelledExtractionTest.php
           php office-independent/tests/OfficeFinanceProjectAccessTest.php
           for test in OfficeFinanceBankViewTest OfficeFinanceCenterTest OfficeFinanceCostReadinessTest OfficeFinanceDashboardTest OfficeFinanceOverviewTest OfficeFinanceSalesOverviewTest OfficeSalesBillingTest OfficeSalesPdfTest OfficeSalesServiceTest OfficeNavigationV2Test OfficeFinanceNavigationAccessTest OfficeProjectContractServiceTest OfficeProjectFinanceControlsTest; do
             php "office-independent/tests/$test.php"
@@ -618,6 +697,14 @@ jobs:
           php office-independent/tests/OfficeTestProjectRoleSchemaMigrationContractTest.php
           php office-independent/tests/OfficeCrmDirectVpsPreflightContractTest.php
           php -l office-independent/src/Crm/OfficeCrmDirectProjectAcceptance.php
+      - name: Verify Kickstart status writes against native project schema on isolated MariaDB
+        env:
+          OFFICE_KICKSTART_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_kickstart_ci;charset=utf8mb4
+          OFFICE_KICKSTART_CI_USER: root
+          OFFICE_KICKSTART_CI_PASSWORD: report_ci_root
+        run: |
+          php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306", getenv("OFFICE_KICKSTART_CI_USER"), getenv("OFFICE_KICKSTART_CI_PASSWORD")); $db->exec("CREATE DATABASE office_kickstart_ci CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");'
+          php office-independent/tests/OfficeProjectKickstartNativeStatusMariaDbTest.php
       - name: Verify native planning Take-off release wiring
         run: |
           php office-independent/tests/test_project_planning_takeoff_gate.php
@@ -647,8 +734,10 @@ jobs:
           npm ci
           npm run typecheck
           npm run test
+          npm run test:accounting-acceptance-probe
           npx vitest run --config vitest.marketing.config.ts
           npm run deploy:dry-run
+          npm run deploy:acceptance:dry-run
 
   workspace_browser:
     name: Office-test workspace browser regression
@@ -679,6 +768,11 @@ jobs:
     needs: [core, integration_api, workspace_browser]
     if: always()
     steps:
+      - name: Reject conflicting isolated Worker publication requests
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_accounting_acceptance == true && inputs.deploy_moneybird_roundtrip_acceptance == true
+        run: |
+          echo '::error::Select exactly one isolated Worker publication option.'
+          exit 1
       - name: Require every regression group to succeed
         env:
           CORE: ${{ needs.core.result }}
@@ -694,7 +788,7 @@ jobs:
     name: Office-test deployment and acceptance
     environment: office-test
     needs: validate
-    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
+    if: github.ref == 'refs/heads/develop' && github.event_name != 'pull_request' && !(github.event_name == 'workflow_dispatch' && (inputs.deploy_accounting_acceptance == true || inputs.deploy_moneybird_roundtrip_acceptance == true)) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -808,7 +902,7 @@ jobs:
   vps_deploy:
     name: Office-test VPS release
     needs: validate
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && (inputs.deploy_accounting_acceptance == true || inputs.deploy_moneybird_roundtrip_acceptance == true)) && vars.VPS_OFFICE_TEST_DEPLOY_ENABLED == 'true'
     environment: office-test-vps
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -867,3 +961,170 @@ jobs:
           echo GOVERNANCE_READONLY_DIAGNOSTICS_START
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/office_test_vps -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" \
             'bash -se' < scripts/deployment/check_office_test_governance_readiness.sh
+  accounting_acceptance:
+    name: Deploy isolated Moneybird accounting acceptance and prove TEST-2026-001
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.deploy_accounting_acceptance == true && inputs.deploy_moneybird_roundtrip_acceptance != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: integration-api
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCOUNTING_ACCEPTANCE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      MONEYBIRD_ACCESS_TOKEN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ACCESS_TOKEN }}
+      MONEYBIRD_ADMINISTRATION_ID: ${{ secrets.MONEYBIRD_ACCEPTANCE_ADMINISTRATION_ID }}
+      BREBO_SHARED_SECRET: ${{ secrets.BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: integration-api/package-lock.json
+      - name: Validate isolated acceptance credentials and URL
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID MONEYBIRD_ACCESS_TOKEN MONEYBIRD_ADMINISTRATION_ID BREBO_SHARED_SECRET; do
+            [[ -n "${!name:-}" ]] || { echo "::error::Missing required acceptance configuration: $name"; exit 2; }
+          done
+          if [[ ! "$MONEYBIRD_ADMINISTRATION_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::MONEYBIRD_ACCEPTANCE_ADMINISTRATION_ID must contain only the numeric Moneybird administration ID (no URL, label or whitespace)."
+            exit 2
+          fi
+          echo "MONEYBIRD_ADMINISTRATION_ID_FORMAT=PASS"
+          if (( ${#BREBO_SHARED_SECRET} < 24 )); then
+            echo "::error::BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET must be at least 24 characters."
+            exit 2
+          fi
+          echo "BREBO_SHARED_SECRET_LENGTH=PASS"
+          echo "ACCOUNTING_ACCEPTANCE_CONFIGURATION=PASS"
+      - name: Install locked dependencies and validate the Worker
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Deploy the dedicated read-only acceptance Worker
+        id: deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "CLOUDFLARE_AUTH_CHECK_START"
+          if ! npx wrangler whoami >/tmp/accounting-wrangler-whoami.log 2>&1; then
+            cat /tmp/accounting-wrangler-whoami.log
+            echo "::error::Cloudflare authentication failed. Check CLOUDFLARE_ACCOUNTING_ACCEPTANCE_API_TOKEN and its Workers Scripts:Edit permission."
+            exit 4
+          fi
+          echo "CLOUDFLARE_AUTH_CHECK_PASS"
+          echo "CLOUDFLARE_WORKER_DEPLOY_START"
+          if npx wrangler deploy --config wrangler.accounting-acceptance.jsonc \
+            --var "MONEYBIRD_ADMINISTRATION_ID:$MONEYBIRD_ADMINISTRATION_ID" \
+            --var "MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED:enabled" >/tmp/accounting-wrangler-deploy.log 2>&1; then
+            cat /tmp/accounting-wrangler-deploy.log
+          else
+            cat /tmp/accounting-wrangler-deploy.log
+            echo "::error::Cloudflare rejected the isolated acceptance Worker deployment. See the Wrangler diagnostic immediately above."
+            exit 5
+          fi
+          deploy_output="$(cat /tmp/accounting-wrangler-deploy.log)"
+          worker_url="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' <<< "$deploy_output" | head -n 1)"
+          [[ -n "$worker_url" ]] || { echo "::error::Wrangler completed without returning a workers.dev URL."; exit 3; }
+          printf '%s' "$MONEYBIRD_ACCESS_TOKEN" | npx wrangler secret put MONEYBIRD_ACCESS_TOKEN --config wrangler.accounting-acceptance.jsonc
+          printf '%s' "$BREBO_SHARED_SECRET" | npx wrangler secret put BREBO_SHARED_SECRET --config wrangler.accounting-acceptance.jsonc
+          echo "worker_url=$worker_url" >> "$GITHUB_OUTPUT"
+          echo "ACCOUNTING_ACCEPTANCE_WORKER_DEPLOYED=1"
+      - name: Read back and verify the saved test invoice
+        env:
+          BREBO_ACCOUNTING_ACCEPTANCE_URL: ${{ steps.deploy.outputs.worker_url }}
+          BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET: ${{ env.BREBO_SHARED_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/accounting-acceptance-probe.mjs
+      - name: Close temporary accounting provider read access
+        if: ${{ always() && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --config wrangler.accounting-acceptance.jsonc \
+            --var "MONEYBIRD_ADMINISTRATION_ID:$MONEYBIRD_ADMINISTRATION_ID" \
+            --var "MONEYBIRD_ACCOUNTING_PROVIDER_READ_ENABLED:disabled"
+          echo "ACCOUNTING_ACCEPTANCE_READ_ACCESS_CLOSED=1"
+
+  moneybird_roundtrip_publication:
+    name: Publish isolated Moneybird round-trip acceptance Worker closed
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.deploy_moneybird_roundtrip_acceptance == true && inputs.deploy_accounting_acceptance != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: integration-api
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCOUNTING_ACCEPTANCE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: integration-api/package-lock.json
+      - name: Validate closed Worker source and isolated publication credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "${CLOUDFLARE_API_TOKEN:-}" && -n "${CLOUDFLARE_ACCOUNT_ID:-}" ]] || { echo "::error::Missing isolated Cloudflare acceptance publication credentials"; exit 2; }
+          node --input-type=module -e 'import fs from "node:fs"; const c=JSON.parse(fs.readFileSync("wrangler.moneybird-roundtrip-acceptance.jsonc","utf8")); if(c.name!=="brebo-companycontrol-moneybird-roundtrip-acceptance" || c.main!=="src/moneybird-roundtrip-acceptance-router.ts" || ["ROUNDTRIP_ACCEPTANCE_ENABLED","MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED","MONEYBIRD_DOCUMENT_INTAKE_ENABLED","MONEYBIRD_DOCUMENT_RESULT_ENABLED"].some(k=>c.vars[k]!=="disabled") || Object.keys(c.vars).some(k=>/TOKEN|SECRET|ADMINISTRATION_ID|DOWNLOAD_HOST|SOURCE_SHA256|ACCEPTANCE_FROM|ACCEPTANCE_UNTIL/.test(k))) process.exit(1);'
+          echo ROUNDTRIP_CLOSED_SOURCE=PASS
+          npm ci
+          npm run typecheck
+          npm test
+          npm run deploy:roundtrip:dry-run
+      - name: Publish only the default-off round-trip Worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run deploy:roundtrip:acceptance
+          echo ROUNDTRIP_CLOSED_PUBLICATION=COMPLETE
+      - name: Verify the new Worker rejects document intake and unrelated routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          origin="https://brebo-companycontrol-moneybird-roundtrip-acceptance.john-boon.workers.dev"
+          for route in /v1/document-recognition/documents /v1/accounting/provider/snapshot; do
+            method=GET
+            [[ "$route" != /v1/document-recognition/documents ]] || method=POST
+            code="$(curl --silent --show-error --max-time 15 --proto '=https' --request "$method" --output /dev/null --write-out '%{http_code}' "$origin$route")"
+            [[ "$code" == 404 ]] || { echo "::error::Closed round-trip Worker denial not verified: HTTP $code"; exit 3; }
+          done
+          echo ROUNDTRIP_CLOSED_DENIAL=PASS
+          echo "No provider credentials, source or activation window provisioned by this job."
+
+      - name: Configure isolated Worker for CC-2752-01
+        if: inputs.configure_cc_2752_01 == true
+        shell: bash
+        env:
+          VERIFIED_DOWNLOAD_HOST: ${{ vars.MONEYBIRD_DOCUMENT_DOWNLOAD_HOST }}
+          MB_ADMIN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ADMINISTRATION_ID }}
+          MB_TOKEN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ACCESS_TOKEN }}
+          CC_SECRET: ${{ secrets.BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET }}
+        run: |
+          set -euo pipefail
+          [[ "$MB_ADMIN" =~ ^[0-9]{1,32}$ && -n "$MB_TOKEN" && ${#CC_SECRET} -ge 24 ]]
+          [[ "$VERIFIED_DOWNLOAD_HOST" =~ ^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$ ]] || { echo "::error::Verified Moneybird download hostname required"; exit 2; }
+          config=wrangler.moneybird-roundtrip-acceptance.jsonc
+          printf '%s' "$MB_TOKEN" | npx --no-install wrangler secret put MONEYBIRD_ACCESS_TOKEN --config "$config"
+          printf '%s' "$CC_SECRET" | npx --no-install wrangler secret put BREBO_SHARED_SECRET --config "$config"
+          from=$(date -u +%FT%TZ)
+          until=$(date -u -d '+1 hour' +%FT%TZ)
+          npx --no-install wrangler deploy --config "$config" \
+            --var "MONEYBIRD_ADMINISTRATION_ID:$MB_ADMIN" \
+            --var "ROUNDTRIP_ACCEPTANCE_ADMINISTRATION_ID:$MB_ADMIN" \
+            --var "ROUNDTRIP_ACCEPTANCE_SOURCE_SHA256:ff48f4e6e8a65d55c325bd04391fe6590bebc109787d2ec634373304aa70c8ad" \
+            --var "MONEYBIRD_DOCUMENT_DOWNLOAD_HOST:$VERIFIED_DOWNLOAD_HOST" \
+            --var "ROUNDTRIP_ACCEPTANCE_FROM:$from" --var "ROUNDTRIP_ACCEPTANCE_UNTIL:$until" \
+            --var ROUNDTRIP_ACCEPTANCE_ENABLED:enabled --var MONEYBIRD_DOCUMENT_INTAKE_ENABLED:enabled \
+            --var MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED:enabled --var MONEYBIRD_DOCUMENT_RESULT_ENABLED:enabled

@@ -8,6 +8,7 @@ use DomainException;
 use PDO;
 
 require_once __DIR__.'/OfficeQuotationTermSchedule.php';
+require_once __DIR__.'/OfficeCalculationQuotationDraft.php';
 require_once __DIR__.'/../Calculation/OfficeCalcLineRules.php';
 
 require_once dirname(__DIR__).'/Documents/OfficePdfWriter.php';
@@ -18,6 +19,20 @@ require_once __DIR__.'/OfficeIssuedQuotationOutputSource.php';
 final class OfficeIssuedQuotationPdf
 {
     public function __construct(private PDO $db,private OfficePrivateFileStorage $storage) {}
+
+    /** Render a current authorized draft without assigning an O-number or persisting a PDF. */
+    public static function previewDraft(PDO $db,int $deal,int $quotation,int $version,int $actor): string
+    {
+        require_once __DIR__.'/OfficeCalculationQuotationDraft.php';
+        $source=OfficeCalculationQuotationDraft::previewSource($db,$deal,$quotation,$version,$actor);
+        return self::render([
+            'snapshot'=>$source['snapshot'],
+            'deal_id'=>$deal,
+            'calculation_version'=>$source['calculation_version'],
+            'quotation_version'=>$version,
+            'document_number'=>'CONCEPT-DEAL-'.$deal,
+        ]);
+    }
 
     /** Caller owns the transaction and authorizes the exact source before issue. */
     public function issue(int $deal,int $quotation,int $version): array
@@ -66,9 +81,10 @@ final class OfficeIssuedQuotationPdf
         // sections and the native calculation-to-quotation draft. Render every
         // customer-facing field explicitly; never silently drop unknown fields.
         $calculationSource=array_key_exists('source',$snapshot);
+        $vatSummary=null;
         $allowed=$calculationSource
             ? ['source','title','currency','direct_cost_ex_vat','commercial_sale_price_ex_vat',
-                'status','lines','amount_ex_vat_cents','term_schedule','commercial_breakdown','execution_snapshot_schema']
+                'status','lines','amount_ex_vat_cents','term_schedule','commercial_breakdown','execution_snapshot_schema','customer_text']
             : ['title','sections','amount_ex_vat_cents','currency'];
         if (array_diff(array_keys($snapshot),$allowed)) {
             throw new DomainException('Offertemodel bevat niet-ondersteunde onderdelen.');
@@ -108,7 +124,7 @@ final class OfficeIssuedQuotationPdf
             // customer PDFs show its agreed sale total, never internal margins.
             if (isset($snapshot['commercial_breakdown'])) {
                 $commercial = $snapshot['commercial_breakdown'];
-                if (!is_array($commercial) || !in_array($commercial['method']??null,['recipe_tail_costs','single_margin'],true)
+                if (!is_array($commercial) || !in_array($commercial['method']??null,['recipe_tail_costs','single_margin','external_confirmed_source'],true)
                     || ($commercial['calculation_version']??null)!==(int)$data['calculation_version']
                     || !is_int($commercial['amount_ex_vat_cents']??null)
                     || $commercial['amount_ex_vat_cents']!==(int)$cents
@@ -116,6 +132,17 @@ final class OfficeIssuedQuotationPdf
                     || !is_string($commercial['source_hash']??null)
                     || !preg_match('/^[a-f0-9]{64}$/D',$commercial['source_hash'])) {
                     throw new DomainException('Commerciële berekening wijkt af van de vastgelegde offerte.');
+                }
+                if ($commercial['method']==='external_confirmed_source') {
+                    // Only the confirmed original VAT amounts are eligible, never a guessed rate.
+                    $vat=$commercial['vat_amount']??null;$inclusive=$commercial['sale_incl_vat']??null;
+                    if (!is_string($vat)||!is_string($inclusive)
+                        || !preg_match('/^(?:0|[1-9][0-9]{0,11})\.[0-9]{2}$/D',$vat)
+                        || !preg_match('/^(?:0|[1-9][0-9]{0,11})\.[0-9]{2}$/D',$inclusive)
+                        || bccomp(bcmul($commercial['sales_price_ex_vat'],'100',0),(string)$cents,0)!==0
+                        || bccomp(bcadd($commercial['sales_price_ex_vat'],$vat,2),$inclusive,2)!==0)
+                        throw new DomainException('De bevestigde btw en het totaalbedrag sluiten niet aan.');
+                    $vatSummary=['vat'=>(int)bcmul($vat,'100',0),'inclusive'=>(int)bcmul($inclusive,'100',0)];
                 }
             }
         } elseif (!is_array($snapshot['sections']??null) || !$snapshot['sections']) {
@@ -126,18 +153,45 @@ final class OfficeIssuedQuotationPdf
         $sub='Offerteversie '.$data['quotation_version'];
         $pdf->heading($heading,$sub);
         $y=172;
-        $line=static function(string $value) use ($pdf,$heading,$sub,&$y): void {
+        $ensureSpace=static function(int $height) use ($pdf,$heading,$sub,&$y): void {
+            if ($y+$height>774) {$pdf->finishPage();$pdf->heading($heading,$sub);$y=172;}
+        };
+        $line=static function(string $value,bool $bold=false) use ($pdf,$ensureSpace,&$y): void {
+            $limit=$bold?42:50;
             foreach (explode("\n",str_replace(["\r\n","\r"],"\n",$value)) as $paragraph) {
-                foreach (mb_str_split($paragraph===''?' ':$paragraph,50) as $text) {
-                    if ($y>774) {$pdf->finishPage();$pdf->heading($heading,$sub);$y=172;}
-                    $pdf->text(42,$y,$text);
+                $remaining=$paragraph===''?' ':$paragraph;
+                while (mb_strlen($remaining)>$limit) {
+                    $chunk=mb_substr($remaining,0,$limit);
+                    $space=mb_strrpos($chunk,' ');
+                    $length=$space!==false && $space>0?$space:$limit;
+                    $ensureSpace(15);
+                    $pdf->text(42,$y,mb_substr($remaining,0,$length),$bold?12:10,$bold);
                     $y+=15;
+                    $remaining=mb_substr($remaining,$length);
+                    if ($space!==false && $space>0) $remaining=ltrim($remaining,' ');
                 }
+                $ensureSpace(15);
+                $pdf->text(42,$y,$remaining,$bold?12:10,$bold);
+                $y+=15;
             }
         };
-        $line($snapshot['title']);
+        $section=static function(string $label) use ($line,$ensureSpace,&$y): void {
+            $ensureSpace(45);
+            $y+=8;
+            $line($label,true);
+        };
+        $line($snapshot['title'],true);
         if ($calculationSource) {
-            $line('');$line('Werkzaamheden');
+            $customerText=$snapshot['customer_text']??[];
+            if (!is_array($customerText) || OfficeCalculationQuotationDraft::customerText($customerText)!==$customerText)
+                throw new DomainException('Ongeldige vastgelegde offertetekst.');
+            foreach (['introduction','scope'] as $key) {
+                if (isset($customerText[$key])) {
+                    $section(OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS[$key]);
+                    $line($customerText[$key]);
+                }
+            }
+            $section('Werkzaamheden');
             foreach ($snapshot['lines'] as $entry) {
                 $type=$entry['rule_type']??'normal';
                 if ($type==='note') {$line('Toelichting: '.$entry['description']);continue;}
@@ -157,17 +211,40 @@ final class OfficeIssuedQuotationPdf
         } else {
             foreach ($snapshot['sections'] as $label=>$body) {
                 if (!is_string($label) || !is_string($body)) throw new DomainException('Onbekend offertehoofdstuk.');
-                $line('');$line($label);$line($body);
+                $section($label);$line($body);
             }
         }
-        $line('');
-        $line('Totaal exclusief btw: '.$currency.' '.number_format(intdiv((int)$cents,100),0,',','.').','.sprintf('%02d',(int)$cents%100));
+        if ($calculationSource) {
+            foreach (['technical','exclusions','planning'] as $key) {
+                if (isset($customerText[$key])) {
+                    $section(OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS[$key]);
+                    $line($customerText[$key]);
+                }
+            }
+        }
+        $formatCents=static fn(int $value):string=>number_format(intdiv($value,100),0,',','.').','.sprintf('%02d',$value%100);
+        $ensureSpace($vatSummary===null?45:75);
+        $section('Investering');
+        $line('Totaal exclusief btw: '.$currency.' '.$formatCents((int)$cents));
+        if ($vatSummary!==null) {
+            $line('Btw: '.$currency.' '.$formatCents($vatSummary['vat']));
+            $line('Totaal inclusief btw: '.$currency.' '.$formatCents($vatSummary['inclusive']),true);
+        }
         $schedule = $snapshot['term_schedule'] ?? [];
         $amounts = OfficeQuotationTermSchedule::amounts($schedule, (int)$cents);
-        if ($schedule) $line('Termijnschema exclusief btw');
+        if ($schedule) $section('Termijnschema exclusief btw');
         foreach ($schedule as $index => $term) {
             $line(($index + 1).'. '.$term['description'].' - '.OfficeQuotationTermSchedule::percentage($term['basis_points']).'% - '.$currency.' '.$amounts[$index]);
+        }
+        if ($calculationSource) {
+            foreach (['validity','warranty','acceptance'] as $key) {
+                if (isset($customerText[$key])) {
+                    $section(OfficeCalculationQuotationDraft::CUSTOMER_TEXT_LABELS[$key]);
+                    $line($customerText[$key]);
+                }
+            }
         }
         return $pdf->render();
     }
 }
+

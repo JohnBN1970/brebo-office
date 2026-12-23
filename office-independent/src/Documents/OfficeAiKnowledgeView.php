@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Brebo\Office\Documents;
 
+require_once dirname(__DIR__).'/Maintenance/OfficeMaintenanceAdvice.php';
+
 final class OfficeAiKnowledgeView
 {
     public const DOMAINS = [
@@ -50,16 +52,17 @@ final class OfficeAiKnowledgeView
 
 
     /** Independent reviewer sees the exact content and source before an approval action. */
-    public static function reviewPanel(array $history,string $actor,string $csrf,bool $mayReview,string $withdrawCsrf='',string $retryReason='',bool $retryWithdrawal=false): string
+    public static function reviewPanel(array $history,string $actor,string $csrf,bool $mayReview,string $withdrawCsrf='',string $retryReason='',bool $retryWithdrawal=false,array $revisionForm=[],bool $own=false): string
     {
         if (!$history) return '';
         $latest=$history[0];
         $html='<section class="office-knowledge"><h2>Bron en revisie beoordelen</h2>'
-            .'<p>Goedkeuring maakt uitsluitend deze revisie beschikbaar voor de bestaande kennisconsumenten. De auteur kan niet zelf goedkeuren.</p>';
+            .'<p>Goedkeuring maakt uitsluitend deze revisie beschikbaar voor de bestaande kennisconsumenten. Voor goedkeuring van een eigen revisie is een apart recht nodig.</p>';
         foreach($history as $i=>$row) {
             $html.='<details'.($i===0?' open':'').'><summary>Revisie '.(int)$row['revision'].' — '.self::e((string)$row['status']).'</summary>'
                 .'<h3>'.self::e((string)$row['title']).'</h3><p>Bron: '.self::e((string)$row['source_reference']).'</p>'
                 .'<p>Auteur: '.self::e((string)$row['authored_by']).' / '.self::e((string)$row['authored_at']).'</p>'
+                .(($row['self_approved']??0)?'<p>Eigen revisie goedgekeurd</p>':'')
                 .'<p>Goedkeurder: '.self::e((string)($row['approved_by']??'')).' / '.self::e((string)($row['approved_at']??'')).'</p>'
                 .'<p>Intrekking: '.self::e((string)($row['withdrawn_by']??'')).' / '.self::e((string)($row['withdrawn_at']??'')).' / '.self::e((string)($row['withdrawal_reason']??'')).'</p>';
             $rule=json_decode((string)$row['content'],true);
@@ -75,13 +78,13 @@ final class OfficeAiKnowledgeView
             }
             $html.='<details'.($i===0&&(!is_array($rule)||($rule['schema']??null)!=='mjop_advice_v1')?' open':'').'><summary>Exacte broninhoud en integriteitshash</summary><pre>'.self::e((string)$row['content']).'</pre><p>SHA-256: '.self::e((string)$row['content_sha256']).'</p></details></details>';
         }
-        if ($mayReview && $latest['status']==='draft' && (string)$latest['authored_by']!==$actor
+        if ($mayReview && $latest['status']==='draft' && (((string)$latest['authored_by']===$actor)===$own)
             && preg_match('/^[a-f0-9]{64}$/D',$csrf)
             && hash_equals((string)$latest['content_sha256'],hash('sha256',(string)$latest['content']))) {
             $html.='<form method="post" class="office-dossier-form"><input type="hidden" name="csrf" value="'.self::e($csrf).'">'
-                .'<input type="hidden" name="action" value="approve"><input type="hidden" name="knowledge_id" value="'.self::e((string)$latest['knowledge_id']).'">'
+                .'<input type="hidden" name="action" value="'.($own?'approve_own':'approve').'"><input type="hidden" name="knowledge_id" value="'.self::e((string)$latest['knowledge_id']).'">'
                 .'<input type="hidden" name="revision" value="'.(int)$latest['revision'].'"><input type="hidden" name="content_hash" value="'.self::e((string)$latest['content_sha256']).'">'
-                .'<button type="submit">Deze revisie goedkeuren</button><input type="hidden" name="form_complete" value="1"></form>';
+                .'<button type="submit">'.($own?'Eigen revisie goedkeuren':'Deze revisie goedkeuren').'</button><input type="hidden" name="form_complete" value="1"></form>';
         }
         if (in_array($latest['status'],['draft','approved'],true)
             && preg_match('/^[a-f0-9]{64}$/D',$withdrawCsrf)
@@ -95,7 +98,44 @@ final class OfficeAiKnowledgeView
                 .'<label>Reden intrekking<textarea name="reason" required maxlength="1000">'.self::e($retryReason).'</textarea></label>'
                 .'<button type="submit">Intrekking bevestigen</button><input type="hidden" name="form_complete" value="1"></form></details>';
         }
+        if($revisionForm)$html.=self::revisionEditor($latest,$revisionForm);
         return $html.'</section>';
+    }
+
+    private static function revisionEditor(array $row,array $form):string
+    {
+        $csrf=$form['csrf']??'';
+        if(!is_string($csrf)||!preg_match('/^[a-f0-9]{64}$/D',$csrf)||!is_array($form['fields']??null))return '';
+        $fields=$form['fields'];
+        $raw=static fn(string $key):string=>is_string($fields[$key]??null)?$fields[$key]:'';
+        $value=static fn(string $key):string=>self::e($raw($key));
+        $html='<details'.(!empty($form['retry'])?' open':'').'><summary>Onderhoudskennis reviseren</summary>'
+            .'<p>Er wordt een nieuwe conceptrevisie gemaakt. Een eerdere goedgekeurde versie is daarna niet meer beschikbaar voor nieuwe adviezen totdat de nieuwe versie is goedgekeurd. De historie blijft behouden.</p>'
+            .'<form class="office-dossier-form" method="post"><input type="hidden" name="action" value="revise">'
+            .'<input type="hidden" name="csrf" value="'.self::e($csrf).'"><input type="hidden" name="knowledge_id" value="'.self::e((string)$row['knowledge_id']).'">'
+            .'<input type="hidden" name="revision" value="'.(int)$row['revision'].'"><input type="hidden" name="content_hash" value="'.self::e((string)$row['content_sha256']).'">'
+            .'<input type="hidden" name="expected_status" value="'.self::e((string)$row['status']).'">';
+        foreach(['title'=>['Titel',255],'source'=>['Bron / document en revisie',1000],'classification'=>['Bouwdeelcode',100],
+            'material'=>['Materiaal',180],'defect_code'=>['Gebrekcode (optioneel)',100],'unit'=>['Eenheid',30]] as $key=>[$label,$max]){
+            $html.='<label>'.self::e($label).' <input name="knowledge_rule['.$key.']" maxlength="'.$max.'" value="'.$value($key).'"'.($key==='defect_code'?'':' required').'></label>';
+        }
+        $html.='<label>Maatregel <textarea name="knowledge_rule[description]" required maxlength="2000">'.$value('description').'</textarea></label>';
+        foreach(['kind'=>['herstel'=>'Herstel','vervanging'=>'Vervanging','preventief'=>'Preventief','verbetering'=>'Verbetering'],
+            'cycle_basis'=>['maintenance'=>'Laatste onderhoud','installation'=>'Plaatsing of vervanging'],
+            'building_year_fallback'=>['0'=>'Nee','1'=>'Ja, mits gecontroleerd']] as $key=>$options){
+            $label=['kind'=>'Type maatregel','cycle_basis'=>'Referentiebasis','building_year_fallback'=>'Bouwjaar als terugval'][$key];
+            $html.='<label>'.self::e($label).' <select name="knowledge_rule['.$key.']" required><option value="">Kies</option>';
+            foreach($options as $option=>$label)$html.='<option value="'.self::e((string)$option).'"'.($raw($key)===(string)$option?' selected':'').'>'.self::e($label).'</option>';
+            $html.='</select></label>';
+        }
+        $html.='<label>Herkomstsoort bronprijs <select name="knowledge_rule[price_kind]"><option value="">Kies bij een prijs</option>';
+        foreach(\Brebo\Office\Maintenance\OfficeMaintenanceAdvice::PRICE_KINDS as $option=>$label)$html.='<option value="'.self::e($option).'"'.($raw('price_kind')===$option?' selected':'').'>'.self::e($label).'</option>';
+        $html.='</select></label><p>Alleen een goedgekeurde onderhoudsraming wordt als voorstel overgenomen. Andere prijssoorten blijven bronbewijs.</p>';
+        $html.='<label>Cyclus (jaren) <input name="knowledge_rule[cycle_years]" type="number" min="0" max="100" step="1" required value="'.$value('cycle_years').'"></label>'
+            .'<label>Bronraming excl. btw (optioneel) <input name="knowledge_rule[unit_cost_euros]" inputmode="decimal" maxlength="14" value="'.$value('unit_cost_euros').'"></label>'
+            .'<label>Prijspeil bron <input name="knowledge_rule[price_year]" type="number" min="1900" max="2260" value="'.$value('price_year').'"></label>'
+            .'<button type="submit">Nieuwe conceptrevisie opslaan</button><input type="hidden" name="form_complete" value="1"></form></details>';
+        return $html;
     }
 
     public static function forms(string $domain, string $csrf, array $permissions, array $history = []): string
@@ -125,6 +165,7 @@ final class OfficeAiKnowledgeView
                 .'<h3>'.self::e((string)$row['title']).'</h3><pre>'.self::e((string)$row['content']).'</pre>'
                 .'<p>Bron: '.self::e((string)$row['source_reference']).'</p>'
                 .'<p>Auteur: '.self::e((string)$row['authored_by']).' / '.self::e((string)$row['authored_at']).'</p>'
+                .(($row['self_approved']??0)?'<p>Eigen revisie goedgekeurd</p>':'')
                 .'<p>Goedkeurder: '.self::e((string)($row['approved_by']??'')).' / '.self::e((string)($row['approved_at']??'')).'</p>'
                 .'<p>Intrekking: '.self::e((string)($row['withdrawn_by']??'')).' / '.self::e((string)($row['withdrawn_at']??'')).' / '.self::e((string)($row['withdrawal_reason']??'')).'</p></details>';
         }

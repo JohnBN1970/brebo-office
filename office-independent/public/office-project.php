@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+require_once dirname(__DIR__) . '/src/Intake/OfficeProductionRuntime.php';
+\Brebo\Office\Intake\OfficeProductionRuntime::requireDispatchedHandler(__FILE__, $_SERVER);
+
+
 // Native Office project dossier. Never contacts Drupal.
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
@@ -313,7 +317,7 @@ try {
     $planningAction = $_POST['planning_action'];
     if (!\Brebo\Office\Intake\OfficeMount::isTest()
         || getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') !== 'enabled'
-        || !$canManage || !in_array($planningAction, ['create_draft', 'update_draft'], true)) {
+        || !$canManage || !in_array($planningAction, ['create_draft', 'update_draft', 'record_progress', 'publish_baseline'], true)) {
       http_response_code(403); exit('Planning bewerken niet toegestaan.');
     }
     $csrf = $_POST['csrf'] ?? null;
@@ -321,6 +325,47 @@ try {
     if (!is_string($csrf) || !is_string($cookie) || strlen($csrf) !== 64
         || !ctype_xdigit($csrf) || !hash_equals($cookie, $csrf)) {
       http_response_code(403); exit('Ongeldige formulierbeveiliging.');
+    }
+    if ($planningAction === 'publish_baseline') {
+      try {
+        $raw=$_POST['baseline_revisions']??null;
+        if(!is_string($raw)||strlen($raw)>100000) throw new \DomainException('Ongeldige basisplanning');
+        $pairs=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+        if(!is_array($pairs)||$pairs===[]) throw new \DomainException('Lege basisplanning');
+        $revisions=[];
+        foreach($pairs as $pair){
+          if(!is_array($pair)||count($pair)!==2||!isset($pair[0],$pair[1])||!is_int($pair[0])||!is_int($pair[1])||min($pair[0],$pair[1])<=0||isset($revisions[$pair[0]])) throw new \DomainException('Ongeldige activiteitrevisie');
+          $revisions[$pair[0]]=$pair[1];
+        }
+        foreach(['OfficeProjectPlanningPolicy','OfficeProjectPlanningReadiness','OfficeProjectKickstartPolicy','OfficeProjectPlanningTakeoffGate','OfficeProjectPlanningWriter'] as $class) require_once dirname(__DIR__).'/src/Project/'.$class.'.php';
+        (new \Brebo\Office\Project\OfficeProjectPlanningWriter($db))->publishBaseline((int)$projectId,(int)$operator->operatorId,$canManage,$revisions);
+        header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.(int)$projectId.'&tab=planning&baseline_saved=1',true,303);
+        exit;
+      } catch(\DomainException|\JsonException $error){
+        http_response_code(422); exit('Basisplanning niet vastgesteld: '.htmlspecialchars($error->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));
+      } catch(\Throwable $error){
+        error_log('Office baseline publication failed: '.$error::class);
+        http_response_code(503); exit('Basisplanning tijdelijk niet beschikbaar.');
+      }
+    }
+    if ($planningAction === 'record_progress') {
+      try {
+        $activityId=filter_var($_POST['activity_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $revision=filter_var($_POST['revision']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $percent=filter_var($_POST['progress_percent']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>100]]);
+        $note=$_POST['progress_note']??null;
+        if ($activityId===false || $revision===false || $percent===false || !is_string($note)) throw new \DomainException('Ongeldige voortgangsgegevens.');
+        require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanningPolicy.php';
+        require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanningWriter.php';
+        (new \Brebo\Office\Project\OfficeProjectPlanningWriter($db))->recordProgress((int)$projectId,$activityId,$revision,(int)$operator->operatorId,$canManage,$percent,$note);
+        header('Location: '.\Brebo\Office\Intake\OfficeMount::basePath().'/projecten/detail?id='.(int)$projectId.'&tab=uitvoering&progress_saved=1',true,303);
+        exit;
+      } catch (\DomainException $error) {
+        http_response_code(422); exit('Voortgang niet opgeslagen: '.htmlspecialchars($error->getMessage(),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));
+      } catch (\Throwable $error) {
+        error_log('Office progress write failed: '.$error::class);
+        http_response_code(503); exit('Voortgang tijdelijk niet beschikbaar.');
+      }
     }
     $minutes = filter_var($_POST['planned_minutes'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0, 'max_range'=>4294967295]]);
     $title = $_POST['title'] ?? null;
@@ -969,9 +1014,18 @@ if ($calculationScopes === null) {
   }
   $scopeHtml .= '</tbody></table>';
 }
+require_once dirname(__DIR__).'/src/Inzet/OfficeInzetCalendar.php';
+$labourNow=new DateTimeImmutable('now',new DateTimeZone('Europe/Brussels'));
+$labourMonday=\Brebo\Office\Inzet\OfficeInzetCalendar::monday((int)$labourNow->format('o'),(int)$labourNow->format('W'));
+$labourYear=filter_var($_GET['year']??null,FILTER_VALIDATE_INT);
+$labourWeek=filter_var($_GET['week']??null,FILTER_VALIDATE_INT);
+if(is_int($labourYear)&&is_int($labourWeek)){
+  try{$labourMonday=\Brebo\Office\Inzet\OfficeInzetCalendar::monday($labourYear,$labourWeek);}catch(InvalidArgumentException $ignored){}
+}
+$labourStart=$labourMonday->getTimestamp();$labourEnd=$labourMonday->modify('+7 days')->getTimestamp();
 $inzetReviewUrl = '';
 $inzetCanApprove = false;
-$inzetHtml = '<section id="inzet-uren"><h2>Inzet · urencontrole</h2>';
+$inzetHtml = '<section id="inzet-uren"><h2>Urencontrole · week '.$labourMonday->format('W / o').'</h2>';
 if (!\Brebo\Office\Intake\OfficeMount::isTest()) {
   $inzetHtml .= '<p>Urencontrole wordt voorbereid in de testomgeving.</p>';
 } else {
@@ -1008,11 +1062,21 @@ if (!\Brebo\Office\Intake\OfficeMount::isTest()) {
       if($reviewAvailable) $inzetReviewUrl='/office-test/inzet/onsite/uren-beoordelen?id='.(int)$projectId;
       $inzetCanApprove=$reviewAvailable && $decisionAvailable && getenv('OFFICE_TEST_ONSITE_HOURS_APPROVAL_ENABLED')==='enabled';
       if($inzetReviewUrl!=='') {
-        $inzetHtml .= '<p><a class="project-hours-action" href="'.$escape($inzetReviewUrl).'">'.($inzetCanApprove?'Uren beoordelen':'Aanwezigheid controleren').'</a></p>';
+        $inzetHtml .= '<p><a class="project-hours-action" href="'.$escape($inzetReviewUrl.'&week='.$labourMonday->format('o-\WW')).'">'.($inzetCanApprove?'Uren beoordelen':'Aanwezigheid controleren').'</a></p>';
       }
       $inzetHtml .= '<p>Bruto aanwezigheid is geen goedgekeurde werktijd. '.($inzetCanApprove?'Beoordeel per registratie via de bestaande beveiligde urencontrole.':'Goedkeuren is voor dit account of deze omgeving niet beschikbaar.').'</p>';
       $inzetHtml .= '<table><thead><tr><th>Medewerker</th><th>In (lokaal)</th><th>Uit (lokaal)</th><th>Bruto (u:mm)</th><th>Goedgekeurd</th><th>Status</th><th>Actie</th></tr></thead><tbody>';
-      foreach ($inzetOverview['sessions'] as $session) {
+      $weekSessions=array_values(array_filter($inzetOverview['sessions'],static function(array $s)use($labourStart,$labourEnd):bool{
+        return \Brebo\Office\Inzet\OfficeInzetCalendar::timestamp((string)$s['started_at'])<$labourEnd
+          &&\Brebo\Office\Inzet\OfficeInzetCalendar::timestamp((string)$s['ended_at'])>$labourStart;
+      }));
+      $weekExceptions=array_values(array_filter($inzetOverview['exceptions'],static function(array $x)use($labourStart,$labourEnd,$labourNow):bool{
+        if(!isset($x['occurred_at']))return true; // legacy/unassigned signal must not disappear
+        $at=\Brebo\Office\Inzet\OfficeInzetCalendar::timestamp((string)$x['occurred_at']);
+        if(($x['reason']??'')==='open_session'&&$at>=$labourNow->setTime(0,0)->getTimestamp()&&$at<=$labourNow->getTimestamp())return false;
+        return $at<$labourEnd&&($at>=$labourStart||(($x['reason']??'')==='open_session'&&$labourNow->getTimestamp()>=$labourStart));
+      }));
+      foreach ($weekSessions as $session) {
         $seconds=(int)$session['duration_seconds'];
         $anomaly=$reviewPresentation::exception($seconds);
         $anchor=$reviewPresentation::anchor((string)$session['in_event_id'],(string)$session['out_event_id']);
@@ -1030,15 +1094,15 @@ if (!\Brebo\Office\Intake\OfficeMount::isTest()) {
           . $escape($reviewPresentation::duration($seconds))
           . '</td><td>'.($status==='approved'?$escape($reviewPresentation::duration((int)$decision['reviewed_seconds'])):($status==='rejected'?'0:00':'—')).'</td><td>'.$escape($label).'</td><td>'.$action.'</td></tr>';
       }
-      if ($inzetOverview['sessions'] === []) $inzetHtml .= '<tr><td colspan="7">Nog geen complete aanwezigheidssessies.</td></tr>';
+      if ($weekSessions === []) $inzetHtml .= '<tr><td colspan="7">Nog geen complete aanwezigheidssessies.</td></tr>';
       $inzetHtml .= '</tbody></table><h3>Afwijkingen</h3>';
-      $longSessions=count(array_filter($inzetOverview['sessions'],static fn(array $session):bool=>$reviewPresentation::exception((int)$session['duration_seconds'])));
+      $longSessions=count(array_filter($weekSessions,static fn(array $session):bool=>$reviewPresentation::exception((int)$session['duration_seconds'])));
       if($longSessions>0) $inzetHtml.='<p class="project-hours-exception">! '.$longSessions.' ongeldige sessieduur/-duren. Geen normale goedkeuring mogelijk; beoordeel de oorspronkelijke registratie afzonderlijk.</p>';
-      if ($inzetOverview['exceptions'] === []) {
+      if ($weekExceptions === []) {
         if($longSessions===0)$inzetHtml .= '<p>Geen afwijkingen geregistreerd.</p>';
       } else {
         $inzetHtml .= '<table><thead><tr><th>Medewerker</th><th>Gebeurtenis</th><th>Afwijking</th></tr></thead><tbody>';
-        foreach ($inzetOverview['exceptions'] as $exception) {
+        foreach ($weekExceptions as $exception) {
           $inzetHtml .= '<tr><td>' . (int)$exception['person_id'] . '</td><td>'
             . $escape((string)$exception['event_id']) . '</td><td>'
             . $escape((string)$exception['reason']) . '</td></tr>';
@@ -1206,7 +1270,8 @@ if ($simpleWorkspace && $activeTab === 'werkvoorbereiding') {
   if (getenv('OFFICE_TEST_PROJECT_KICKSTART_ENABLED') !== 'enabled') {
     $workbenchHtml .= '<p>Startdossier is nog niet geactiveerd.</p>';
   }
-  $workbenchHtml .= '<p><a href="'.$escape($projectUrl.'&tab=dossier&category=werkplan').'">Werkplan in projectdossier</a></p></section>';
+  $workbenchHtml .= '<p><a href="'.$escape($projectUrl.'&tab=dossier&category=werkplan').'">Werkplan in projectdossier</a></p>'
+    .'<h3>Personeelsinzet</h3><p><a href="'.$escape(\Brebo\Office\Intake\OfficeMount::basePath().'/inzet/projectkaart?id='.(int)$projectId).'">Projectteam en inzet instellen</a> · <a href="'.$escape($projectUrl.'&tab=arbeid-inzet').'">Arbeidsplanning en uren bekijken</a></p></section>';
 }
 // The native project controller owns the complete authenticated kickstart flow.
 // Render controls only after project ACL, schema and CSRF validation; no V2 mount.
@@ -1289,7 +1354,34 @@ if ($activeTab === 'uitvoering' && \Brebo\Office\Intake\OfficeMount::isTest()) {
     error_log('Office execution planning unavailable: '.get_class($planError));
     $executionHtml .= '<p>Projectplanning tijdelijk niet beschikbaar.</p>';
   }
-  $executionHtml .= '<p>Werkelijke productievoortgang: geen aangesloten bron.</p></section>';
+  $executionHtml .= '</section>';
+  if (getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED')==='enabled') {
+    $executionHtml .= '<section class="project-panel"><h3>Werkelijke voortgang</h3>';
+    if (($_GET['progress_saved']??'')==='1') $executionHtml.='<p role="status">Voortgang opgeslagen.</p>';
+    try {
+      $progressQuery=$db->prepare("SELECT a.id,a.code,a.title,a.status,a.revision,e.after_json
+        FROM office_project_plan_activities a
+        LEFT JOIN office_project_plan_events e ON e.project_id=a.project_id AND e.activity_id=a.id AND e.revision_after=a.revision AND e.event_type='progress_recorded'
+        WHERE a.project_id=? AND a.status IN ('planned','ready','in_progress','done') ORDER BY a.code,a.id LIMIT 201");
+      $progressQuery->execute([(int)$projectId]);
+      $progressRows=$progressQuery->fetchAll(PDO::FETCH_ASSOC);
+      if ($progressRows===[]) $executionHtml.='<p>Geen vastgestelde activiteiten beschikbaar. Concepten worden hier niet gewijzigd.</p>';
+      foreach(array_slice($progressRows,0,200) as $row) {
+        $evidence=$row['after_json']===null?[]:json_decode((string)$row['after_json'],true,512,JSON_THROW_ON_ERROR);
+        $percent=$evidence['progress_percent']??null;
+        $executionHtml.='<article class="project-dossier-entry"><div><strong>'.$escape($row['code'].' '.$row['title']).'</strong><p>'.($percent===null?'Voortgang niet vastgesteld':$escape((string)$percent).'% · '.$escape($evidence['observed_at']??'')).'</p></div>';
+        if ($canManage && $row['status']!=='done') {
+          $executionHtml.='<details><summary>Voortgang bijwerken</summary><form method="post" class="office-dossier-form" action="'.$escape($projectUrl.'&tab=uitvoering').'"><input type="hidden" name="csrf" value="'.$escape($csrfToken).'"><input type="hidden" name="planning_action" value="record_progress"><input type="hidden" name="activity_id" value="'.(int)$row['id'].'"><input type="hidden" name="revision" value="'.(int)$row['revision'].'"><label>Werkelijk voltooid (%) <input type="number" name="progress_percent" min="0" max="100" required value="'.($percent===null?'':(int)$percent).'"></label><label>Toelichting <textarea name="progress_note" maxlength="2000" required></textarea></label><p>100% sluit deze activiteit als gereed; dit is geen kwaliteits- of opleveringsgoedkeuring.</p><button type="submit">Voortgang opslaan</button></form></details>';
+        }
+        $executionHtml.='</article>';
+      }
+      if(count($progressRows)>200)$executionHtml.='<p>Maximaal 200 activiteiten getoond.</p>';
+    } catch (\Throwable $error) {
+      error_log('Office execution progress unavailable: '.$error::class);
+      $executionHtml.='<p>Voortgang tijdelijk niet beschikbaar.</p>';
+    }
+    $executionHtml.='</section>';
+  }
 }
 $handoverHtml = '';
 if ($activeTab === 'oplevering' && (getenv('OFFICE_TEST_GOVERNANCE_ENABLED') !== 'enabled' || getenv('OFFICE_TEST_GOVERNANCE_SCHEMA_VERIFIED') !== 'enabled')) {
@@ -1597,26 +1689,9 @@ if ($activeTab !== 'arbeid-inzet') {
   $projectWeekHtml .= '<p class="project-muted">Weekplanning is niet geactiveerd.</p>';
 } else {
   try {
-    $localToday = new \DateTimeImmutable('now', new \DateTimeZone('Europe/Brussels'));
-    $isoYear = (int)$localToday->format('o');
-    $isoWeek = (int)$localToday->format('W');
-    $inputYear = filter_var($_GET['year'] ?? null, FILTER_VALIDATE_INT);
-    $inputWeek = filter_var($_GET['week'] ?? null, FILTER_VALIDATE_INT);
-    if (is_int($inputYear) && is_int($inputWeek) && $inputYear >= 2020 && $inputYear <= 2100 && $inputWeek >= 1 && $inputWeek <= 53) {
-      $candidate = $localToday->setISODate($inputYear, $inputWeek, 1);
-      if ((int)$candidate->format('o') === $inputYear && (int)$candidate->format('W') === $inputWeek) {
-        $isoYear = $inputYear;
-        $isoWeek = $inputWeek;
-      }
-    }
-    $monday = $localToday->setISODate($isoYear, $isoWeek, 1);
-    $prev = $monday->modify('-7 days');
-    $next = $monday->modify('+7 days');
-    $weekUrl = $projectUrl . '&tab=arbeid-inzet';
-    $projectWeekHtml .= '<p>Week ' . $isoWeek . ' · ' . $isoYear . '</p><nav aria-label="Projectweek">'
-      . '<a href="' . $escape($weekUrl . '&year=' . $prev->format('o') . '&week=' . $prev->format('W')) . '">Vorige week</a> · '
-      . '<a href="' . $escape($weekUrl) . '">Huidige week</a> · '
-      . '<a href="' . $escape($weekUrl . '&year=' . $next->format('o') . '&week=' . $next->format('W')) . '">Volgende week</a></nav>';
+    $monday=$labourMonday;
+    $isoYear=(int)$monday->format('o');$isoWeek=(int)$monday->format('W');
+    $projectWeekHtml .= '<p>Week ' . $isoWeek . ' · ' . $isoYear . '</p>';
     require_once dirname(__DIR__) . '/src/Inzet/OfficeInzetWeekShiftReadRepository.php';
     $weekShifts = (new \Brebo\Office\Inzet\OfficeInzetWeekShiftReadRepository($db))
       ->listWeek((string)$operator->operatorId, [(int)$projectId], $isoYear, $isoWeek);
@@ -1643,13 +1718,40 @@ if ($activeTab !== 'arbeid-inzet') {
 }
 $projectWeekHtml .= '</section>';
 // One project-level entry point; existing Inzet and OnSite services remain the source of truth.
-$arbeidInzetHtml = '<div id="project-arbeid-inzet"><h2>Arbeid &amp; Inzet</h2>'
+$projectLabourWeekHtml='';
+$projectLabourFinanceHtml='';
+if ($simpleWorkspace && in_array($activeTab,['overzicht','arbeid-inzet'],true)) {
+  // The shared KPI include also loads the finance distribution reader used by the overview.
+  require_once dirname(__DIR__).'/src/Dashboard/OfficeMainKpiView.php';
+}
+if ($simpleWorkspace && $activeTab==='arbeid-inzet') {
+  $selectedLabourWeek=$labourMonday;
+  try {
+    $projectLabourWeekHtml=\Brebo\Office\Dashboard\OfficeMainKpiView::labour(
+      \Brebo\Office\Dashboard\OfficeLabourWeeks::read($db,(string)$operator->operatorId,(int)$projectId,$selectedLabourWeek,1),
+      (int)$projectId,false);
+    if($activeTab==='arbeid-inzet'&&\Brebo\Office\Intake\OfficeNavigation::financeVisible()) {
+      try{$projectLabourFinanceHtml=\Brebo\Office\Dashboard\OfficeMainKpiView::projectLabourFinance(
+        \Brebo\Office\Dashboard\OfficePortfolioFinance::read($db,(string)$operator->operatorId,(int)$projectId));}catch(Throwable $financeError){}
+    }
+  } catch(Throwable $error) {
+    $projectLabourWeekHtml='<section class="project-panel"><h2>Arbeid</h2><p>Weekbronnen tijdelijk niet beschikbaar.</p><a href="'.$escape($projectUrl.'&tab=arbeid-inzet').'">Open Arbeid</a></section>';
+  }
+}
+$labourWeekUrl=$projectUrl.'&tab=arbeid-inzet';
+$labourNav='<nav class="project-tool-links" aria-label="Arbeidsweek"><a href="'.$escape($labourWeekUrl.'&year='.$labourMonday->modify('-7 days')->format('o').'&week='.$labourMonday->modify('-7 days')->format('W')).'">← Vorige week</a><a href="'.$escape($labourWeekUrl).'">Huidige week</a><a href="'.$escape($labourWeekUrl.'&year='.$labourMonday->modify('+7 days')->format('o').'&week='.$labourMonday->modify('+7 days')->format('W')).'">Volgende week →</a></nav>';
+$projectLiveClockHtml='';
+if($simpleWorkspace&&$activeTab==='arbeid-inzet'&&$labourMonday->format('o-W')===$labourNow->format('o-W')&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled'){
+  require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
+  $projectLiveClockHtml=\Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce,(int)$projectId);
+}
+$arbeidInzetHtml = '<div id="project-arbeid-inzet"><h2>Arbeid · week '.$labourMonday->format('W / o').'</h2>'.$labourNav.$projectLabourWeekHtml.$projectLabourFinanceHtml.$projectLiveClockHtml
   . '<p>Plan medewerkers, controleer OnSite-registraties en keur uren goed vanuit het bestaande Inzet-proces. De Werkbegroting bewaakt de kosten. OnSite verstuurt de geregistreerde uren automatisch; medewerkers hoeven geen urenstaat te verzenden.</p>'
   . '<div class="modules">'
-  . '<div class="module"><strong>Personeelsplanning</strong><small>Projectteam, beschikbaarheid en geplande diensten. De weekkalender gebruikt de bestaande geautoriseerde Inzet-gegevens.</small><p><a href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/projecten?view=inzet&tab=planning') . '">Weekplanning openen</a></p><p><a href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/inzet/projectkaart?id=' . (int) $projectId) . '">Projectteam en zones</a></p></div>'
+  . '<div class="module"><strong>Personeelsplanning</strong><small>Projectteam, beschikbaarheid en geplande diensten. De weekkalender gebruikt de bestaande geautoriseerde Inzet-gegevens.</small><p><a href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/projecten?view=inzet&tab=planning&year='.$labourMonday->format('o').'&week='.$labourMonday->format('W')) . '">Centrale weekplanning openen</a></p><p><a href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/inzet/projectkaart?id=' . (int) $projectId) . '">Projectteam en zones</a></p></div>'
   . '<div class="module"><strong>OnSite · urencontrole</strong><small>Registraties beoordelen en, indien geactiveerd en bevoegd, goedkeuren en boeken.</small><p>'
   . ($inzetReviewUrl !== ''
-      ? '<a class="project-hours-action" href="' . $escape($inzetReviewUrl) . '">' . ($inzetCanApprove?'Uren beoordelen':'Aanwezigheid controleren') . '</a>'
+      ? '<a class="project-hours-action" href="' . $escape($inzetReviewUrl.'&week='.$labourMonday->format('o-\WW')) . '">' . ($inzetCanApprove?'Uren beoordelen':'Aanwezigheid controleren') . '</a>'
       : 'Beoordelingsfunctie niet beschikbaar voor dit project of account.')
   . '</p></div>'
   . '</div>' . $projectWeekHtml . $inzetHtml . '</div>';
@@ -1988,13 +2090,13 @@ $planningHtml = '';
 if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') !== 'enabled') {
   $planningHtml='<section class="project-panel"><h2>Planning</h2><p>Projectplanning nog niet geactiveerd.</p></section>';
 } elseif ($activeTab === 'planning') {
-  $planningHtml = '<section><h2>Projectplanning</h2><p>Activiteiten op basis van WBS-werkpakketten. Conceptplanning; geen uitvoeringsvrijgave.</p>';
+  $planningHtml = '<section class="project-panel project-baseline"><h2>Projectplanning</h2><p>Vaststellen van de planning geeft geen toestemming voor uitvoering.</p>';
   try {
     $planningSchema = $db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('office_project_plan_activities','office_project_plan_dependencies','office_project_plan_events')");
     if ((int)$planningSchema->fetchColumn() !== 3) {
       $planningHtml .= '<p>Planningsschema nog niet beschikbaar.</p>';
     } else {
-      $planningRows = $db->prepare('SELECT a.id,a.code,a.title,a.status,a.starts_at,a.ends_at,a.planned_minutes,a.revision,w.code AS wbs_code FROM office_project_plan_activities a INNER JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id WHERE a.project_id=? ORDER BY a.code,a.id');
+      $planningRows = $db->prepare('SELECT a.id,a.code,a.title,a.status,a.starts_at,a.ends_at,a.planned_minutes,a.revision,w.code AS wbs_code,pe.after_json AS progress_evidence FROM office_project_plan_activities a INNER JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id LEFT JOIN office_project_plan_events pe ON pe.project_id=a.project_id AND pe.activity_id=a.id AND pe.revision_after=a.revision AND pe.event_type=\'progress_recorded\' WHERE a.project_id=? ORDER BY a.code,a.id');
       $planningRows->execute([(int)$projectId]);
       $planningActivities = $planningRows->fetchAll(PDO::FETCH_ASSOC);
       // Read-only, project-scoped staffing check. Take-off and budget remain fail-closed.
@@ -2039,14 +2141,47 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
         $planningPersonnelAssigned,
         $planningWorkBudgetLocked // Canonical locked acceptance baseline.
       );
+      $states=array_unique(array_column($planningActivities,'status'));
+      $baselineLabel=match(true){
+        !$planningActivities=>'Geen activiteiten',
+        count($states)===1 && in_array('draft',$states,true)=>'Concept',
+        in_array('draft',$states,true)=>'Deels concept',
+        !array_diff($states,['planned','ready','in_progress','completed','done'])=>'Vastgesteld',
+        default=>'Controle nodig',
+      };
+      $planningHtml.='<p><strong>Planningstatus</strong> <output data-baseline-status>'.$baselineLabel.'</output></p>'
+        .'<p><strong>Uitvoeringsvoorwaarden</strong> '.($planningReadiness['ready']?'Voldaan':'Geblokkeerd')
+        .' · <a href="'.$escape($projectUrl.'&tab=werkvoorbereiding').'">Kickstart en vrijgave controleren</a></p>';
       $planningHtml .= '<h3>Uitvoeringsgereedheid (voorlopig)</h3>';
       $planningHtml .= '<p>Vrijgave wordt alleen beoordeeld op de projectgebonden Take-off, personeelsinzet, werkbegroting en volledige planningsgegevens.</p>';
-      $planningHtml .= '<ul>';
+      $planningHtml .= '<ul data-baseline-blockers>';
       foreach ($planningReadiness['blockers'] as $planningBlocker) {
         $planningHtml .= '<li>' . htmlspecialchars($planningBlocker, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</li>';
       }
       $planningHtml .= '</ul>';
+      $allDraft=$planningActivities!==[] && count(array_filter($planningActivities,static fn(array $a):bool=>$a['status']==='draft'))===count($planningActivities);
+      if(($_GET['baseline_saved']??'')==='1') $planningHtml.='<p role="status">Basisplanning vastgesteld.</p>';
+      if($allDraft && (!$planningReadiness['ready'] || !$canManage)){
+        $planningHtml.='<button type="button" disabled>Basisplanning definitief vaststellen</button>'
+          .(!$canManage?'<p>Beheerrecht vereist.</p>':'<p>Los eerst de bovenstaande blokkades op.</p>');
+      }
+      if($allDraft && $planningReadiness['ready'] && $canManage){
+        $revisionPairs=array_map(static fn(array $a):array=>[(int)$a['id'],(int)$a['revision']],$planningActivities);
+        $planningHtml.='<form class="office-dossier-form" method="post" action="'.$escape($projectUrl.'&tab=planning').'">'
+          .'<input type="hidden" name="csrf" value="'.$escape($csrfToken).'"><input type="hidden" name="planning_action" value="publish_baseline">'
+          .'<input type="hidden" name="baseline_revisions" value="'.$escape(json_encode($revisionPairs,JSON_THROW_ON_ERROR)).'">'
+          .'<p>Vaststellen vergrendelt de conceptactiviteiten. Dit is geen uitvoeringsvrijgave of personeelsboeking.</p><button type="submit">Basisplanning definitief vaststellen</button></form>';
+      } elseif($planningActivities!==[] && !$allDraft){
+        $planningHtml.='<p>Er zijn reeds vastgestelde activiteiten. Herziening van de basisplanning is nog niet beschikbaar.</p>';
+      }
       require_once dirname(__DIR__) . '/src/Project/OfficeProjectPlanningGantt.php';
+      // Only remove the legacy import prefix in the display copy.
+      $originalActivities=$planningActivities;
+      foreach($planningActivities as $position=>$activity){
+        if(preg_match('/^PB25-\d+$/D',(string)$activity['code'])){
+          $planningActivities[$position]['title']=preg_replace('/^Bronplanning v25\s*[-–—]\s*/iu','',(string)$activity['title']);
+        }
+      }
       $planningHtml .= \Brebo\Office\Project\OfficeProjectPlanningGantt::render($planningActivities);
       try {
         require_once dirname(__DIR__).'/src/Project/OfficeProjectPlanReader.php';
@@ -2067,7 +2202,39 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
           .'<button type="submit">Concept opslaan</button></form>';
       };
       if (($_GET['saved'] ?? '') === '1') $planningHtml .= '<p role="status">Conceptactiviteit opgeslagen.</p>';
-      if ($canManage) {
+      if ($simpleWorkspace && \Brebo\Office\Intake\OfficeMount::isTest()
+          && is_array($financeContracts) && \Brebo\Office\Intake\OfficeNavigation::financeVisible()) {
+        require_once dirname(__DIR__).'/src/Project/OfficeProjectDashboardSources.php';
+        require_once dirname(__DIR__).'/src/Project/OfficeProjectDashboardView.php';
+        $sources=new \Brebo\Office\Project\OfficeProjectDashboardSources($db,(string)$operator->operatorId);
+        $asOf=(new \DateTimeImmutable('today',new \DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
+        $costBookings=$laborValue=$combined=null;
+        if(getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'
+            && \Brebo\Office\Intake\OfficeNavigation::routeAvailable('/office-test/finance/administratie')){
+          try{$costBookings=$sources->bookedCosts((int)$projectId,$asOf);}
+          catch(\Throwable $error){error_log('Planning costs unavailable: '.$error::class);}
+        }
+        if(getenv('OFFICE_TEST_ACTUAL_LABOUR_COSTS_SCHEMA_VERIFIED')==='enabled'){
+          try{$laborValue=$sources->valuedLabor((int)$projectId,$asOf);}
+          catch(\Throwable $error){error_log('Planning labor unavailable: '.$error::class);}
+        }
+        try{
+          $combined=$sources::visibleCostTotal($costBookings,$laborValue);
+          $planBudget=($workBudgetView['currency']??'EUR')==='EUR'?($workBudgetView['kpis']['baseline_cents']??null):null;
+          $laborBudget=null;
+          if(is_int($planBudget)){
+            foreach(($workBudgetView['cost_lines']??[]) as $line){
+              if($line['cost_type']==='labor')$laborBudget=($laborBudget??0)+$line['baseline_cents'];
+            }
+          }
+          $planningHtml.='<section class="project-panel"><h3>Budget en kosten in euro’s</h3>'
+            .'<p>Begrote arbeid binnen de werkbegroting excl. btw: <strong>'
+            .(is_int($laborBudget)?'€ '.number_format($laborBudget/100,2,',','.'):'—').'</strong></p>'
+            .\Brebo\Office\Project\OfficeProjectDashboardView::costSummary($planBudget,$costBookings,$laborValue,$combined)
+            .'<p>— betekent onbekend. Geplande uren tellen niet mee als gemaakte kosten.</p></section>';
+        }catch(\Throwable $error){$planningHtml.='<p>Kostenoverzicht tijdelijk niet beschikbaar.</p>';}
+      }
+      if ($canManage && ($planningActivities===[] || $allDraft)) {
         $nodes = $db->prepare('SELECT id,code,title FROM office_project_wbs_nodes WHERE project_id=? ORDER BY sort_order,code,id');
         $nodes->execute([(int)$projectId]);
         $options = '';
@@ -2084,7 +2251,7 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
       }
       if ($planningActivities !== []) {
         $planningHtml .= '<div class="project-table-scroll"><table><thead><tr><th>Activiteit</th><th>Omschrijving</th><th>WBS</th><th>Start</th><th>Einde</th><th>Minuten</th><th>Status</th><th>Revisie</th></tr></thead><tbody>';
-        foreach ($planningActivities as $planningRow) {
+        foreach ($planningActivities as $position=>$planningRow) {
           $planningHtml .= '<tr>';
           foreach (['code','title','wbs_code','starts_at','ends_at','planned_minutes','status','revision'] as $planningColumn) {
             $planningHtml .= '<td>'.$escape((string)($planningRow[$planningColumn] ?? '—')).'</td>';
@@ -2095,7 +2262,7 @@ if ($activeTab === 'planning' && getenv('OFFICE_TEST_PROJECT_PLANNING_ENABLED') 
               .$planningFormStart.'<input type="hidden" name="planning_action" value="update_draft">'
               .'<input type="hidden" name="activity_id" value="'.(int)$planningRow['id'].'">'
               .'<input type="hidden" name="revision" value="'.(int)$planningRow['revision'].'">'
-              .$planningFields($planningRow).'</details></td></tr>';
+              .$planningFields($originalActivities[$position]).'</details></td></tr>';
           }
         }
         $planningHtml .= '</tbody></table></div>';
@@ -2491,7 +2658,7 @@ if ($simpleWorkspace && $activeTab==='overzicht') {
   $dashboardPlanHtml = '<p>Planning nog niet beschikbaar.</p>';
   if ($planningStatus !== null) {
     try {
-      $dashboardPlanRows = $db->prepare('SELECT a.code,a.title,a.status,a.starts_at,a.ends_at FROM office_project_plan_activities a INNER JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id WHERE a.project_id=? ORDER BY a.starts_at,a.code,a.id LIMIT 201');
+      $dashboardPlanRows = $db->prepare('SELECT a.code,a.title,a.status,a.starts_at,a.ends_at,pe.after_json AS progress_evidence FROM office_project_plan_activities a INNER JOIN office_project_wbs_nodes w ON w.project_id=a.project_id AND w.id=a.wbs_node_id LEFT JOIN office_project_plan_events pe ON pe.project_id=a.project_id AND pe.activity_id=a.id AND pe.revision_after=a.revision AND pe.event_type=\'progress_recorded\' WHERE a.project_id=? ORDER BY a.starts_at,a.code,a.id LIMIT 201');
       $dashboardPlanRows->execute([(int)$projectId]);
       $dashboardActivities = $dashboardPlanRows->fetchAll(PDO::FETCH_ASSOC);
       if (count($dashboardActivities)>200) {
@@ -2509,7 +2676,7 @@ if ($simpleWorkspace && $activeTab==='overzicht') {
   if ($onsiteReportsAvailable) {
     try {
       $communicationRows=\Brebo\Office\Inzet\OnSiteProjectReportRuntime::reports($db)->overviewForManager((int)$operator->operatorId,(int)$projectId);
-      $communicationKinds=['progress'=>'Voortgang','question'=>'Vraag','defect'=>'Gebrek','safety'=>'Veiligheid','material_request'=>'Materiaalaanvraag','ready'=>'Gereedmelding'];
+      $communicationKinds=['progress'=>'Projectmelding','question'=>'Vraag','defect'=>'Gebrek','safety'=>'Veiligheid','material_request'=>'Materiaalaanvraag','ready'=>'Gereedmelding'];
       if ($communicationRows===[]) $communicationHtml.='<p>Geen meldingen te beoordelen.</p>';
       else {
         $communicationHtml.='<ul>';
@@ -2546,12 +2713,25 @@ if ($simpleWorkspace && $activeTab==='overzicht') {
     }
   } else $communicationHtml.='<p>Projectmail nog niet beschikbaar.</p>';
   $communicationHtml.='</section>';
-  $dashboardHtml=$dashboardPlanHtml.$communicationHtml.$dashboardView::layout(
-    $metrics,$chartContent,
+  $projectAllocationHtml='';
+  if($financeVisible&&is_array($workBudgetView??null)&&!empty($workBudgetView['cost_lines'])){
+    try{
+      $allocation=\Brebo\Office\Dashboard\OfficePortfolioFinance::distribution([['currency'=>'EUR','vat_basis'=>'excluding','lines'=>$workBudgetView['cost_lines']]]);
+      $projectAllocationHtml='<section class="project-panel">'.\Brebo\Office\Dashboard\OfficeMainKpiView::allocation($allocation).'</section>';
+    }catch(Throwable $ignored){}
+  }
+  $scenarioHtml=$financeVisible && isset($workBudgetView) && is_array($workBudgetView)
+    ? $dashboardView::costScenario($budget,$visibleCostTotal,$workBudgetView['kpis']['awarded_cents']??null,$contract)
+    : '';
+  $dashboardDetails=$dashboardView::details(
+    $dashboardPlanHtml.$communicationHtml.$chartContent.$scenarioHtml.$projectAllocationHtml
+  );
+  $dashboardHtml=$dashboardView::layout(
+    $metrics,$dashboardDetails,
     '<p>'.$escape($activityCount>0 ? $activityCount.' WBS-planningsactiviteiten' : $overviewPlanLabel).'</p><p><a href="'.$escape($projectUrl.'&tab=planning').'">Planning openen</a> · <a href="'.$escape($projectUrl.'&tab=uitvoering').'">Uitvoering</a></p>',
     $attentionBlock.'<p><a href="'.$escape($projectUrl.'&tab=werkvoorbereiding').'">Kickstart en controles openen</a></p>',
     $projectBuildingContext,
-    $overviewTeamHtml.'<p><a href="'.$escape($projectUrl.'&tab=arbeid-inzet').'">Inzet openen</a></p>'
+    $overviewTeamHtml.'<p><a href="'.$escape($projectUrl.'&tab=arbeid-inzet').'">Arbeid openen</a></p>'
   );
   $projectBuildingContext='';
 }
@@ -2717,7 +2897,7 @@ $projectContractSourceHtml=$simpleWorkspace && in_array($activeTab,['werkbegroti
 
 // Keep the existing inline delivery outside Office-test until its asset route is released.
 $projectStyles = \Brebo\Office\Intake\OfficeMount::isTest()
-  ? '<link rel="stylesheet" href="/office-test/assets/office-project.css"><link rel="stylesheet" href="/office-test/assets/office-forms.css">'
+  ? '<link rel="stylesheet" href="/office-test/assets/office-project.css"><link rel="stylesheet" href="/office-test/assets/office-forms.css"><link rel="stylesheet" href="/office-test/assets/office-dashboard.css">'
   : '<style>' . (string)file_get_contents(dirname(__DIR__).'/resources/office-project.css') . '</style>';
 
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Project - BREBO Office</title>' . $projectStyles . '</head><body class="office-project-page"><div class="office-shell"><aside class="office-sidebar"><div class="office-brand">BREBO Office</div><nav aria-label="Hoofdnavigatie"><a class="office-side-item" href="' . $escape($homeUrl) . '">Overzicht</a><a class="office-side-item" aria-current="page" href="' . $escape(\Brebo\Office\Intake\OfficeMount::basePath() . '/projecten') . '">Projecten</a><a class="office-side-item" href="' . $escape($projectUrl . '&tab=arbeid-inzet') . '">Arbeid &amp; Inzet</a></nav></aside><main><p><a href="' . $escape($simpleWorkspace ? \Brebo\Office\Intake\OfficeMount::basePath().'/projecten' : $homeUrl) . '">' . ($simpleWorkspace?'← Projecten':'← Mijn werkplek') . '</a></p><section>' . $projectHeadingHtml . ($simpleWorkspace && $onsiteReportsAvailable ? '<nav class="project-tool-links" aria-label="Projectfuncties"><a class="project-onsite-action" href="/office-test/projecten/onsite-meldingen?id='.(int)$projectId.'">OnSite · Communicatie</a></nav>' : '') . $projectBuildingContext . $dossierNav . $inspectionActions . $projectContractSourceHtml . ($simpleWorkspace ? '' : $projectDocumentLinks) . $dossierTools . ($activeTab === 'overzicht' ? $dashboardHtml : '') . ($activeTab === 'gebouwen' ? '<div id="project-gebouwen">' . ($simpleWorkspace && $progressGraph!==''?'<section class="project-panel"><h3>Woningverdeling</h3>'.$progressGraph.'</section>':'') . $buildingHtml . $housingHtml . $totalsHtml . $formHtml . '</div>' : '') . ($activeTab === 'werkvoorbereiding' ? $workbenchHtml : '') . ($activeTab === 'uitvoering' ? $executionHtml . ($simpleWorkspace ? '' : $breakdownHtml) : '') . ($activeTab === 'oplevering' ? $handoverHtml : '') . ($activeTab === 'arbeid-inzet' ? $arbeidInzetHtml : '') . ($activeTab === 'werkbegroting' ? $workBudgetTabHtml . $financialSectionHtml : '') . ($activeTab === 'wbs-rbs' ? $breakdownHtml : '') . ($activeTab === 'planning' ? $planningHtml : '') . ($activeTab === 'inkoop' ? $purchaseSectionHtml : '') . ($activeTab === 'verkoop' ? $salesSectionHtml : '') . ($activeTab === 'dossier' ? $projectDossierHtml : '') . ($activeTab === 'vgm' ? $vgmSectionHtml : '') . ($activeTab === 'extra-werk' ? $extraWorkHtml : '')
@@ -2754,9 +2934,4 @@ echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="vie
           }
         })()
       : '')
-  . ($simpleWorkspace&&in_array($activeTab,['overzicht','arbeid-inzet','planning'],true)&&getenv('OFFICE_ONSITE_SCHEMA_VERIFIED')==='enabled'
-      ? (static function()use($liveClockNonce,$projectId):string {
-          require_once dirname(__DIR__).'/src/Inzet/OfficeInzetLiveClock.php';
-          return \Brebo\Office\Inzet\OfficeInzetLiveClock::render($liveClockNonce,(int)$projectId);
-        })() : '')
   . '</section></main></div></body></html>';

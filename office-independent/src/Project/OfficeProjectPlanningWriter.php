@@ -33,6 +33,12 @@ final class OfficeProjectPlanningWriter
 
         $this->db->beginTransaction();
         try {
+            $lock=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+            $existing=$this->db->prepare('SELECT status FROM office_project_plan_activities WHERE project_id=? ORDER BY id'.$lock);
+            $existing->execute([$projectId]);
+            foreach($existing->fetchAll(PDO::FETCH_COLUMN) as $status){
+                if($status!=='draft') throw new DomainException('Basisplanning vastgesteld; herziening vereist');
+            }
             $insert = $this->db->prepare(
                 'INSERT INTO office_project_plan_activities '
                 . '(project_id,wbs_node_id,code,title,starts_at,ends_at,planned_minutes,status,revision,created_by,updated_by) '
@@ -154,6 +160,199 @@ final class OfficeProjectPlanningWriter
         } catch (Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
             throw $e;
+        }
+    }
+
+    /**
+     * Preserve a historical source progress snapshot on a draft activity.
+     * This is not a current-day observation and never publishes the baseline.
+     * Replaying the same source identity is idempotent.
+     */
+    public function recordSourceProgress(
+        int $projectId,
+        int $activityId,
+        int $expectedRevision,
+        int $actorId,
+        bool $canManageProject,
+        float $percent,
+        string $snapshotDate,
+        string $sourceKey,
+        string $sourceSha256,
+        string $note
+    ): int {
+        $note = trim($note);
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $snapshotDate);
+        if (!$canManageProject || min($projectId, $activityId, $expectedRevision, $actorId) <= 0
+            || !is_finite($percent) || $percent < 0 || $percent > 100
+            || !$date || $date->format('Y-m-d') !== $snapshotDate
+            || !preg_match('/^PB25-[0-9]{4}$/D', $sourceKey)
+            || !preg_match('/^[a-f0-9]{64}$/D', $sourceSha256)
+            || $note === '' || strlen($note) > 2000 || !preg_match('//u', $note)) {
+            throw new DomainException('Ongeldige of onbevoegde bronvoortgang');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $lock = $this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+            $q = $this->db->prepare(
+                'SELECT * FROM office_project_plan_activities WHERE project_id=? AND id=?' . $lock
+            );
+            $q->execute([$projectId, $activityId]);
+            $current = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$current || (int)$current['revision'] !== $expectedRevision || $current['status'] !== 'draft') {
+                throw new DomainException('Bronvoortgang vereist de actuele conceptrevisie');
+            }
+            OfficeProjectPlanningPolicy::assertActivity($current);
+
+            $priorQuery = $this->db->prepare(
+                "SELECT after_json FROM office_project_plan_events
+                 WHERE project_id=? AND activity_id=? AND event_type='source_progress_imported'
+                 ORDER BY revision_after DESC LIMIT 1"
+            );
+            $priorQuery->execute([$projectId, $activityId]);
+            $priorJson = $priorQuery->fetchColumn();
+            $before = $priorJson === false
+                ? ['revision'=>$expectedRevision, 'status'=>'draft']
+                : json_decode((string)$priorJson, true, 512, JSON_THROW_ON_ERROR);
+            if ($priorJson !== false && ($before['source_sha256'] ?? null) === $sourceSha256) {
+                if (($before['source_key'] ?? null) !== $sourceKey
+                    || ($before['source_snapshot_date'] ?? null) !== $snapshotDate
+                    || (float)($before['progress_percent'] ?? -1) !== $percent) {
+                    throw new DomainException('Dezelfde bronhash bevat afwijkende voortgang');
+                }
+                $this->db->commit();
+                return $expectedRevision;
+            }
+
+            $after = [
+                'progress_percent' => $percent,
+                'source_snapshot_date' => $snapshotDate,
+                'source_key' => $sourceKey,
+                'source_sha256' => $sourceSha256,
+                'note' => $note,
+                'status' => 'draft',
+                'revision' => $expectedRevision + 1,
+            ];
+            $update = $this->db->prepare(
+                "UPDATE office_project_plan_activities
+                 SET updated_by=?,revision=revision+1
+                 WHERE project_id=? AND id=? AND revision=? AND status='draft'"
+            );
+            $update->execute([$actorId, $projectId, $activityId, $expectedRevision]);
+            if ($update->rowCount() !== 1) {
+                throw new DomainException('Gelijktijdige bronvoortgangswijziging gedetecteerd');
+            }
+            $this->recordEvent(
+                $projectId,
+                $activityId,
+                $expectedRevision,
+                $actorId,
+                'source_progress_imported',
+                $before,
+                $after
+            );
+            $this->db->commit();
+            return $expectedRevision + 1;
+        } catch (Throwable $error) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $error;
+        }
+    }
+
+    /** Record observed physical progress on an already established activity.
+     * The existing revision ledger is canonical; no second planning table.
+     * This does not publish drafts, release work, or approve costs or quality.
+     */
+    public function recordProgress(int $projectId,int $activityId,int $expectedRevision,int $actorId,bool $canManageProject,int $percent,string $note): int
+    {
+        $note=trim($note);
+        if (!$canManageProject || min($projectId,$activityId,$expectedRevision,$actorId)<=0 ||
+            $percent<0 || $percent>100 || $note==='' || strlen($note)>2000 || !preg_match('//u',$note)) {
+            throw new DomainException('Ongeldige of onbevoegde voortgangsregistratie');
+        }
+        $this->db->beginTransaction();
+        try {
+            $lock=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+            $q=$this->db->prepare('SELECT * FROM office_project_plan_activities WHERE project_id=? AND id=?'.$lock);
+            $q->execute([$projectId,$activityId]);
+            $current=$q->fetch(PDO::FETCH_ASSOC);
+            if (!$current || (int)$current['revision']!==$expectedRevision ||
+                !in_array($current['status'],['planned','ready','in_progress'],true)) {
+                throw new DomainException('Activiteit niet vastgesteld, gesloten of gewijzigd');
+            }
+            OfficeProjectPlanningPolicy::assertActivity($current);
+            if ($current['starts_at']===null || $current['ends_at']===null) throw new DomainException('Basisplanning ontbreekt');
+            $previous=$this->db->prepare("SELECT after_json FROM office_project_plan_events WHERE project_id=? AND activity_id=? AND event_type='progress_recorded' ORDER BY revision_after DESC LIMIT 1");
+            $previous->execute([$projectId,$activityId]);
+            $json=$previous->fetchColumn();
+            $before=$json===false?[]:json_decode((string)$json,true,512,JSON_THROW_ON_ERROR);
+            $observed=(new \DateTimeImmutable('now',new \DateTimeZone('Europe/Amsterdam')))->format('Y-m-d H:i:s');
+            $nextStatus=$percent===100?'done':($percent>0?'in_progress':$current['status']);
+            $after=['progress_percent'=>$percent,'observed_at'=>$observed,'note'=>$note,'status'=>$nextStatus,'revision'=>$expectedRevision+1];
+            $update=$this->db->prepare('UPDATE office_project_plan_activities SET status=?,updated_by=?,revision=revision+1 WHERE project_id=? AND id=? AND revision=?');
+            $update->execute([$nextStatus,$actorId,$projectId,$activityId,$expectedRevision]);
+            if ($update->rowCount()!==1) throw new DomainException('Gelijktijdige wijziging gedetecteerd');
+            $this->recordEvent($projectId,$activityId,$expectedRevision,$actorId,'progress_recorded',$before,$after);
+            $this->db->commit();
+            return $expectedRevision+1;
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /** Publish the exact reviewed project baseline, atomically with audit records.
+     * Authoritative gates are re-read inside the transaction, never supplied by POST.
+     * Publication does not release execution, create shifts or modify the budget.
+     */
+    public function publishBaseline(int $projectId,int $actorId,bool $canManageProject,array $expectedRevisions): int
+    {
+        if (!$canManageProject || min($projectId,$actorId)<=0 || $expectedRevisions===[]) {
+            throw new DomainException('Geen bevoegdheid of lege basisplanning');
+        }
+        $this->db->beginTransaction();
+        try {
+            $lock=$this->db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+            $q=$this->db->prepare('SELECT * FROM office_project_plan_activities WHERE project_id=? ORDER BY id'.$lock);
+            $q->execute([$projectId]);
+            $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            $actual=[];
+            foreach($rows as $row) $actual[(int)$row['id']]=(int)$row['revision'];
+            ksort($expectedRevisions);
+            if($actual!==$expectedRevisions) throw new DomainException('Basisplanning gewijzigd; controleer opnieuw');
+            $deps=$this->db->prepare('SELECT * FROM office_project_plan_dependencies WHERE project_id=? ORDER BY predecessor_id,successor_id'.$lock);
+            $deps->execute([$projectId]);
+            OfficeProjectPlanningPolicy::assertBaseline($rows,$deps->fetchAll(PDO::FETCH_ASSOC));
+            $team=$this->db->prepare('SELECT t.person_id FROM office_inzet_project_team t JOIN office_inzet_people p ON p.id=t.person_id WHERE t.project_id=? AND p.active=1'.$lock);
+            $team->execute([$projectId]);
+            $personnel=$team->fetchAll(PDO::FETCH_COLUMN)!==[];
+            $budget=$this->db->prepare('SELECT b.id FROM office_calc_work_budget_baselines b JOIN office_calc_crm_acceptance_transfers t ON t.id=b.acceptance_transfer_id WHERE t.office_project_id=? AND b.locked_at IS NOT NULL'.$lock);
+            $budget->execute([$projectId]);
+            $lockedBudget=$budget->fetchAll(PDO::FETCH_COLUMN)!==[];
+            // Lock project-wide dossier and critical questions before using the existing release policy.
+            $dossier=$this->db->prepare("SELECT id FROM office_project_start_dossiers WHERE project_id=? AND scope_type='project' AND scope_id=0".$lock);
+            $dossier->execute([$projectId]);
+            $dossierIds=$dossier->fetchAll(PDO::FETCH_COLUMN);
+            foreach($dossierIds as $id){
+                $questions=$this->db->prepare('SELECT id FROM office_project_start_questions WHERE dossier_id=?'.$lock);
+                $questions->execute([$id]); $questions->fetchAll(PDO::FETCH_COLUMN);
+            }
+            $released=(new OfficeProjectPlanningTakeoffGate($this->db))->isReleased($projectId);
+            $ready=OfficeProjectPlanningReadiness::assess($rows,$released,$personnel,$lockedBudget);
+            if(!$ready['ready']) throw new DomainException(implode('; ',$ready['blockers']));
+            $update=$this->db->prepare("UPDATE office_project_plan_activities SET status='planned',revision=revision+1,updated_by=? WHERE project_id=? AND id=? AND revision=? AND status='draft'");
+            foreach($rows as $row){
+                $id=(int)$row['id']; $revision=(int)$row['revision'];
+                $update->execute([$actorId,$projectId,$id,$revision]);
+                if($update->rowCount()!==1) throw new DomainException('Gelijktijdige wijziging gedetecteerd');
+                $after=$row; $after['status']='planned'; $after['revision']=$revision+1; $after['updated_by']=$actorId;
+                $this->recordEvent($projectId,$id,$revision,$actorId,'baseline_published',$row,$after);
+            }
+            $this->db->commit();
+            return count($rows);
+        } catch(Throwable $error) {
+            if($this->db->inTransaction()) $this->db->rollBack();
+            throw $error;
         }
     }
 

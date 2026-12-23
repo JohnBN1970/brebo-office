@@ -277,3 +277,6 @@
   .office-login-page .office-login-card { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none; }
   .office-login-page .office-login-card :is(input, button) { border: 1px solid ButtonText; }
 }
+
+/* Role focus is presentation-only; the current route stays visible. */
+.office-global-nav-v2 [data-office-nav-area][hidden]{display:none!important}

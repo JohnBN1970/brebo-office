@@ -267,6 +267,12 @@ try{
         &&!str_contains($encoded,$event(1))&&!str_contains($encoded,'original_text'),'notification excludes reviewed and private payload');
     $check($activity::panel($db,'1')==='','activity panel disabled without test gates');
     $check(!OnSiteProjectReportRuntime::enabled(),'new feature disabled without all test gates');
+    $sample=['kind'=>'progress','original_text'=>'Acht kozijnen geplaatst, maar bij B12 is het glas gebarsten.'];
+    $check(OnSiteProjectReports::categories($sample)===['progress','defect'],'one report has two categories');
+    $sample['original_text']='';
+    $check(OnSiteProjectReports::categories($sample)===['review'],'photo without text requires review');
+    $sample['automatic_language']=[['status'=>'translated','translated_text'=>'Twee glaslatten nodig.']];
+    $check(OnSiteProjectReports::categories($sample)===['material_request'],'translated speech yields a category');
     echo "ONSITE_PROJECT_REPORTS_MARIADB_PASS checks=".$checks."\n";
     require_once __DIR__.'/OfficeOnSiteOfficeMessagesFixture.php';
     verifyOnSiteOfficeMessages($db,$root,$storage,$tokens,$doc,$event(1));

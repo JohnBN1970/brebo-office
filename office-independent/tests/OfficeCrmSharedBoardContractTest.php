@@ -22,4 +22,10 @@ foreach ([$leads,$deals] as $page)
 if (!str_contains($leads,'/crm/aanvragen/board.js')) throw new RuntimeException('Lead script missing');
 if (str_contains($deals, 'rel=\\\"stylesheet\\\"')) throw new RuntimeException('Malformed Deals CSS link escaping');
 if (!str_contains($deals,'/crm/verkoopkansen/drag.js')) throw new RuntimeException('Deal script missing');
+$dealController=file_get_contents($public.'office-crm-opportunity-transition.php');
+$dealAjax=file_get_contents($public.'office-deal-ajax.js');
+foreach (["['calculaties','offertes'],true) ? 'same-origin' : 'no-referrer'", "hash_equals('https://'.\$allowed,\$origin)", "hash_equals((string)\$_SESSION['crm_opportunity_csrf']"] as $gate)
+ if (!str_contains($dealController,$gate)) throw new RuntimeException('Calc and quotation form origin/CSRF contract missing: '.$gate);
+foreach (["['preview_external_calc','confirm_external_calc']", 'dirtyForms().some(f=>f!==form)', 'if(e.defaultPrevented)return;', 'allowLeave=true;'] as $gate)
+ if (!str_contains($dealAjax,$gate)) throw new RuntimeException('Calc native-submit contract missing: '.$gate);
 echo "CRM_SHARED_BOARD_CONTRACT_OK\n";

@@ -1,0 +1,5 @@
+ALTER TABLE calculation_lines
+  ADD COLUMN calc_labor_norm DECIMAL(18,4) NULL DEFAULT NULL,
+  ADD COLUMN calc_labor_hours DECIMAL(18,4) NULL DEFAULT NULL,
+  ADD COLUMN calc_labor_hourly_rate DECIMAL(18,4) NULL DEFAULT NULL,
+  ADD COLUMN calc_labor_driver VARCHAR(16) NULL DEFAULT NULL

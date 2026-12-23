@@ -223,3 +223,26 @@ body.calc-standalone .calc-document-header{padding:7px 12px;margin-bottom:6px}bo
 .calc-recipe-template h4{margin:0 0 8px}
 .calc-recipe-template p{margin:6px 0 12px}
 .calc-recipe-template .calc-secondary-button{display:inline-flex;align-items:center}
+
+/* Confirmed external calculation: source-only chapter/paragraph/text rows. */
+.calc-list-view .calc-external-chapter th { background:var(--office-primary,#16436d); color:#fff; text-align:left; }
+.calc-list-view .calc-external-paragraph th { background:var(--office-muted-surface,#e7eef5); text-align:left; }
+.calc-list-view .calc-external-text td { padding-left:2rem; white-space:pre-wrap; overflow-wrap:anywhere; }
+.calc-list-view .calc-external-text small { font-weight:600; }
+
+/* Native workbench-only search and column views; no changes to calculation data. */
+.calc-grid-views{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px 12px;margin-top:8px;padding-top:8px;border-top:1px solid var(--office-line,#cbd4df)}
+.calc-grid-views label{display:flex;flex-direction:column;gap:4px;min-width:125px;margin:0;font-size:12px;font-weight:600;color:var(--office-text,#1d2732)}
+.calc-grid-views input,.calc-grid-views select{min-height:32px;max-width:100%;margin:0;padding:5px 7px;background:var(--office-surface,#fff);color:var(--office-text,#1d2732);border:1px solid var(--office-line,#b8c7d8);border-radius:4px;font:inherit}
+.calc-grid-views input[type=search]{width:230px}
+.calc-grid-view-actions{display:flex;flex-wrap:wrap;gap:5px}
+.calc-grid-view-actions button{min-height:32px;margin:0;padding:5px 9px;background:var(--office-surface,#fff);color:var(--office-blue,#205a98);border:1px solid var(--office-line,#b8c7d8);border-radius:4px}
+.calc-grid-view-actions button:disabled{opacity:.55;cursor:default}
+.calc-grid-view-status{flex:1 0 100%;margin:0;color:var(--office-muted,#566b81);font-size:12px}
+.calc-view-column-hidden{display:none!important}
+.calc-grid-filtering tr.calc-heading-folded,.calc-grid-filtering tr.calc-recipe-folded{display:table-row!important}
+.calc-grid-filtering tr.calc-filter-excluded{display:none!important}
+@media(max-width:680px){.calc-grid-views label{flex:1 1 145px}.calc-grid-views input[type=search]{width:100%}}
+@media print{.calc-grid-views{display:none!important}}
+#panel-data .calc-inline-row.calc-heading-folded,#panel-data .calc-inline-row.calc-recipe-folded{display:table-row!important}
+@media print{#panel-data .calc-inline-row.calc-heading-folded,#panel-data .calc-inline-row.calc-recipe-folded{display:none!important}}

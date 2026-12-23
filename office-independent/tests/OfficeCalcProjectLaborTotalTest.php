@@ -23,4 +23,21 @@ $r=OfficeCalcProjectLaborTotal::summarize([
  ['cost_type'=>'labor','labor_hours'=>'0.0000','quantity_decimal'=>'0','effective_quantity'=>'2.0000','rule_type'=>'adjustable','included'=>true],
 ]);
 $check(!$r['complete']&&$r['unknown_lines']===1,'Ontbrekende norm bij nulcontract mag geen verzonnen uren geven');
+$headings=[
+    ['id'=>10,'ancestor_ids'=>[]],
+    ['id'=>20,'ancestor_ids'=>[10]],
+    ['id'=>30,'ancestor_ids'=>[10,20]],
+    ['id'=>40,'ancestor_ids'=>[]],
+];
+$rollup=OfficeCalcProjectLaborTotal::byHeading([
+    ['heading_id'=>30,'cost_type'=>'labor','labor_hours'=>'2.0000','quantity_decimal'=>'2','effective_quantity'=>'3'],
+    ['heading_id'=>20,'cost_type'=>'labor','labor_hours'=>'4'],
+    ['heading_id'=>20,'cost_type'=>'labor','labor_hours'=>null],
+    ['heading_id'=>30,'cost_type'=>'labor','labor_hours'=>'99','rule_type'=>'option'],
+    ['heading_id'=>40,'cost_type'=>'material','cost_components'=>['labor'=>'2'],'labor_hours'=>'1.5'],
+    ['heading_id'=>999,'cost_type'=>'labor','labor_hours'=>'2'],
+],$headings);
+$check($rollup[30]['hours']==='3.0000'&&$rollup[30]['complete'],'Leaf hours or optional line incorrect');
+$check($rollup[10]['hours']==='7.0000'&&$rollup[20]['hours']==='7.0000'&&!$rollup[10]['complete']&&$rollup[10]['unknown_lines']===1,'Ancestor hours or missing evidence incorrect');
+$check($rollup[40]['hours']==='1.5000'&&$rollup[0]['hours']==='2.0000','Separate chapter or unassigned hours incorrect');
 echo "PROJECT_LABOR_TOTAL_OK\n";

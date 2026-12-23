@@ -6,6 +6,33 @@ namespace Brebo\Office\Project;
 /** Compact, read-only dashboard. Unknown source values remain unknown. */
 final class OfficeProjectDashboardView
 {
+    /** Estimates stay in this browser. Never infer matched orders from invoice totals. */
+    public static function costScenario(?int $budget, ?int $posted, ?int $orders, ?int $contract): string
+    {
+        $html='<section class="project-panel"><h3>Budgetruimte en resterend werk</h3>'
+            .'<p>Bedragen in euro’s, exclusief btw. De geboekte kosten bevatten de zichtbare inkoop, overige boekingen en gewaardeerde arbeid.</p>'
+            .'<div class="project-metrics">'
+            .self::metric('Werkbegroting',self::money($budget),'Vastgestelde kostprijs')
+            .self::metric('Geboekt inclusief arbeid',self::money($posted),'Tot de peildatum')
+            .self::metric('Verstrekte inkooporders',self::money($orders),'Kan al gedeeltelijk zijn gefactureerd');
+        $room=$budget!==null && $posted!==null?$budget-$posted:null;
+        $html.=self::metric($room!==null && $room<0?'Boven begroting':'Budget na boekingen',
+            self::money($room===null?null:abs($room)),'Vóór resterend werk en open verplichtingen').'</div>';
+        if($posted===null || $budget===null){
+            return $html.'<p>Voor het rekenscenario zijn een vastgestelde werkbegroting en een controleerbaar totaal van boekingen en arbeid nodig.</p></section>';
+        }
+        $html.='<details data-cost-scenario data-posted="'.$posted.'" data-budget="'.$budget.'" data-contract="'.$contract.'">'
+            .'<summary>Verwachte eindkosten berekenen</summary>'
+            .'<p>Vul alleen kosten in die nog niet zijn geboekt. Controleer per order welk deel al op een factuur staat. Neem elk bedrag één keer op. Vul 0 in als er niets resteert.</p>'
+            .'<p>Dit scenario blijft in dit scherm en verandert de werkbegroting en de boekhouding niet.</p>'
+            .'<fieldset><legend>Nog te boeken, excl. btw</legend>';
+        foreach(['Open orderbedrag na factuurcontrole','Resterende arbeid buiten orders','Materiaal buiten orders','Overige kosten buiten orders'] as $label){
+            $html.='<label>'.$label.' (€) <input data-estimate type="text" inputmode="decimal" maxlength="16" autocomplete="off" placeholder="0,00"></label>';
+        }
+        return $html.'</fieldset><p><button type="button" data-reset-estimate>Invoer wissen</button></p>'
+            .'<output aria-live="polite">Vul alle vier bedragen in om het scenario te berekenen.</output></details></section>';
+    }
+
     private static function e(string $s): string
     {
         return htmlspecialchars($s, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
@@ -190,14 +217,22 @@ final class OfficeProjectDashboardView
         return $html.$planHtml.'<p class="project-muted">Activiteitentellingen zijn geen gewogen fysieke uitvoeringspercentages. Woningverdeling en verstreken tijd tellen niet als uitvoeringsvoortgang.</p><a href="'.self::e($base.'&tab=planning').'">Planning openen</a></div>';
     }
 
-    public static function layout(string $metrics,string $chart,string $plan,string $attention,string $buildings,string $team): string
+    /** Secondary evidence stays available, but does not dominate the first screen. */
+    public static function details(string $content,string $summary='Meer projectinformatie'): string
     {
-        return '<div class="project-dashboard project-dashboard-compact"><h2>Project in één oogopslag</h2>'.$metrics.$chart
+        if (trim($content)==='') return '';
+        return '<details class="project-dashboard-details"><summary>'.self::e($summary).'</summary>'
+            .'<div class="project-dashboard-details__content">'.$content.'</div></details>';
+    }
+
+    public static function layout(string $metrics,string $details,string $plan,string $attention,string $buildings,string $team): string
+    {
+        return '<div class="project-dashboard project-dashboard-compact"><h2>Project in één oogopslag</h2>'.$metrics
             .'<div class="project-dashboard-grid">'
             .'<article class="project-panel"><h3>Planning &amp; uitvoering</h3>'.$plan.'</article>'
             .'<article class="project-panel"><h3>Aandachtspunten</h3>'.$attention.'</article>'
             .'<article class="project-panel"><h3>Gebouwen</h3>'.$buildings.'</article>'
             .'<article class="project-panel"><h3>Projectteam</h3>'.$team.'</article>'
-            .'</div></div>';
+            .'</div>'.$details.'</div>';
     }
 }

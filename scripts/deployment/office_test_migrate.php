@@ -323,6 +323,7 @@ echo "OFFICE_TEST_ORDER_SERIES_QUOTATION_V2_PASS\\n";
 // This runner is explicitly restricted to the isolated Office-test config above.
 // Parent tables are checked before any DDL; this does not enable feature flags.
 $quotationEvidenceMigrations = [
+    '20261222_calendar_versions.sql' => ['office_calendar_versions','office_operator_accounts'],
     '20261201_deal_accepted_quotation_basis.sql' => [
         'office_deal_accepted_quotation_basis',
         'office_calc_crm_acceptance_transfers',
@@ -358,7 +359,7 @@ foreach ($quotationEvidenceMigrations as $file => [$targetTable, $parentTable]) 
         || !str_ends_with($sql, 'ENGINE=InnoDB;') && !str_ends_with($sql, 'ENGINE=InnoDB')) {
         throw new RuntimeException('QUOTATION_MIGRATION_SCOPE_INVALID='.$file);
     }
-    $migrationId = 'issued-quotation-'.$file;
+    $migrationId = ($targetTable==='office_calendar_versions'?'agenda-':'issued-quotation-').$file;
     $migrationHash = hash('sha256', $sql);
     $lookup->execute([$migrationId]);
     $previousHash = $lookup->fetchColumn();
@@ -413,6 +414,12 @@ require_once $candidate.'/src/Maintenance/OfficeMaintenanceSchema.php';
 \Brebo\Office\Maintenance\OfficeMaintenanceSchema::migrate($db);
 echo "OFFICE_TEST_MAINTENANCE_SCHEMA_PASS\n";
 
+if (($config['OFFICE_TEST_AI_KNOWLEDGE_ENABLED']??'')==='enabled'
+    && ($config['OFFICE_TEST_AI_KNOWLEDGE_SCHEMA_VERIFIED']??'')==='enabled') {
+    require_once $candidate.'/src/Documents/OfficeKnowledgeApprovalSchema.php';
+    \Brebo\Office\Documents\OfficeKnowledgeApprovalSchema::migrate($db,true);
+}
+
 // The central report approval schema must already be present. Explicit opt-in
 // only; no automatic grants or runtime feature activation from this migration.
 if(($config['OFFICE_TEST_BUILDING_REPORT_APPROVAL_ENABLED']??'')==='enabled'){
@@ -449,6 +456,10 @@ officeTestMigrateDealCustomerIntake($db, $candidate);
 if (getenv('OFFICE_TEST_STOCK_SCHEMA_INSTALL') === 'enabled') {
     require_once __DIR__.'/office_test_stock_ledger_migration.php';
     officeTestMigrateStockLedger($db, $candidate);
+}
+if (getenv('OFFICE_TEST_STOCK_QUARANTINE_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_stock_quarantine_migration.php';
+    officeTestMigrateStockQuarantine($db,$candidate,true);
 }
 
 // Explicitly approved isolated FTD identity migration; no runtime activation.
@@ -524,4 +535,16 @@ if (getenv('OFFICE_TEST_MARKET_MONITOR_SCHEMA_INSTALL') === 'enabled') {
 if (getenv('OFFICE_TEST_STRATEGY_SCHEMA_INSTALL') === 'enabled') {
     require_once __DIR__.'/office_test_strategy_migration.php';
     officeTestMigrateStrategy($db,$candidate);
+}
+
+// External Calc history is explicitly test-only. Schema installation grants no import rights.
+if (getenv('OFFICE_TEST_CALC_EXTERNAL_HISTORY_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_calc_external_history_migration.php';
+    officeTestMigrateCalcExternalHistory($db,$candidate);
+}
+
+// Additive spatial concept revisions; no runtime feature activation and no VPS DDL.
+if (getenv('OFFICE_TEST_BUILDING_MODEL_SCHEMA_INSTALL') === 'enabled') {
+    require_once __DIR__.'/office_test_building_model_migration.php';
+    officeTestMigrateBuildingModel($db,$candidate);
 }

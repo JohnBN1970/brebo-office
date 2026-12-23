@@ -34,6 +34,14 @@ if (str_contains($html, 'Financiële stuurinformatie') || str_contains($html,'ar
 putenv('OFFICE_BASE_PATH=/office-test');
 $dossier=['registered_dossier'=>['invoice'=>['id'=>42,'invoice_number'=>'SYNTH-42','supplier_name'=>'<script>supplier</script>','invoice_date'=>'2026-12-01','due_date'=>'2026-12-31','currency'=>'EUR','project_ids'=>[4],'subtotal'=>'100.00','vat_total'=>'21.00','total'=>'121.00'],'documents'=>[[]],'lines'=>[],'events'=>[]],'can_edit_dossier'=>true,'upload_csrf'=>'fixture','editable_projects'=>[]];
 $detail=OfficeFinanceView::render($dossier,'dossier');
+$questionsDown=OfficeFinanceView::render($dossier+['invoice_questions_unavailable'=>true,'invoice_questions'=>[['subject'=>'MUST NOT RENDER']]],'dossier');
+if(!str_contains($questionsDown,'Vragen en opmerkingen zijn tijdelijk niet beschikbaar')
+  ||!str_contains($questionsDown,'Originele factuur bekijken')
+  ||str_contains($questionsDown,'name="action" value="create_question"')
+  ||str_contains($questionsDown,'name="action" value="reply_question"')
+  ||str_contains($questionsDown,'Er zijn nog geen vragen of opmerkingen')
+  ||str_contains($questionsDown,'MUST NOT RENDER'))throw new RuntimeException('Missing optional conversation store must not hide native dossier or enable question actions');
+
 foreach(['finance-dossier-layout','finance-dossier-header-grid','finance-dossier-total','document=1','Terug naar inkoopregister','name="action" value="save_header"','name="action" value="save_lines"'] as $expected)if(!str_contains($detail,$expected))throw new RuntimeException('Missing purchase detail: '.$expected);
 if(str_contains($detail,'<script>supplier</script>')||strpos($detail,'finance-dossier-pdf')>strpos($detail,'finance-dossier-details'))throw new RuntimeException('Purchase detail escaping or pane order');
 $dossier['can_edit_dossier']=false;
@@ -118,6 +126,50 @@ try{
   $html=OfficeFinanceView::render(['upload_csrf'=>'fixture','can_upload_drafts'=>true,'extraction_queue_enabled'=>true,'drafts'=>[['id'=>$ids[0],'created_at'=>'2026-12-14','mime'=>'application/pdf','status'=>'uploaded_not_processed','queue_state'=>'queued']]],'new');
   if(!str_contains($html,'In wachtrij')||!str_contains($html,'max. 20'))throw new RuntimeException('Durable queue UI');
 }finally{foreach(array_merge(glob($root.'/*')?:[],glob($root.'/.draft-*')?:[])as$path)if(is_file($path))unlink($path);rmdir($root);}
+require_once dirname(__DIR__).'/src/Finance/OfficeFinanceMoneybirdRoundTrip.php';
+$round=\Brebo\Office\Finance\OfficeFinanceMoneybirdRoundTrip::class;
+$root=sys_get_temp_dir().'/finance-moneybird-test-'.bin2hex(random_bytes(8));mkdir($root,0700);
+try{
+  $id=str_repeat('a',32);$file=str_repeat('c',48).'.pdf';$bytes="%PDF-1.4\n%%EOF\n";$sha=hash('sha256',$bytes);
+  file_put_contents($root.'/'.$file,$bytes);
+  $record=['id'=>$id,'operator_id'=>'1','file'=>$file,'mime'=>'application/pdf','sha256'=>$sha,'status'=>'uploaded_not_processed',
+    'created_at'=>gmdate('c'),'source'=>['kind'=>'functional_mail_attachment','automatic_intake'=>true,'sha256'=>$sha]];
+  $extractor::saveLocked($root,$record);
+  $authorize=static fn()=>true;$calls=0;
+  $request=static function($method,$path,$payload)use(&$calls,$sha,$bytes){
+    $calls++;
+    if($method==='POST'){
+      if(base64_decode($payload['content_base64'],true)!==$bytes||$payload['expected_administration_id']!=='999')throw new RuntimeException('Incorrect submission source');
+      return ['status'=>'ok','provider'=>'moneybird','document'=>['provider'=>'moneybird','source_sha256'=>$sha,
+        'provider_administration_id'=>'999','provider_document_id'=>'100','provider_attachment_id'=>'900','status'=>'uploaded_untyped']];
+    }
+    return ['status'=>'recognized','provider'=>'moneybird','source_sha256'=>$sha,'source_bytes_verified'=>true,
+      'provider_administration_id'=>'999','provider_document_id'=>'100','provider_attachment_id'=>'900','proposal'=>[
+        'supplier_name'=>'Test','reference'=>'TEST','net'=>'100.00','gross'=>'121.00','currency'=>'EUR',
+        'lines'=>[['provider_line_id'=>'10','description'=>'Test','quantity'=>'2','unit_price'=>'50','net_amount'=>'100',
+          'tax_rate_id'=>'5','tax_percentage'=>'21','ledger_account_id'=>'6','ledger_name'=>'Inkoop diensten']]]];
+  };
+  if($round::work($root,'999',time()-60,$authorize,$request,str_repeat('0',64))['processed']!==0||$calls!==0)throw new RuntimeException('Unexpected sandbox source accepted');
+  $counts=$round::work($root,'999',time()-60,static fn()=>false,$request,$sha);
+  if($counts['denied']!==1||$calls!==0)throw new RuntimeException('Moneybird missing authorization');
+  $denied=$extractor::record($root,$id,'1');
+  if(($denied['moneybird_recognition']['next_at']??0)<=time()||$round::work($root,'999',time()-60,$authorize,$request,$sha)['processed']!==0)throw new RuntimeException('Denied work monopolizes worker');
+  $denied['moneybird_recognition']['next_at']=0;$extractor::saveLocked($root,$denied);
+  if($round::work($root,'999',time()-60,$authorize,$request,$sha)['waiting']!==1||$calls!==1)throw new RuntimeException('Moneybird submission missing');
+  $saved=$extractor::record($root,$id,'1');
+  if($saved['moneybird_recognition']['state']!=='waiting'||$saved['status']!==$record['status'])throw new RuntimeException('Moneybird receipt lost');
+  $round::work($root,'999',time()-60,$authorize,$request,$sha);
+  if($calls!==1)throw new RuntimeException('Moneybird poll delay missing');
+  $saved['moneybird_recognition']['next_at']=0;$extractor::saveLocked($root,$saved);
+  if($round::work($root,'999',time()-60,$authorize,$request,$sha)['recognized']!==1||$calls!==2)throw new RuntimeException('Moneybird return missing');
+  $saved=$extractor::record($root,$id,'1');
+  if(isset($saved['review'])||$saved['status']!==$record['status']||$saved['moneybird_recognition']['proposal']['lines'][0]['ledger_name']!=='Inkoop diensten')throw new RuntimeException('Moneybird overwrote review or lost rubrication');
+  $round::work($root,'999',time()-60,$authorize,$request,$sha);
+  if($calls!==2)throw new RuntimeException('Moneybird repeated completed document');
+  $saved['moneybird_recognition']['state']='submitting';$saved['moneybird_recognition']['next_at']=0;
+  $extractor::saveLocked($root,$saved);
+  if($round::work($root,'999',time()-60,$authorize,$request,$sha)['reconciliation']!==1||$calls!==2)throw new RuntimeException('Moneybird replayed uncertain write');
+}finally{foreach(array_merge(glob($root.'/*')?:[],glob($root.'/.draft-*')?:[])as$path)if(is_file($path))unlink($path);rmdir($root);}
 require_once dirname(__DIR__).'/src/Finance/OfficeFinanceAutomaticMailIntake.php';
 $autoClass=\Brebo\Office\Finance\OfficeFinanceAutomaticMailIntake::class;
 if(!$autoClass::looksLikeInvoice(['filename'=>'factuur123.pdf','subject'=>'Levering'])||
@@ -126,10 +178,99 @@ if(!$autoClass::looksLikeInvoice(['filename'=>'factuur123.pdf','subject'=>'Lever
   $autoClass::looksLikeInvoice(['filename'=>'factuur.zip','subject'=>'Factuur']))throw new RuntimeException('Automatic mail conservative recognition');
 $fixtureDb->exec("ALTER TABLE office_mail_messages ADD COLUMN classification_status TEXT DEFAULT 'unprocessed';
   CREATE TABLE office_mail_board_routes(message_id INTEGER,module_key TEXT,suggested_module TEXT,suggestion_reason TEXT,changed_by_operator_id INTEGER);
-  CREATE TABLE office_finance_invoice_documents(sha256 TEXT);
   INSERT INTO office_mail_board_routes VALUES(1,'finance','finance','Voorstel op basis van gecontroleerde Zoho-map',NULL),(2,'finance','finance','Voorstel op basis van gecontroleerde Zoho-map',NULL)");
+$nativeSchemaFixture=<<<'SQL'
+  CREATE TABLE office_development_migrations(migration_id TEXT PRIMARY KEY,checksum TEXT NOT NULL);
+  CREATE TABLE office_finance_invoices(id INTEGER PRIMARY KEY,supplier_id INTEGER,supplier_name VARCHAR(255) NOT NULL COLLATE NOCASE,invoice_number VARCHAR(128) NOT NULL COLLATE NOCASE,invoice_date TEXT,due_date TEXT,currency TEXT,subtotal TEXT,vat_total TEXT,total TEXT,status TEXT,created_by TEXT);
+  CREATE TABLE office_finance_invoice_documents(id INTEGER PRIMARY KEY,invoice_id INTEGER NOT NULL,document_id INTEGER,document_reference TEXT,created_at TEXT,sha256 CHAR(64) NOT NULL,storage_reference VARCHAR(255) NOT NULL,mime_type VARCHAR(64) NOT NULL);
+  CREATE TABLE office_finance_invoice_lines(id INTEGER PRIMARY KEY,invoice_id INTEGER,line_number INTEGER,description TEXT,quantity TEXT,unit TEXT,unit_price TEXT,net_amount TEXT,vat_rate TEXT,vat_amount TEXT,office_project_id INTEGER);
+  CREATE TABLE office_finance_invoice_events(id INTEGER PRIMARY KEY,invoice_id INTEGER,event_type TEXT,operator_id TEXT,event_data TEXT);
+  CREATE UNIQUE INDEX uq_finance_original_sha256 ON office_finance_invoice_documents(sha256);
+  CREATE UNIQUE INDEX uq_finance_original_invoice ON office_finance_invoice_documents(invoice_id);
+  CREATE UNIQUE INDEX uq_finance_supplier_invoice ON office_finance_invoices(supplier_name,invoice_number);
+  CREATE TABLE office_projects(id INTEGER,title TEXT);
+  INSERT INTO office_projects VALUES(10,'Fixture A'),(20,'Fixture B');
+  CREATE TABLE office_project_memberships(operator_id INTEGER,project_id INTEGER,permission TEXT);
+  INSERT INTO office_project_memberships VALUES(1,10,'manage'),(2,20,'manage');
+  CREATE TABLE fixture_registration_failure(enabled INTEGER);
+  INSERT INTO fixture_registration_failure VALUES(0);
+  CREATE TRIGGER fixture_fail_event BEFORE INSERT ON office_finance_invoice_events
+    WHEN (SELECT enabled FROM fixture_registration_failure)=1 BEGIN SELECT RAISE(ABORT,'fixture'); END;
+SQL;
+$fixtureDb->exec($nativeSchemaFixture);
 $auto=new $autoClass($fixtureDb,'1',1,'2026-12-01');
+$nativeSchema=\Brebo\Office\Finance\OfficeFinanceNativeSourceSchema::class;
+$blocked=static function(callable $fn):void{
+  try{$fn();}catch(\DomainException|\InvalidArgumentException|\OutOfBoundsException|\RuntimeException $error){return;}
+  throw new \LogicException('Unsafe native registration unexpectedly succeeded');
+};
+$blocked(fn()=>$auto->preflight()); // Even intact columns alone are not verified.
+$fixtureDb->prepare('INSERT INTO office_development_migrations VALUES(?,?)')->execute([$nativeSchema::ID,$nativeSchema::checksum()]);
 $auto->preflight();
+// Use an independent database: Xdebug may retain a read statement from preflight.
+$missingIndexDb=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$missingIndexDb->exec(str_replace('CREATE UNIQUE INDEX uq_finance_original_sha256 ON office_finance_invoice_documents(sha256);','',$nativeSchemaFixture));
+$missingIndexDb->prepare('INSERT INTO office_development_migrations VALUES(?,?)')->execute([$nativeSchema::ID,$nativeSchema::checksum()]);
+$blocked(fn()=>$nativeSchema::requireVerified($missingIndexDb));
+
+require_once dirname(__DIR__).'/src/Finance/OfficeFinanceNativeRegistration.php';
+$registration=new \Brebo\Office\Finance\OfficeFinanceNativeRegistration($fixtureDb);
+$nativeRegistration=\Brebo\Office\Finance\OfficeFinanceNativeRegistration::class;
+$root=sys_get_temp_dir().'/finance-register-'.bin2hex(random_bytes(6));mkdir($root,0700);
+try{
+  $bytes="%PDF-1.4\n% Fixture purchase\n%%EOF\n";
+  $file=str_repeat('a',48).'.pdf';$id=str_repeat('b',32);file_put_contents($root.'/'.$file,$bytes);
+  $sha=hash('sha256',$bytes);
+  $fixtureDb->prepare('UPDATE office_mail_attachments SET sha256=? WHERE id=1')->execute([$sha]);
+  $record=['id'=>$id,'operator_id'=>'1','file'=>$file,'mime'=>'application/pdf','sha256'=>$sha,
+    'status'=>'manual_review_complete','created_at'=>'2026-12-18T12:00:00Z','reviewed_by'=>'1','reviewed_at'=>'2026-12-18T12:00:00Z','office_project_id'=>10,
+    'source'=>['kind'=>'functional_mail_attachment','attachment_id'=>1,'message_id'=>1,'sha256'=>$sha],
+    'review'=>['supplier_name'=>'Fixture Supplier','invoice_number'=>'SYNTH-42','invoice_date'=>'2026-12-18','due_date'=>'','amount_inc_vat'=>'121.00','vat_amount'=>'21.00'],
+    'review_lines'=>[['description'=>'Fixture materials','quantity'=>'1','unit'=>'stuk','unit_price'=>'100.00','line_total'=>'100.00','vat_rate'=>'21']]];
+  $write=static function(array $row)use($root):void{file_put_contents($root.'/'.$row['id'].'.json',json_encode($row,JSON_THROW_ON_ERROR));};
+  $attempt=static function(array $row,string $actor)use($registration,$root,$nativeRegistration):int{
+    $lock=\Brebo\Office\Finance\OfficeFinanceDraftExtraction::lock($root,$row['id']);
+    try{return $registration->registerLocked($actor,$root,$row['id'],$nativeRegistration::reviewToken($row));}
+    finally{fclose($lock);}
+  };
+  $write($record);
+  $blocked(fn()=>$attempt($record,'2'));
+  $bad=$record;$bad['office_project_id']=20;$write($bad);$blocked(fn()=>$attempt($bad,'1'));$write($record);
+  $fixtureDb->exec('UPDATE office_mail_mailbox_access SET can_read=0 WHERE mailbox_id=1');
+  $blocked(fn()=>$attempt($record,'1'));
+  $fixtureDb->exec('UPDATE office_mail_mailbox_access SET can_read=1 WHERE mailbox_id=1');
+  $bad=$record;$bad['review']['amount_inc_vat']='121.01';$write($bad);$blocked(fn()=>$attempt($bad,'1'));$write($record);
+  $bad=$record;$bad['status']='manual_review_incomplete';$write($bad);$blocked(fn()=>$attempt($bad,'1'));$write($record);
+  $blocked(fn()=>$registration->registerLocked('1',$root,$id,str_repeat('0',64)));
+  file_put_contents($root.'/'.$file,$bytes.'changed');$blocked(fn()=>$attempt($record,'1'));file_put_contents($root.'/'.$file,$bytes);
+  if((int)$fixtureDb->query('SELECT COUNT(*) FROM office_finance_invoices')->fetchColumn()!==0)throw new RuntimeException('Rejected attempts created a native invoice');
+  // Force the last write to fail: header, lines and document must all roll back.
+  $fixtureDb->exec('UPDATE fixture_registration_failure SET enabled=1');
+  $blocked(fn()=>$attempt($record,'1'));
+  foreach(['invoices','invoice_lines','invoice_documents','invoice_events'] as $table)
+    if((int)$fixtureDb->query('SELECT COUNT(*) FROM office_finance_'.$table)->fetchColumn()!==0)throw new RuntimeException('Partial registration');
+  $fixtureDb->exec('UPDATE fixture_registration_failure SET enabled=0');
+  $native=$attempt($record,'1');
+  if($attempt($record,'1')!==$native||$registration->registeredId('1',$record)!==$native)throw new RuntimeException('Same original replay duplicated');
+  $d=(new \Brebo\Office\Finance\OfficeFinanceDraftRegister($fixtureDb))->findVisible('1',$native);
+  if($d['invoice']['status']!=='draft'||$d['invoice']['supplier_id']!==null||$d['invoice']['total']!=='121.00'
+    ||count($d['lines'])!==1||$d['lines'][0]['net_amount']!=='100.00'||$d['lines'][0]['vat_amount']!=='21.00'
+    ||$d['documents'][0]['sha256']!==$sha||$d['documents'][0]['storage_reference']!==$file
+    ||$d['events'][0]['event_type']!=='native_draft_registered')throw new RuntimeException('Native dossier/amounts/source not preserved');
+  $blocked(fn()=>(new \Brebo\Office\Finance\OfficeFinanceDraftRegister($fixtureDb))->findVisible('2',$native));
+  $other=$record;unset($other['source']);$other['id']=str_repeat('c',32);$other['operator_id']='2';$other['reviewed_by']='2';$other['office_project_id']=20;
+  $write($other);$blocked(fn()=>$attempt($other,'2'));
+  $other['file']=str_repeat('d',48).'.pdf';file_put_contents($root.'/'.$other['file'],$bytes.'Other');
+  $other['sha256']=hash_file('sha256',$root.'/'.$other['file']);$other['review']['supplier_name']='fixture supplier';
+  $write($other);$blocked(fn()=>$attempt($other,'2'));
+  if((int)$fixtureDb->query('SELECT COUNT(*) FROM office_finance_invoices')->fetchColumn()!==1)throw new RuntimeException('Cross-operator duplicate inserted');
+  $auto->preflight();
+  $html=OfficeFinanceView::render(['upload_csrf'=>'fixture','draft'=>$record+['project_choices'=>[10=>'Fixture A'],'registration_available'=>true,'review_token'=>$nativeRegistration::reviewToken($record)]],'draft');
+  if(!str_contains($html,'value="register_native"')||!str_contains($html,'confirm_original_eur'))throw new RuntimeException('Explicit review registration action absent');
+  $html=OfficeFinanceView::render(['upload_csrf'=>'fixture','draft'=>$record+['registered'=>true,'registered_invoice_id'=>$native]],'draft');
+  if(str_contains($html,'value="register_native"')||!str_contains($html,'Naar geregistreerd inkoopconcept'))throw new RuntimeException('Registered original remained editable');
+}finally{foreach(array_merge(glob($root.'/*')?:[],glob($root.'/.draft-*')?:[])as$path)if(is_file($path))unlink($path);rmdir($root);}
+
 if(!$auto->eligible(1)||$auto->eligible(2))throw new RuntimeException('Automatic mail explicit mailbox and route');
 $fixtureDb->exec("UPDATE office_mail_board_routes SET suggestion_reason='Voorlopige trefwoordherkenning' WHERE message_id=1");
 if($auto->eligible(1))throw new RuntimeException('Keyword route alone allowed automatic intake');

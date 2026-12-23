@@ -203,7 +203,10 @@ if (!is_string($previewScript) || !str_contains($previewScript, "brebo-office-ro
     || !str_contains($previewScript, "picker.addEventListener('change'")
     || !str_contains($previewScript, 'Voorbeeld: ')
     || !str_contains($out, 'id="office-role-preview"')
-    || !str_contains($out, 'id="office-role-preview-status"')) {
+    || !str_contains($out, 'id="office-role-preview-status"')
+    || !str_contains($out, 'data-office-nav-area="werkplek"')
+    || !str_contains($nav, 'data-office-nav-area="projecten"')
+    || !str_contains($out, 'value="RL-007" data-office-preview-groups="werkplek,directie,projecten,bedrijfsvoering,informatie"')) {
     throw new RuntimeException('Role preview selection is not wired to visible Office-test UI');
 }
 if (str_contains($out, '<script>(function(){document.addEventListener("DOMContentLoaded",function(){var picker=')) {
@@ -334,6 +337,11 @@ if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Relaties</sum
 $projectNav=OfficeNavigation::mainV2('/office-test/projecten');
 if (!str_contains($projectNav,'Arbeid &amp; Inzet')
   || !preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Projecten</summary>~sU',$projectNav)) throw new RuntimeException('Inzet must belong to Projecten');
+$personnelPage=file_get_contents(dirname(__DIR__).'/public/office-personnel.php');
+if (!str_contains($personnelPage,'href="/office-test/documenten">Documenten openen</a>')
+    || !str_contains($personnelPage,'/office-test/documenten/nieuw?person_id=')) {
+  throw new RuntimeException('Personnel document navigation regression');
+}
 $resourceNav=OfficeNavigation::mainV2('/office-test/personeel/medewerkers');
 if (!preg_match('~<summary aria-current="page"><svg[^>]*>.*?</svg> Resources</summary>~sU',$resourceNav)) throw new RuntimeException('Personnel must belong to Resources');
 if (str_contains($projectNav,'<summary>Personeel</summary>')

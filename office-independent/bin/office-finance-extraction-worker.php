@@ -1,14 +1,15 @@
 <?php
 declare(strict_types=1);
 
-use Brebo\Office\Finance\{OfficeFinanceAccess,OfficeFinanceDraftExtraction,OfficeFinanceExtractionQueue,OfficeFinanceAutomaticMailIntake};
+use Brebo\Office\Finance\{OfficeFinanceAccess,OfficeFinanceDraftExtraction,OfficeFinanceExtractionQueue,OfficeFinanceAutomaticMailIntake,OfficeFinanceMoneybirdRoundTrip};
 if(PHP_SAPI!=='cli'||($argv[1]??'')!=='OFFICE-TEST'||count($argv)>3
-    ||(count($argv)===3&&$argv[2]!=='--check')||!function_exists('posix_geteuid')||posix_geteuid()===0){
+    ||(count($argv)===3&&!in_array($argv[2],['--check','--moneybird-source'],true))||!function_exists('posix_geteuid')||posix_geteuid()===0){
     fwrite(STDERR,"FINANCE_WORKER_TEST_NONROOT_REQUIRED\n");exit(1);
 }
 require_once __DIR__.'/../src/Finance/OfficeFinanceAccess.php';
 require_once __DIR__.'/../src/Finance/OfficeFinanceExtractionQueue.php';
 require_once __DIR__.'/../src/Finance/OfficeFinanceAutomaticMailIntake.php';
+require_once __DIR__.'/../src/Finance/OfficeFinanceMoneybirdRoundTrip.php';
 if(!OfficeFinanceExtractionQueue::enabled()){fwrite(STDERR,"FINANCE_WORKER_DISABLED\n");exit(1);}
 try{
     $dsn=getenv('OFFICE_INTAKE_PDO_DSN');$user=getenv('OFFICE_INTAKE_DB_USER');$pass=getenv('OFFICE_INTAKE_DB_PASSWORD');
@@ -23,9 +24,13 @@ try{
     $db=new PDO($dsn,$user,$pass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
     if($db->query('SELECT DATABASE()')->fetchColumn()!=='brebo_office_test')throw new RuntimeException('TEST_DATABASE_REQUIRED');
     $auto=OfficeFinanceAutomaticMailIntake::enabled()?OfficeFinanceAutomaticMailIntake::configured($db):null;
-    if(($argv[2]??'')==='--check'){echo "FINANCE_WORKER_PREFLIGHT=PASS\n";echo 'FINANCE_AUTO_MAIL='.($auto===null?'DISABLED':'PREFLIGHT_PASS').PHP_EOL;exit(0);}
+    $moneybird=OfficeFinanceMoneybirdRoundTrip::enabled()?OfficeFinanceMoneybirdRoundTrip::configuration():null;
+    if($moneybird!==null&&$auto===null)throw new RuntimeException('Automatic mail intake required');
+    if(($argv[2]??'')==='--check'){echo 'FINANCE_MONEYBIRD='.($moneybird===null?'DISABLED':'PREFLIGHT_PASS').PHP_EOL;echo "FINANCE_WORKER_PREFLIGHT=PASS\n";echo 'FINANCE_AUTO_MAIL='.($auto===null?'DISABLED':'PREFLIGHT_PASS').PHP_EOL;exit(0);}
+    $singleSource = ($argv[2] ?? '') === '--moneybird-source';
+    if ($singleSource && ($auto === null || $moneybird === null)) throw new RuntimeException('Moneybird-configuratie ontbreekt.');
     $autoErrors=0;
-    if($auto!==null){$intakeCounts=$auto->run($root);foreach($intakeCounts as $key=>$count)echo 'FINANCE_AUTO_MAIL_'.strtoupper($key).'='.$count.PHP_EOL;$autoErrors=$intakeCounts['failed'];}
+    if($auto!==null){$intakeCounts=$auto->run($root,$singleSource ? $moneybird[3] : null);foreach($intakeCounts as $key=>$count)echo 'FINANCE_AUTO_MAIL_'.strtoupper($key).'='.$count.PHP_EOL;$autoErrors=$intakeCounts['failed'];}
     $authorize=static function(string $actor,array $record)use($db,$auto):bool{
         $access=new OfficeFinanceAccess($db,$actor);
         if(!$access->allows('read')||!$access->allows('draft_edit'))return false;
@@ -38,7 +43,15 @@ try{
         $hash=$q->fetchColumn();
         return is_string($hash)&&hash_equals($hash,(string)($source['sha256']??''))&&hash_equals($hash,(string)($record['sha256']??''));
     };
-    $counts=OfficeFinanceExtractionQueue::work($root,$authorize,OfficeFinanceDraftExtraction::transport(...));
+    $counts=$singleSource ? ['failed'=>0,'denied'=>0,'interrupted'=>0] : OfficeFinanceExtractionQueue::work($root,$authorize,OfficeFinanceDraftExtraction::transport(...));
     foreach($counts as $key=>$count)echo 'FINANCE_QUEUE_'.strtoupper($key).'='.$count.PHP_EOL;
-    exit(($autoErrors+$counts['failed']+$counts['denied']+$counts['interrupted'])>0?2:0);
+    $providerErrors=0;
+    if($moneybird!==null){
+        [$admin,$from,$secret,$allowedSource]=$moneybird;
+        $results=OfficeFinanceMoneybirdRoundTrip::work($root,$admin,$from,$authorize,
+            static fn(string $method,string $path,?array $body):array=>OfficeFinanceMoneybirdRoundTrip::request($method,$path,$body,$secret),$allowedSource);
+        foreach($results as $key=>$count)echo 'FINANCE_MONEYBIRD_'.strtoupper($key).'='.$count.PHP_EOL;
+        $providerErrors=$results['failed']+$results['reconciliation']+$results['denied'];
+    }
+    exit(($providerErrors+$autoErrors+$counts['failed']+$counts['denied']+$counts['interrupted'])>0?2:0);
 }catch(Throwable){fwrite(STDERR,"FINANCE_WORKER_UNAVAILABLE\n");exit(1);}

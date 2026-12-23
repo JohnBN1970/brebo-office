@@ -1,6 +1,124 @@
+/* Client-side grid views never change saved values, rule semantics or totals. */
+const calcGridViewState = {draft:null, view:"all", query:"", filter:"all"};
+function bindCalcGridView(){
+  const toolbar=document.querySelector("#panel-data .gridlayout .grid-toolbar");
+  const table=toolbar?.nextElementSibling?.querySelector("table");
+  const expected=["Nr.","Omschrijving","Kostensoort","Hoeveelheid","Eenheid","Verliesfactor %","Norm","Uren","Disc.","Tarief","Loon","Materiaal","Materieel","Overig","Ond.aann.","Kosten/eh","Subtotaal","Prijsbron","Btw","Controle","Actie"];
+  const header=table?.tHead?.rows[0];
+  if(!header||toolbar.querySelector(".calc-grid-views")||
+      JSON.stringify(Array.from(header.cells,c=>c.textContent.trim()))!==JSON.stringify(expected))return;
+  const draft=document.querySelector('input[name="draft_id"]')?.value||"";
+  if(calcGridViewState.draft!==draft)Object.assign(calcGridViewState,{draft,view:"all",query:"",filter:"all"});
+  const presets={
+    all:expected.map((_,i)=>i),
+    estimate:[0,1,2,3,4,15,16,19,20],
+    labor:[0,1,2,3,4,6,7,8,9,10,16,19,20],
+    costs:[0,1,2,3,4,5,10,11,12,13,14,15,16,19,20],
+    review:[0,1,2,3,4,16,17,18,19,20]
+  };
+  const labels={all:"Volledig",estimate:"Begroting",labor:"Arbeid en uren",costs:"Kostensoorten",review:"Controle"};
+  const rows=Array.from(table.tBodies).flatMap(body=>Array.from(body.rows));
+  const headings=rows.filter(row=>row.matches(".calc-heading-row"));
+  const recipes=rows.filter(row=>row.matches(".calc-recipe-grid-row"));
+  const saved=rows.filter(row=>row.matches(".calc-collapsible-line[data-calc-row]"));
+  const inline=rows.filter(row=>row.matches(".calc-inline-row"));
+  const headingControls=headings.map(row=>row.querySelector("[data-calc-heading-toggle]")).filter(Boolean);
+  const recipeControls=recipes.map(row=>row.querySelector("[data-calc-recipe-toggle]")).filter(Boolean);
+  const toggleControls=[...headingControls,...recipeControls];
+  const headingIds=row=>(row.dataset.calcHeadingPath||"").split(" ").filter(Boolean);
+  const headingNames=new Map(headingControls.map(b=>[b.dataset.calcHeadingToggle,b.parentElement.querySelector("strong")?.textContent||""]));
+  const recipeNames=new Map(recipeControls.map(b=>[b.dataset.calcRecipeToggle,b.parentElement.querySelector("strong")?.textContent||""]));
+  const normalize=value=>String(value??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase("nl");
+  const ruleLabels=new Map();
+  const reviewAvailable=saved.some(row=>row.querySelector(".calc-review-toggle"));
+  const lines=saved.map(row=>{
+    const rule=row.querySelector('.calc-line-properties select[name="rule_type"]');
+    for(const option of rule?.options||[])ruleLabels.set(option.value,option.textContent);
+    return {row,rule:rule?.value??null,review:row.querySelector(".calc-review-toggle")?.checked??null,
+      text:normalize([0,1,2,4,8,17].map(i=>row.cells[i]?.textContent).concat(
+        headingIds(row).map(id=>headingNames.get(id)),recipeNames.get(row.dataset.calcRecipeMember)).join(" "))};
+  });
+  const control=document.createElement("div");control.className="calc-grid-views";
+  const make=(tag,txt)=>{const el=document.createElement(tag);if(txt!==undefined)el.textContent=txt;return el;};
+  const field=(title,element)=>{const label=make("label");label.append(make("span",title),element);control.append(label);};
+  const select=entries=>{const el=make("select");for(const [value,title] of entries){const option=make("option",title);option.value=value;el.append(option);}return el;};
+  const view=select(Object.entries(labels));field("Kolommen",view);
+  const query=make("input");query.type="search";query.placeholder="Regel, code of paragraaf";field("Zoeken",query);
+  const filters=[["all","Alle regels"]];
+  if(reviewAvailable)filters.push(["unchecked","Nog te controleren"],["checked","Gecontroleerd"]);
+  for(const [key,label] of ruleLabels)filters.push(["rule:"+key,label]);
+  const filter=select(filters);field("Regeltype / controle",filter);
+  const buttons=make("div");buttons.className="calc-grid-view-actions";control.append(buttons);
+  const button=(title,action)=>{const el=make("button",title);el.type="button";el.addEventListener("click",action);buttons.append(el);return el;};
+  const clear=button("Filters wissen",()=>{query.value="";filter.value="all";applyFilter();query.focus();});
+  const setFolded=expanded=>{
+    for(const b of toggleControls){b.setAttribute("aria-expanded",String(expanded));b.textContent=expanded?"▾":"▸";}
+    const folded=new Set(expanded?[]:headingControls.map(b=>b.dataset.calcHeadingToggle));
+    const foldedRecipes=new Set(expanded?[]:recipeControls.map(b=>b.dataset.calcRecipeToggle));
+    for(const row of rows){
+      row.classList.toggle("calc-heading-folded",!row.matches(".calc-inline-row")&&headingIds(row).some(id=>folded.has(id)));
+      row.classList.toggle("calc-recipe-folded",!row.matches(".calc-inline-row")&&foldedRecipes.has(row.dataset.calcRecipeMember));
+    }
+  };
+  const expand=button("Alles uitklappen",()=>setFolded(true));
+  const collapse=button("Alles inklappen",()=>setFolded(false));
+  const status=make("p");status.className="calc-grid-view-status";status.setAttribute("role","status");status.setAttribute("aria-live","polite");
+  control.append(status);toolbar.append(control);
+  // Capture original logical columns once; grouped totals retain their correct columns.
+  const cells=Array.from(table.rows).flatMap(row=>{
+    let start=0;
+    return Array.from(row.cells,cell=>{const span=cell.colSpan;const original={cell,start,span};start+=span;return original;});
+  });
+  const editing=Boolean(document.getElementById("calc-inline-edit"));
+  view.value=editing?"all":calcGridViewState.view;
+  view.disabled=editing;
+  if(editing)view.title="Bij het bewerken blijven alle invoervelden zichtbaar.";
+  function applyView(){
+    const active=new Set(presets[view.value]||presets.all);
+    for(const {cell,start,span} of cells){
+      let visible=0;for(let i=start;i<start+span;i++)if(active.has(i))visible++;
+      cell.classList.toggle("calc-view-column-hidden",visible===0);
+      const nextSpan=visible>0?visible:span;if(cell.colSpan!==nextSpan)cell.colSpan=nextSpan;
+    }
+  }
+  function applyFilter(){
+    calcGridViewState.query=query.value;calcGridViewState.filter=filter.value;
+    const tokens=normalize(query.value).trim().split(/\s+/).filter(Boolean);
+    const active=tokens.length>0||filter.value!=="all";
+    const matchingHeadings=new Set(),matchingRecipes=new Set();
+    let matches=0;
+    for(const line of lines){
+      const typeMatch=filter.value==="all"||(filter.value==="unchecked"&&line.review===false)||
+        (filter.value==="checked"&&line.review===true)||filter.value==="rule:"+line.rule;
+      const show=!active||(typeMatch&&tokens.every(token=>line.text.includes(token)));
+      line.row.classList.toggle("calc-filter-excluded",!show);
+      if(show){matches++;headingIds(line.row).forEach(id=>matchingHeadings.add(id));if(line.row.dataset.calcRecipeMember)matchingRecipes.add(line.row.dataset.calcRecipeMember);}
+    }
+    for(const row of inline){headingIds(row).forEach(id=>matchingHeadings.add(id));if(row.dataset.calcRecipeMember)matchingRecipes.add(row.dataset.calcRecipeMember);}
+    for(const row of headings)row.classList.toggle("calc-filter-excluded",active&&!matchingHeadings.has(row.querySelector("[data-calc-heading-toggle]")?.dataset.calcHeadingToggle));
+    for(const row of recipes)row.classList.toggle("calc-filter-excluded",active&&!matchingRecipes.has(row.querySelector("[data-calc-recipe-toggle]")?.dataset.calcRecipeToggle));
+    table.classList.toggle("calc-grid-filtering",active);
+    for(const b of toggleControls)b.disabled=active;
+    expand.disabled=active||!toggleControls.length;collapse.disabled=expand.disabled;clear.disabled=!active;
+    status.textContent=(active?matches+" van "+saved.length+" regels gevonden":saved.length+" calculatieregels")+
+      " · Totalen blijven die van de volledige begroting."+(active?" Wis filters om weer in te klappen.":"")+
+      (editing?" Alle kolommen zichtbaar tijdens bewerken.":"");
+  }
+  query.value=calcGridViewState.query;filter.value=calcGridViewState.filter;
+  if(!filter.value)filter.value="all";
+  query.addEventListener("input",applyFilter);filter.addEventListener("change",applyFilter);
+  view.addEventListener("change",()=>{calcGridViewState.view=view.value;applyView();});
+  // New line entry opens the full view without modifying its input or submitted payload.
+  table.addEventListener("focusin",event=>{
+    if(event.target.closest(".calc-inline-row")&&view.value!=="all"){view.value="all";calcGridViewState.view="all";applyView();}
+  });
+  applyView();applyFilter();
+}
+
 function bindCalcWorkbench(){
   "use strict";
   bindCalcBlocks();
+  bindCalcGridView();
   document.querySelectorAll(".calc-review-toggle").forEach(input=>input.addEventListener("change",()=>input.form?.requestSubmit()));
   document.querySelectorAll(".calc-line-properties").forEach(form=>{
     const renderRule=()=>{form.querySelector("[data-rule-actual]").hidden=form.elements.rule_type.value!=="adjustable";form.querySelector("[data-rule-distribution]").hidden=form.elements.rule_type.value!=="distributed";};

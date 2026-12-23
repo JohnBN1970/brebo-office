@@ -31,6 +31,7 @@ try {
     require_once dirname(__DIR__) . '/src/Intake/' . $file;
   }
   require_once dirname(__DIR__) . '/src/Finance/bootstrap.php';
+  require_once dirname(__DIR__) . '/src/Finance/OfficeFinancePrivateStorageRoot.php';
   $db = new PDO(getenv('OFFICE_INTAKE_PDO_DSN') ?: '', getenv('OFFICE_INTAKE_DB_USER') ?: '', getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
   $operator = (new \Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider(new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db), $_COOKIE, time()))->currentOperator();
   if ($operator === null) {
@@ -38,7 +39,7 @@ try {
     exit;
   }
   $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-  if ($method === 'POST' && !in_array(($officeFinanceView ?? ''), ['invoice', 'new', 'draft', 'dossier'], true)) {
+  if ($method === 'POST' && !in_array(($officeFinanceView ?? ''), ['invoice', 'new', 'draft', 'dossier','payments'], true)) {
     http_response_code(405);
     exit('Upload alleen op de factuurpagina.');
   }
@@ -177,16 +178,29 @@ try {
       || !hash_equals((string)$_SESSION['finance_upload_csrf'], (string)($_POST['csrf'] ?? ''))) throw new \DomainException();
     $draftId = $_GET['id'] ?? '';
     if (!is_string($draftId) || !preg_match('/^[a-f0-9]{32}$/D', $draftId)) throw new \OutOfBoundsException();
-    $storage = getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT') ?: '';
-    $root = realpath($storage);
-    $webroot = realpath($_SERVER['DOCUMENT_ROOT'] ?? '/');
-    if ($root === false || is_link($storage) || ($webroot !== false && ($root === $webroot || str_starts_with($root, $webroot . '/')))) throw new \OutOfBoundsException();
+    try { $root = \Brebo\Office\Finance\OfficeFinancePrivateStorageRoot::resolve(false); }
+    catch (\Throwable) { throw new \OutOfBoundsException(); }
+    if (!is_string($root)) throw new \OutOfBoundsException();
     $metaFile = $root . '/' . $draftId . '.json';
     if (!is_file($metaFile) || is_link($metaFile)) throw new \OutOfBoundsException();
     $record = json_decode((string)file_get_contents($metaFile), true);
     if (!is_array($record) || ($record['id'] ?? '') !== $draftId || ($record['operator_id'] ?? null) != $operator->operatorId) throw new \OutOfBoundsException();
     $draftLock=\Brebo\Office\Finance\OfficeFinanceDraftExtraction::lock($root,$draftId);
     $record=\Brebo\Office\Finance\OfficeFinanceDraftExtraction::record($root,$draftId,(string)$operator->operatorId);
+    $registration = new \Brebo\Office\Finance\OfficeFinanceNativeRegistration($db);
+    if (($_POST['action'] ?? '') === 'register_native') {
+      if (($_POST['confirm_original_eur'] ?? '') !== '1' || !is_string($_POST['review_token'] ?? null)) throw new \DomainException();
+      try {
+        $invoiceId = $registration->registerLocked((string)$operator->operatorId,$root,$draftId,$_POST['review_token']);
+      } catch (\InvalidArgumentException $error) {
+        header('Location: '.\Brebo\Office\Intake\OfficeMount::route('finance/concept',['id'=>$draftId,'registration'=>'blocked']),true,303);exit;
+      }
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::route('finance/dossier',['id'=>$invoiceId]),true,303);exit;
+    }
+    if (\Brebo\Office\Finance\OfficeFinanceNativeSourceSchema::available($db)
+        && $registration->registeredId((string)$operator->operatorId,$record)!==null) {
+      header('Location: '.\Brebo\Office\Intake\OfficeMount::route('finance/concept',['id'=>$draftId]),true,303);exit;
+    }
     if (($_POST['action'] ?? '') === 'extract') {
       try {
         \Brebo\Office\Finance\OfficeFinanceDraftExtraction::extractLocked($root,$record,\Brebo\Office\Finance\OfficeFinanceDraftExtraction::transport(...));
@@ -266,7 +280,7 @@ try {
     header('Location: ' . \Brebo\Office\Intake\OfficeMount::route('finance/concept', ['id'=>$draftId,'saved'=>'1']), true, 303);
     exit;
   }
-  if ($method === 'POST') {
+  if ($method === 'POST' && $view!=='payments') {
     // New native drafts require explicit finance edit permission and project scope.
     if ($view === 'new' && \Brebo\Office\Intake\OfficeMount::isTest()) {
       $access = new \Brebo\Office\Finance\OfficeFinanceAccess($db, $operator->operatorId);
@@ -282,9 +296,9 @@ try {
       exit('Upload geweigerd.');
     }
     if ($view === 'new') {
-      $storage=getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT')?:'';
-      $root=realpath($storage);$webroot=realpath($_SERVER['DOCUMENT_ROOT']??'/');
-      if($root===false||$webroot===false||is_link($storage)||$root===$webroot||str_starts_with($root,$webroot.'/')){http_response_code(503);exit('Private uploadopslag niet ingericht.');}
+      try { $root = \Brebo\Office\Finance\OfficeFinancePrivateStorageRoot::resolve(true); }
+      catch (\Throwable) { http_response_code(503); exit('Private uploadopslag niet ingericht.'); }
+      if (!is_string($root)) { http_response_code(503); exit('Private uploadopslag niet ingericht.'); }
       try{
         if(($_POST['action']??null)==='extract_batch'){
           $ids=$_POST['draft_ids']??null;
@@ -319,12 +333,9 @@ try {
       http_response_code(415);
       exit('Alleen PDF, JPG en PNG toegestaan.');
     }
-    $storage = getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT') ?: '';
-    if ($storage === '' || !is_dir($storage) || is_link($storage)
-      || !is_writable($storage) || str_starts_with(realpath($storage) ?: '', realpath($_SERVER['DOCUMENT_ROOT'] ?? '/') ?: '/')) {
-      http_response_code(503);
-      exit('Private uploadopslag niet ingericht.');
-    }
+    try { $storage = \Brebo\Office\Finance\OfficeFinancePrivateStorageRoot::resolve(true); }
+    catch (\Throwable) { http_response_code(503); exit('Private uploadopslag niet ingericht.'); }
+    if (!is_string($storage)) { http_response_code(503); exit('Private uploadopslag niet ingericht.'); }
     // Never serve uploads directly. Persist only a random file name; no posting to Moneybird.
     $name = bin2hex(random_bytes(24)) . '.' . $types[$mime];
     $destination = rtrim($storage, '/') . '/' . $name;
@@ -375,27 +386,33 @@ try {
       (new \Brebo\Office\Finance\OfficeFinanceDraftRegister($db))
       ->findVisible($operator->operatorId, (int)$dossierId);
 
-    require_once dirname(__DIR__) . '/src/Questions/OfficeConversationAccess.php';
+    // Document authorization is the native dossier ACL above, independent of the optional conversation store.
+    if (!isset($_GET['document'])) {
+      require_once dirname(__DIR__) . '/src/Questions/OfficeConversationAccess.php';
       require_once dirname(__DIR__) . '/src/Questions/OfficeFinanceConversationAccess.php';
       require_once dirname(__DIR__) . '/src/Questions/OfficeQuestionService.php';
-    $data['invoice_questions'] =
-      (new \Brebo\Office\Questions\OfficeQuestionService(
-          $db,
-          \Brebo\Office\Questions\OfficeFinanceConversationAccess::create($db)
-        ))
-      ->listForEntity(
-          $operator->operatorId,
-          'finance',
-          'invoice',
-          (int)$dossierId
-        );
-    $data['question_recipients'] = [];
-    if ((new \Brebo\Office\Finance\OfficeFinanceAccess(
-        $db, $operator->operatorId
-    ))->allows('draft_edit')) {
-      $data['question_recipients'] = $db->query(
-        'SELECT id FROM office_operator_accounts WHERE active=1 ORDER BY id'
-      )->fetchAll(PDO::FETCH_COLUMN);
+      $data['question_recipients'] = [];
+      try {
+        $data['invoice_questions'] =
+          (new \Brebo\Office\Questions\OfficeQuestionService(
+              $db,
+              \Brebo\Office\Questions\OfficeFinanceConversationAccess::create($db)
+            ))
+          ->listForEntity($operator->operatorId,'finance','invoice',(int)$dossierId);
+        if ((new \Brebo\Office\Finance\OfficeFinanceAccess($db,$operator->operatorId))->allows('draft_edit')) {
+          $data['question_recipients'] = $db->query(
+            'SELECT id FROM office_operator_accounts WHERE active=1 ORDER BY id'
+          )->fetchAll(PDO::FETCH_COLUMN);
+        }
+      } catch (\PDOException $questionError) {
+        // Missing optional conversation tables in a partially provisioned test environment.
+        // Do not suppress authorization failures or other database failures.
+        if ((string)$questionError->getCode() !== '42S02') throw $questionError;
+        $data['invoice_questions_unavailable'] = true;
+        unset($data['invoice_questions']);
+        $data['question_recipients'] = [];
+        error_log('OFFICE_FINANCE_QUESTIONS_SCHEMA_MISSING');
+      }
     }
 
     $financeAccess =
@@ -428,15 +445,9 @@ try {
       throw new \OutOfBoundsException();
     }
 
-    $storage = getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT') ?: '';
-    $root = realpath($storage);
-    $webroot = realpath($_SERVER['DOCUMENT_ROOT'] ?? '/');
-
-    if ($root === false || !is_dir($root) || is_link($storage)
-      || ($webroot !== false
-        && ($root === $webroot || str_starts_with($root, $webroot . '/')))) {
-      throw new \OutOfBoundsException();
-    }
+    try { $root = \Brebo\Office\Finance\OfficeFinancePrivateStorageRoot::resolve(false); }
+    catch (\Throwable) { throw new \OutOfBoundsException(); }
+    if (!is_string($root)) throw new \OutOfBoundsException();
 
     $file = $root . '/' . $filename;
 
@@ -461,10 +472,9 @@ try {
     if (!\Brebo\Office\Intake\OfficeMount::isTest()) throw new \OutOfBoundsException();
     $draftId = $_GET['id'] ?? '';
     if (!is_string($draftId) || !preg_match('/^[a-f0-9]{32}$/D', $draftId)) throw new \OutOfBoundsException();
-    $storage = getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT') ?: '';
-    $root = realpath($storage);
-    $webroot = realpath($_SERVER['DOCUMENT_ROOT'] ?? '/');
-    if ($root === false || !is_dir($root) || is_link($storage) || ($webroot !== false && ($root === $webroot || str_starts_with($root, $webroot . '/')))) throw new \OutOfBoundsException();
+    try { $root = \Brebo\Office\Finance\OfficeFinancePrivateStorageRoot::resolve(false); }
+    catch (\Throwable) { throw new \OutOfBoundsException(); }
+    if (!is_string($root)) throw new \OutOfBoundsException();
     $metaFile = $root . '/' . $draftId . '.json';
     if (!is_file($metaFile) || is_link($metaFile)) throw new \OutOfBoundsException();
     $record = json_decode((string)file_get_contents($metaFile), true);
@@ -479,6 +489,9 @@ try {
     require_once dirname(__DIR__) . '/src/Finance/OfficeInvoiceExtractionProposal.php';
     $data['draft'] = ['id'=>$draftId,'created_at'=>$record['created_at'] ?? '', 'status'=>$record['status'] ?? '', 'mime'=>$mime,'review'=>is_array($record['review'] ?? null) ? $record['review'] : [], 'extraction'=>is_array($record['extraction'] ?? null) ? $record['extraction'] : null, 'proposals'=>is_string($record['extraction']['text'] ?? null) ? \Brebo\Office\Finance\OfficeInvoiceExtractionProposal::fromText($record['extraction']['text']) : []];
     require_once dirname(__DIR__) . '/src/Finance/OfficeInvoiceLineProposal.php';
+    // Provider result is a separately labelled proposal, never a reviewed value.
+    if(is_array($record['moneybird_recognition']??null)&&($record['moneybird_recognition']['source_sha256']??null)===$record['sha256'])
+      $data['draft']['moneybird_recognition']=$record['moneybird_recognition'];
     $data['draft']['source_kind']=($record['source']['kind']??'')==='functional_mail_attachment'?'functional_mail_attachment':'upload';
     $data['draft']['line_proposals'] = is_string($record['extraction']['text'] ?? null)
       ? \Brebo\Office\Finance\OfficeInvoiceLineProposal::fromText($record['extraction']['text']) : [];
@@ -521,6 +534,26 @@ try {
     $data['draft']['review_lines'] = $record['review_lines'] ?? null;
     $data['draft']['script_nonce'] = $financeScriptNonce;
     $data['draft']['office_project_id'] = $record['office_project_id'] ?? null;
+    $data['draft']['registration_available'] = false;
+    if (\Brebo\Office\Finance\OfficeFinanceNativeSourceSchema::available($db)) {
+      $registration = new \Brebo\Office\Finance\OfficeFinanceNativeRegistration($db);
+      $registered = $registration->registeredId((string)$operator->operatorId,$record);
+      if ($registered !== null) {
+        $data['draft']['registered'] = true;
+        try {
+          (new \Brebo\Office\Finance\OfficeFinanceDraftRegister($db))->findVisible((string)$operator->operatorId,$registered);
+          $data['draft']['registered_invoice_id'] = $registered;
+        } catch (\DomainException|\OutOfBoundsException $ignored) {}
+      } elseif ($access->allows('draft_edit')) {
+        $data['draft']['registration_available'] = true;
+        if (($record['status'] ?? '') === 'manual_review_complete'
+          && (string)($record['reviewed_by'] ?? '') === (string)$operator->operatorId
+          && isset($projectChoices[(int)($record['office_project_id'] ?? 0)])
+          && \Brebo\Office\Finance\OfficeFinanceDraftCompleteness::isComplete($record)) {
+          $data['draft']['review_token'] = \Brebo\Office\Finance\OfficeFinanceNativeRegistration::reviewToken($record);
+        }
+      }
+    }
 
     $data['draft']['imported_duplicate_candidates'] = $number === '' ? [] :
       (new \Brebo\Office\Finance\OfficeFinanceApplication(
@@ -541,7 +574,8 @@ try {
     }
   }
   if ($view === 'new') {
-    $storage = getenv('OFFICE_FINANCE_UPLOAD_PRIVATE_ROOT') ?: '';
+    try { $storage = \Brebo\Office\Finance\OfficeFinancePrivateStorageRoot::resolve(false); }
+    catch (\Throwable) { $storage = null; }
     $drafts = [];
     $data['can_upload_drafts']=(new \Brebo\Office\Finance\OfficeFinanceAccess($db,$operator->operatorId))->allows('draft_edit');
     $data['extraction_queue_enabled']=\Brebo\Office\Finance\OfficeFinanceExtractionQueue::enabled();
@@ -553,7 +587,7 @@ try {
       try{$data['finance_mail_candidates']=(new \Brebo\Office\Finance\OfficeFinanceMailIntake($db))->candidates((string)$operator->operatorId);}
       catch(\Throwable $mailError){$data['finance_mail_candidates']=[];$data['finance_mail_unavailable']=true;}
     }
-    if ($storage !== '' && is_dir($storage) && !is_link($storage)) {
+    if (is_string($storage) && is_dir($storage) && !is_link($storage)) {
       foreach (glob(rtrim($storage, '/') . '/*.json') ?: [] as $metadataFile) {
         if (!is_file($metadataFile) || is_link($metadataFile)) continue;
         $record = json_decode((string)file_get_contents($metadataFile), true);
@@ -579,10 +613,12 @@ try {
       ->visible($operator->operatorId, $projectId);
   }
 
-  if (in_array($view, ['dashboard', 'payments'], true) && \Brebo\Office\Intake\OfficeMount::isTest()
-      && ($view === 'payments' || $projectId === null)
-      && getenv('OFFICE_MONEYBIRD_BANK_READ_ENABLED') === 'enabled') {
-    $data['bank_read_allowed'] = (new \Brebo\Office\Finance\OfficeFinanceAccess($db, $operator->operatorId))->allowsBankRead();
+  if ($view === 'payments' && \Brebo\Office\Intake\OfficeMount::isTest() && $projectId===null) {
+    $hasBankGrant = (new \Brebo\Office\Finance\OfficeFinanceAccess($db, $operator->operatorId))->allowsBankRead();
+    $bankEnabled = getenv('OFFICE_MONEYBIRD_BANK_READ_ENABLED') === 'enabled';
+    $data['bank_read_allowed'] = $hasBankGrant && $bankEnabled;
+    // Do not reveal configuration state to an operator lacking the real bank grant.
+    $data['bank_read_state'] = !$hasBankGrant ? 'permission_missing' : ($bankEnabled ? 'ready' : 'disabled');
     if ($data['bank_read_allowed']) {
       try {
         $data['bank_snapshot'] = \Brebo\Office\Finance\OfficeMoneybirdBankApiClient::fetch();
@@ -602,6 +638,43 @@ try {
       }
     }
   }
+
+  if($view==='dossier'&&\Brebo\Office\Intake\OfficeMount::isTest()){
+    $data['can_bank_match']=$financeAccess->allowsBankRead()&&getenv('OFFICE_FINANCE_CENTER_ENABLED')==='enabled'&&getenv('OFFICE_MONEYBIRD_BANK_READ_ENABLED')==='enabled';
+  }
+  if($view==='payments'&&is_array($data['bank_snapshot']??null)&&is_array($data['bank_reference_check']??null)){
+    require_once dirname(__DIR__).'/src/Finance/OfficeBankMatchSearch.php';
+    $matchType=null;$matchId=null;
+    if(isset($_GET['match_type'])||isset($_GET['match_id'])){
+      if(!is_string($_GET['match_type']??null)||!in_array($_GET['match_type'],['sale','expense','draft'],true)
+         ||!($matchId=filter_var($_GET['match_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]])))throw new \OutOfBoundsException();
+      $matchType=$_GET['match_type'];
+    }
+    try{$data['bank_match_results']=(new \Brebo\Office\Finance\OfficeBankMatchSearch($db,(string)$operator->operatorId))->read($data['bank_snapshot'],$data['bank_reference_check'],$matchType,$matchId);}
+    catch(PDOException $e){$data['bank_match_results']=null;}
+  }
+
+  if($view==='payments'&&($method==='POST'||isset($_GET['bank_ref']))){
+    if(!\Brebo\Office\Intake\OfficeMount::isTest()||$projectId!==null||empty($data['bank_read_allowed'])
+        ||!is_array($data['bank_snapshot']??null)||!is_array($data['bank_reference_check']??null))throw new \DomainException('Bankkoppeling niet beschikbaar.');
+    require_once dirname(__DIR__).'/src/Finance/OfficeBankMutationLink.php';
+    $ref=$method==='POST'?($_POST['bank_ref']??null):($_GET['bank_ref']??null);
+    if(!is_string($ref))throw new \OutOfBoundsException();
+    $linker=new \Brebo\Office\Finance\OfficeBankMutationLink($db,(string)$operator->operatorId);
+    $review=$linker->review($data['bank_snapshot'],$data['bank_reference_check'],$ref,$data['bank_match_results']['suggestions'][$ref]??[],$data['bank_match_results']['selected']??null);
+    $review['csrf']=(string)$_SESSION['finance_upload_csrf'];
+    if($method==='POST'){
+      if(($_POST['action']??null)!=='bank_link'||!is_string($_POST['csrf']??null)
+          ||!hash_equals($review['csrf'],$_POST['csrf'])||($_POST['confirmed']??null)!=='yes')throw new \DomainException('Actie niet bevestigd.');
+      try{
+        $linker->confirm($review,$_POST,$today);
+        header('Location: /office-test/finance/betaalcentrum?bank_ref='.rawurlencode($ref).'#bank-link',true,303);exit;
+      }catch(\InvalidArgumentException|\DomainException $e){$review['error']=$e->getMessage();}
+      catch(PDOException $e){$review['error']='Koppeling niet opgeslagen. Controleer of de referentie al is verwerkt.';}
+    }
+    $data['bank_link_review']=$review;
+  }
+  if($view==='payments')$data['finance_script_nonce']=$financeScriptNonce;
 
   if ($view === 'dashboard' && \Brebo\Office\Intake\OfficeMount::isTest()
       && getenv('OFFICE_SALES_ENABLED') === 'enabled' && getenv('OFFICE_SALES_SCHEMA_VERIFIED') === 'enabled') {

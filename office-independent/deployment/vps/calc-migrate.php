@@ -16,12 +16,16 @@ function calcVpsBlock(string $reason): never
 if (PHP_SAPI !== 'cli' || !function_exists('posix_geteuid') || posix_geteuid() !== 0) {
     calcVpsBlock('ROOT_CLI_REQUIRED');
 }
-$mode = $argv[1] ?? '';
+$requestedMode = $argv[1] ?? '';
+$externalOnly = in_array($requestedMode,['--plan-external','--apply-external','--verify-external'],true);
+$orderedTailOnly = in_array($requestedMode,['--plan-ordered-tail','--apply-ordered-tail','--verify-ordered-tail'],true);
+$mode = $externalOnly ? substr($requestedMode,0,-9) : ($orderedTailOnly ? substr($requestedMode,0,-13) : $requestedMode);
+$requiredConfirmation = $externalOnly ? 'CONFIRM-OFFICE-TEST-CALC-EXTERNAL' : ($orderedTailOnly ? 'CONFIRM-OFFICE-TEST-CALC-ORDERED-TAIL' : 'CONFIRM-OFFICE-TEST-CALC');
 $expectedSha = $argv[2] ?? '';
 $confirmation = $argv[3] ?? '';
 if (!in_array($mode, ['--plan', '--apply', '--verify'], true)
     || preg_match('/^[a-f0-9]{40}$/D', $expectedSha) !== 1
-    || ($mode === '--apply' && $confirmation !== 'CONFIRM-OFFICE-TEST-CALC')
+    || ($mode === '--apply' && $confirmation !== $requiredConfirmation)
     || ($mode !== '--apply' && $confirmation !== '')
     || count($argv) !== ($mode === '--apply' ? 4 : 3)) {
     calcVpsBlock('USAGE_PLAN_VERIFY_APPLY_SHA');
@@ -49,7 +53,7 @@ try {
     $planFile = $release.'/deployment/vps/OfficeCalcWorkbenchSchemaPlan.php';
     if (!is_file($planFile) || is_link($planFile)) calcVpsBlock('SCHEMA_PLAN_SOURCE_MISSING');
     $planBytes = file_get_contents($planFile);
-    $planGitBlob = '2ff01862bff85cc722c63c22a68a5a8a1c3666bf';
+    $planGitBlob = '4c9702e9371d00a15146d3db8b50e474881afd2d';
     if (!is_string($planBytes)
         || !hash_equals($planGitBlob, sha1('blob '.strlen($planBytes)."\0".$planBytes))) {
         calcVpsBlock('REVIEWED_SCHEMA_PLAN_BLOB_CHANGED');
@@ -115,6 +119,16 @@ try {
         'unit_catalog'=>['OFFICE_CALC_UNIT_CATALOG_SCHEMA_VERIFIED'],
         'price_sources'=>[],
     ];
+    if($externalOnly){
+        // Narrow repair for #2616: never apply unrelated Calc migrations in this mode.
+        $features=['external_labor','external_history'];
+        $flagMap=['external_labor'=>['OFFICE_CALC_LABOR_SCHEMA_VERIFIED'],
+            'external_history'=>['OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED']];
+    }
+    if($orderedTailOnly){
+        $features=['ordered_tail'];
+        $flagMap=['ordered_tail'=>['OFFICE_CALC_ORDERED_TAIL_SCHEMA_VERIFIED']];
+    }
     $states=OfficeCalcWorkbenchSchemaPlan::plan($db,$release,$features);
     foreach ($features as $feature) {
         $state=$states[$feature];
@@ -150,6 +164,7 @@ try {
             }
         }
         echo "CALC_SCHEMA=VERIFIED\nCALC_FPM_FLAGS=NOT_CHANGED_BY_SCHEMA_INSTALLER\n";
+        if($externalOnly)echo "CALC_EXTERNAL_SCHEMA=VERIFIED\n";
         echo "CALC_AUTHENTICATED_WRITE_ACCEPTANCE=STILL_REQUIRED\n";
         exit(0);
     }
@@ -262,6 +277,7 @@ try {
         echo 'CALC_MIGRATION_VERIFIED='.$feature.PHP_EOL;
     }
     echo "CALC_SCHEMA=INSTALLED_AND_REGISTERED\nCALC_FPM_FLAGS=UNCHANGED\n";
+    if($externalOnly)echo "CALC_EXTERNAL_SCHEMA=INSTALLED_AND_REGISTERED\n";
     echo "CALC_AUTHENTICATED_WRITE_ACCEPTANCE=STILL_REQUIRED\n";
 } catch (Throwable $e) {
     // Never print raw PDO exception text (it may contain DSNs, SQL or values).

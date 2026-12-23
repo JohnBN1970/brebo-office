@@ -5,9 +5,9 @@ body.office-ui{--office-ink:#14243c;--office-muted:#64748b;--office-line:#e2e8f0
 .office-ui :is(.office-shell>main,.shell>main) :is(.table,.table-responsive){max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain}.office-ui :is(.office-shell>main,.shell>main) table{max-width:100%}.office-ui :is(.office-shell>main,.shell>main) :is(.table,.table-responsive) table{min-width:max-content}.office-ui :is(.office-shell>main,.shell>main) :is(.office-dossier-nav,.project-v3-tabs,.office-tabs){overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin}.office-ui .office-nav-group summary:focus-visible{outline:3px solid #8cc9f5;outline-offset:-3px}
 .office-ui :is(.status,.badge,.pill,[data-status]){font-weight:700;letter-spacing:.01em}.office-ui :is(.status,.badge,.pill)[data-status="approved"],.office-ui [data-status="goedgekeurd"],.office-ui [data-status="gereed"]{color:#12613b;background:#e7f7ee;border-color:#b9e5cc}.office-ui :is(.status,.badge,.pill)[data-status="pending"],.office-ui [data-status="in-behandeling"],.office-ui [data-status="controle"]{color:#8b5600;background:#fff4d8;border-color:#f4dc9a}.office-ui :is(.status,.badge,.pill)[data-status="rejected"],.office-ui [data-status="afgekeurd"],.office-ui [data-status="afwijking"]{color:#9e2935;background:#fff0f1;border-color:#f1c4c9}.office-ui :is(.status,.badge,.pill)[data-status="draft"],.office-ui [data-status="concept"]{color:#504293;background:#f0edff;border-color:#d9d0fa}.office-ui :is(.status,.badge,.pill)[data-status="approved"],.office-ui :is(.status,.badge,.pill)[data-status="pending"],.office-ui :is(.status,.badge,.pill)[data-status="rejected"],.office-ui :is(.status,.badge,.pill)[data-status="draft"]{display:inline-flex;align-items:center;border:1px solid;border-radius:999px;padding:3px 9px}
 @media(prefers-reduced-motion:reduce){.office-ui *{transition:none!important;scroll-behavior:auto!important}}
-.office-app-controls{display:flex;align-items:center;gap:14px}.office-theme-picker{display:flex;gap:3px;padding:3px;border:1px solid var(--office-line);border-radius:10px}.office-ui .office-theme-picker button{background:transparent;border:0;box-shadow:none;color:var(--office-muted);font-size:22px;width:38px;height:36px;line-height:1;padding:5px}.office-ui .office-theme-picker button[aria-pressed=true]{background:#255da8;color:#fff}.office-ui{--office-surface:#fff;--office-ground:#f3f6fa;--office-raised:#f7f9fc;--office-purple:#7955cf}
+.office-app-controls{display:flex;align-items:center;gap:14px}.office-theme-picker{display:flex;gap:3px;padding:3px;border:1px solid var(--office-line);border-radius:10px}.office-ui .office-theme-picker button{background:transparent;border:0;box-shadow:none;color:var(--office-muted);font-size:22px;width:38px;height:36px;line-height:1;padding:5px}.office-ui .office-theme-picker button[aria-pressed=true]{background:#255da8;color:#fff}.office-ui{--office-surface:#fff;--office-ground:#f3f6fa;--office-raised:#f7f9fc;--office-purple:#7955cf;--office-payment-paid-bg:#e2f5e8;--office-payment-paid-ink:#175532;--office-payment-partial-bg:#ffefd6;--office-payment-partial-ink:#783e05}
 html[data-office-theme=night]{color-scheme:dark}html[data-office-theme=day]{color-scheme:light}
-html[data-office-theme=night] body.office-ui{--office-ink:#e7edf8;--office-muted:#a9b7cb;--office-line:#303747;--office-blue:#80b6ff;--office-surface:#1b202b;--office-ground:#0c1018;--office-raised:#232a38;background:var(--office-ground);color:var(--office-ink)}
+html[data-office-theme=night] body.office-ui{--office-ink:#e7edf8;--office-muted:#a9b7cb;--office-line:#303747;--office-blue:#80b6ff;--office-surface:#1b202b;--office-ground:#0c1018;--office-raised:#232a38;--office-payment-paid-bg:#173e2d;--office-payment-paid-ink:#dcfce7;--office-payment-partial-bg:#54371b;--office-payment-partial-ink:#ffedd5;background:var(--office-ground);color:var(--office-ink)}
 html[data-office-theme=night] .office-ui :is(h1,h2,h3,h4,.office-app-bar strong,.fd,.fd-donut-values strong,.fd-bar-row strong){color:var(--office-ink)}
 html[data-office-theme=night] .office-ui :is(.card,.panel,.project-metric,.project-panel,.module,.project-buildings-panel,.table,main>section,.office-portfolio-kpi,.office-kpi-panel,.inzet-kpi,.inzet-workflow,.office-personal-kpi,.fd .fd-panel,.fd-kpi,.fd-work-item){background:var(--office-surface);border-color:var(--office-line);color:var(--office-ink)}
 html[data-office-theme=night] .office-ui :is(th,.fd-callout,.fd-empty,.fd-period,.fd-tag,.office-project-context,.office-work-budget__kpi,.project-identity){background:var(--office-raised);border-color:var(--office-line);color:var(--office-muted)}
@@ -608,3 +608,37 @@ body.office-mail-page main #mail-ai .mail-invoice-fields dd { margin:0;min-width
 @keyframes office-notification-ring{0%,100%{transform:rotate(0)}20%,60%{transform:rotate(-18deg)}40%,80%{transform:rotate(18deg)}}
 @media(prefers-reduced-motion:reduce){.office-notifications[data-ringing=true] .office-notification-icon{animation:none}}
 @media(max-width:500px){.office-notification-panel{position:fixed;left:16px;right:16px;top:auto;width:auto}}
+
+/* Agenda */
+main.content:has(#agenda[data-matrix]){max-width:none;min-width:0}
+main.content:has(#agenda[data-matrix]) > :is(h1,.intro),
+main.content #agenda[data-matrix] ~ :not(script){display:none}
+#agenda[data-matrix]{max-width:100%;min-width:0;box-sizing:border-box;scroll-margin-top:5rem}
+#agenda .cal-controls,#agenda .cal-key{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin:.65rem 0}
+#agenda .cal-controls a,#agenda .cal-key span{border-radius:.45rem;padding:.3rem .6rem;font-size:.85rem}
+#agenda .cal-controls a[aria-current]{background:var(--office-blue);color:white}
+#agenda .cal-key span,#agenda a.cal-block{color:white;text-decoration:none}
+#agenda .cal-project{background:#145ba3}
+#agenda .cal-sales{background:#116642}
+#agenda .cal-internal{background:#6936a3}
+#agenda .cal-survey{background:#a34506}
+#agenda .cal-private{background:#526072}
+#agenda .cal-conflict{background:#b01c38}
+#agenda .cal-scroll{overflow:auto;max-height:70vh;border:1px solid var(--office-line);border-radius:.65rem}
+#agenda .cal-table{width:100%;border-spacing:0;border-collapse:separate;table-layout:auto;font-variant-numeric:tabular-nums}
+#agenda .cal-table :is(td,th){border:0;border-bottom:1px solid var(--office-line);border-right:1px solid var(--office-line);padding:0;white-space:normal;text-align:center;vertical-align:top}
+#agenda .cal-table th{background:#20344c;color:white;font-size:.8rem;padding:.45rem;position:sticky;z-index:1}
+#agenda .cal-table thead th{top:0;vertical-align:middle}
+#agenda .cal-table tbody th{left:0;width:4rem;font-weight:400}
+#agenda .cal-table td{min-width:8rem;height:2.2rem}
+#agenda .cal-table td.cal-current{background:color-mix(in srgb,var(--office-blue) 10%,transparent)}
+#agenda .cal-table .cal-slot{display:grid;place-items:center;min-height:2.2rem;color:transparent;text-decoration:none}
+#agenda .cal-table .cal-slot:is(:hover,:focus-visible){background:var(--office-blue);color:white}
+#agenda .cal-table.cal-month td{height:7rem}
+#agenda .cal-month .cal-slot{color:inherit;font-weight:bold}
+#agenda .cal-block{display:flex;flex-direction:column;position:relative;box-sizing:border-box;margin:1px;padding:.2rem .9rem .2rem .4rem;line-height:1.2;font-size:.78rem;text-align:left;border-radius:.35rem;overflow-wrap:anywhere}
+#agenda .cal-table:not(.cal-month) .cal-block{height:100%}
+#agenda .cal-block:hover{outline:2px solid currentColor;outline-offset:-3px}
+#agenda .cal-grip{position:absolute;bottom:.1rem;right:.2rem;cursor:ns-resize}
+#agenda #appointment{scroll-margin-top:5rem;padding-block:1rem}
+@media(max-width:700px){#agenda[data-matrix]{padding:.4rem}#agenda .cal-table td{min-width:7rem}}

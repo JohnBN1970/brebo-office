@@ -12,9 +12,18 @@ final class CalculationNormLibrary {
 
   /** @param array<string,mixed> $context */
   public function value(string $domain,string $normKey,array $context,float $fallback): float {
-    $rows = $this->repository->activeNorms($domain, $normKey);
-    foreach($rows as$row){$conditions=json_decode((string)($row['conditions_json']??''),TRUE);if(!is_array($conditions))$conditions=[];if($this->matches($conditions,$context))return(float)$row['value'];}
-    return $fallback;
+    $row = $this->activeMatch($domain, $normKey, $context);
+    return $row === null ? $fallback : (float)$row['value'];
+  }
+
+  /** Return the actual active norm, without a fallback masquerading as source data. */
+  public function activeMatch(string $domain,string $normKey,array $context): ?array {
+    foreach ($this->repository->activeNorms($domain, $normKey) as $row) {
+      $conditions=json_decode((string)($row['conditions_json']??''),TRUE);
+      if(!is_array($conditions))$conditions=[];
+      if($this->matches($conditions,$context))return $row;
+    }
+    return NULL;
   }
 
   /** @param array<string,mixed> $conditions @param array<string,mixed> $context */

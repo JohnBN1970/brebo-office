@@ -16,7 +16,7 @@ function stockPurchaseControlFixture(PDO $db):void
     require_once dirname(__DIR__).'/src/WorkingBudget/StockPurchaseControl.php';
     $db->exec('CREATE TABLE office_buildings(id BIGINT UNSIGNED PRIMARY KEY,building_name VARCHAR(190)) ENGINE=InnoDB');
     $db->exec('CREATE TABLE office_project_buildings(project_id BIGINT UNSIGNED NOT NULL,building_id BIGINT UNSIGNED NOT NULL,PRIMARY KEY(project_id,building_id)) ENGINE=InnoDB');
-    $db->exec('CREATE TABLE office_project_memberships(project_id BIGINT UNSIGNED NOT NULL,operator_id BIGINT UNSIGNED NOT NULL,permission VARCHAR(32),PRIMARY KEY(project_id,operator_id)) ENGINE=InnoDB');
+    $db->exec('CREATE TABLE IF NOT EXISTS office_project_memberships(project_id BIGINT UNSIGNED NOT NULL,operator_id BIGINT UNSIGNED NOT NULL,permission VARCHAR(32),PRIMARY KEY(project_id,operator_id)) ENGINE=InnoDB');
     $db->exec('CREATE TABLE office_crm_relations(id BIGINT UNSIGNED PRIMARY KEY,display_name VARCHAR(190),status VARCHAR(32)) ENGINE=InnoDB');
     $db->exec('CREATE TABLE office_crm_relation_roles(relation_id BIGINT UNSIGNED NOT NULL,role_code VARCHAR(32),PRIMARY KEY(relation_id,role_code)) ENGINE=InnoDB');
     foreach(OfficeGovernanceSchema::statements('mysql') as $sql)$db->exec($sql);
@@ -26,7 +26,7 @@ function stockPurchaseControlFixture(PDO $db):void
         $db->prepare('INSERT INTO office_projects VALUES(?,?)')->execute([$project,'Fixture project '.$project]);
         $db->prepare('INSERT INTO office_buildings VALUES(?,?)')->execute([$project,'Fixture gebouw '.$project]);
         $db->prepare('INSERT INTO office_project_buildings VALUES(?,?)')->execute([$project,$project]);
-        foreach([10,30,31] as $actor)$db->prepare("INSERT INTO office_project_memberships VALUES(?,?,'manage')")->execute([$project,$actor]);
+        foreach([10,30,31] as $actor)$db->prepare("INSERT INTO office_project_memberships VALUES(?,?,'manage') ON DUPLICATE KEY UPDATE permission='manage'")->execute([$project,$actor]);
     }
     foreach([10=>['read','write','approve','award','receive'],30=>['read','write','approve'],31=>['read','write']] as $actor=>$permissions){
         foreach($permissions as $permission)$db->prepare("INSERT INTO office_module_permissions(operator_id,module,permission) VALUES(?,'procurement',?)")->execute([$actor,$permission]);

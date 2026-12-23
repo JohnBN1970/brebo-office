@@ -97,14 +97,19 @@ final class Ledger {
     // The former implementation created a duplicate financial posting from a nonexistent review table.
     throw new \DomainException('Urenwaardering via FinanceCenter is uitgeschakeld. Gebruik de gecontroleerde Inzet-arbeidskostenketen.');
   }
-  public function payment(string $type,int $id,int $revision,string $amount,string $date,string $reference,string $bucket,string $today): void{
+  public function payment(string $type,int $id,int $revision,string $amount,string $date,string $reference,string $bucket,string $today,bool $bankAllocation=false): void{
     $this->authorize(true);Amounts::date($date);if($date>$today||!in_array($bucket,['regular','g'],true)||!in_array($type,['expense','sale'],true))throw new \InvalidArgumentException('Controleer ontvangstdatum en rekeningsoort.');$cents=Amounts::cents($amount);$reference=Amounts::text($reference,160);if($cents<=0)throw new \InvalidArgumentException('Bedrag moet positief zijn.');
+    if(preg_match('/^moneybird:[A-Za-z0-9_-]{1,55}:[A-Za-z0-9_-]{1,55}:a[0-9]{4}$/D',$reference)&&!$bankAllocation)
+      throw new \DomainException('Gebruik het koppelformulier voor een deelbetaling.');
+    if($bankAllocation&&(!$this->bankAccess()||getenv('OFFICE_BASE_PATH')!=='/office-test'||getenv('OFFICE_MONEYBIRD_BANK_READ_ENABLED')!=='enabled'
+      ||!preg_match('/^moneybird:[A-Za-z0-9_-]{1,55}:[A-Za-z0-9_-]{1,55}(?::a[0-9]{4})?$/D',$reference)))
+      throw new \DomainException('Geen bankkoppelrecht.');
     $this->db->beginTransaction();try{
       if($type==='expense'){$p=$this->get($id,true);if($p['status']!=='booked'||(int)$p['revision']!==$revision||(int)$p['cash_due']!==1||$cents>(int)$p['gross_cents']-(int)$p['paid_cents']||$date<$p['booking_date'])throw new \DomainException('Betaling past niet bij de actuele boeking.');
         $q=$this->db->prepare('SELECT COALESCE(SUM(amount_cents),0) FROM office_finance_cash_records WHERE entity_type=? AND entity_id=? AND account_bucket=?');$q->execute([$type,$id,$bucket]);$already=(int)$q->fetchColumn();$limit=$bucket==='g'?(int)$p['g_cents']:(int)$p['gross_cents']-(int)$p['g_cents'];if($cents>$limit-$already)throw new \DomainException('Betaling past niet bij de gewone/G-rekeningverdeling.');
         $this->db->prepare('UPDATE office_finance_postings SET paid_cents=paid_cents+?,revision=revision+1 WHERE id=?')->execute([$cents,$id]);
       }else{
-        $sales=$this->sales();$p=$sales->get($id,true);$sales->recordReceipt($id,$revision,$amount,$date,$reference,$today);
+        $sales=$this->sales();$p=$sales->get($id,true);$sales->recordReceipt($id,$revision,$amount,$date,$reference,$today,$bankAllocation);
         $g=(int)$p['g_cents'];$q=$this->db->prepare("SELECT COALESCE(SUM(amount_cents),0) FROM office_finance_cash_records WHERE entity_type='sale' AND entity_id=? AND account_bucket=?");$q->execute([$id,$bucket]);$limit=$bucket==='g'?$g:(int)$p['gross_cents']-$g;if($cents>$limit-(int)$q->fetchColumn())throw new \DomainException('Ontvangst past niet bij de gewone/G-rekeningverdeling.');
       }
       $q=$this->db->prepare('SELECT 1 FROM office_finance_sales_receipt WHERE evidence_reference=? AND invoice_id<>? LIMIT 1');$q->execute([$reference,$type==='sale'?$id:0]);if($q->fetchColumn())throw new \DomainException('Deze bankreferentie is al gebruikt voor een ontvangst.');

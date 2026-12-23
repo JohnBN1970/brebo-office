@@ -64,7 +64,19 @@ final class OfficeTheme {
             $bell=self::notificationControl((string)$operator->operatorId);
       }catch(\Throwable $e){/* Optional source cannot break navigation. */}
     }
-    return $improve.$development.$gear.$bell.'<details class="office-account-menu"><summary aria-label="Profiel" title="Profiel"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9" r="3"/><path d="M5 19c1-7 13-7 14 0"/></svg></summary><div class="office-account-panel"><a href="/office-test/mijn-account">Mijn account</a><span>Ingelogd</span><form method="post" action="/office-test/uitloggen"><button type="submit">Uitloggen</button></form></div></details>';
+    $calendar='';
+    if(getenv('OFFICE_BASE_PATH')==='/office-test' && isset($db,$operator)){
+      try {
+        require_once dirname(__DIR__).'/Dashboard/OfficeAgenda.php';
+        if(\Brebo\Office\Dashboard\OfficeAgenda::enabled($db)){
+          $today=(new \DateTimeImmutable('today',new \DateTimeZone('Europe/Amsterdam')))->format('Y-m-d');
+          $calendar='<a class="office-calendar-link" href="/office-test/?agenda='.$today.'&amp;view=mine#agenda" aria-label="Mijn agenda" title="Mijn agenda">'
+            .'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">'
+            .'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 14h1m3 0h1m3 0h1M8 17h1m3 0h1"/></svg></a>';
+        }
+      } catch(\Throwable $error){ /* Optional agenda unavailable. */ }
+    }
+    return $improve.$development.$gear.$bell.$calendar.'<details class="office-account-menu"><summary aria-label="Profiel" title="Profiel"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9" r="3"/><path d="M5 19c1-7 13-7 14 0"/></svg></summary><div class="office-account-panel"><a href="/office-test/mijn-account">Mijn account</a><span>Ingelogd</span><form method="post" action="/office-test/uitloggen"><button type="submit">Uitloggen</button></form></div></details>';
   }
   /** Presentation only. Authorization remains in the authenticated feed. */
   public static function notificationControl(string $operator): string {

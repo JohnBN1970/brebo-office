@@ -26,6 +26,11 @@ function stockWorkspaceHttpTest(PDO $db):void
     $db->exec('CREATE TABLE office_module_permissions(operator_id VARCHAR(128) NOT NULL,module VARCHAR(32) NOT NULL,permission VARCHAR(32) NOT NULL,PRIMARY KEY(operator_id,module,permission)) ENGINE=InnoDB');
     $db->exec("INSERT INTO office_operator_accounts VALUES(10,'Beheerder',1,0),(30,'Magazijn',1,0),(31,'Lezer',1,0),(32,'Geen toegang',1,0),(33,'Inactief',0,0)");
     $db->exec("INSERT INTO office_test_site_administrators VALUES(10)");
+    $db->exec("CREATE TABLE IF NOT EXISTS office_project_memberships(
+        project_id BIGINT UNSIGNED NOT NULL,operator_id BIGINT UNSIGNED NOT NULL,
+        permission VARCHAR(20) NOT NULL,PRIMARY KEY(project_id,operator_id)) ENGINE=InnoDB");
+    $db->exec("INSERT IGNORE INTO office_projects(id,title) VALUES(19,'Fixture project 19'),(20,'Fixture project 20')");
+    $db->exec("INSERT INTO office_project_memberships(project_id,operator_id,permission) VALUES(19,30,'read'),(20,30,'read')");
     $db->exec("INSERT INTO office_module_permissions VALUES('10','materials','read'),('31','stock','read'),('30','projects','read')");
     $tokens=[];$q=$db->prepare('INSERT INTO office_operator_sessions VALUES(?,?,?,NULL)');
     foreach([10,30,31,32,33] as $actor){$tokens[$actor]=hash('sha256','stock-fixture-token-'.$actor);$q->execute([hash('sha256',$tokens[$actor]),$actor,gmdate('Y-m-d H:i:s',time()+3600)]);}
@@ -55,6 +60,7 @@ function stockWorkspaceHttpTest(PDO $db):void
     foreach([
         'OFFICE_BASE_PATH'=>'/office-test','OFFICE_PUBLIC_HOST'=>'stock.test',
         'OFFICE_TEST_STOCK_ENABLED'=>'enabled','OFFICE_TEST_STOCK_SCHEMA_VERIFIED'=>'enabled','OFFICE_STOCK_HTTP_FIXTURE'=>'enabled','OFFICE_TEST_STOCK_LOT_METADATA_ENABLED'=>'enabled',
+        'OFFICE_TEST_STOCK_QUARANTINE_ENABLED'=>'enabled',
         'OFFICE_TEST_STOCK_CSRF_SECRET'=>$secret,
         'OFFICE_INTAKE_PDO_DSN'=>getenv('OFFICE_STOCK_CI_DSN'),'OFFICE_INTAKE_DB_USER'=>getenv('OFFICE_STOCK_CI_USER'),'OFFICE_INTAKE_DB_PASSWORD'=>getenv('OFFICE_STOCK_CI_PASSWORD'),
         'OFFICE_MATERIALS_CANONICAL_SCHEMA_VERIFIED'=>'enabled','OFFICE_MATERIALS_CANONICAL_PDO_DSN'=>getenv('OFFICE_STOCK_CI_DSN'),
@@ -115,6 +121,18 @@ function stockWorkspaceHttpTest(PDO $db):void
         stockExpect($send(10,$admin,array_replace($grant,['read'=>'0']))[0]===422,'Count right cannot stand alone');
         stockExpect($send(10,$admin,$grant)[0]===303,'Beheer explicitly grants stock read/count');
         stockExpect($send(10,$admin,$grant)[0]===422,'Stale permission change rejected');
+        $ordinaryPosition=(int)$db->query("SELECT position_id FROM office_stock_reservations WHERE project_id=19 AND baseline_line_id=19 LIMIT 1")->fetchColumn();
+        if($ordinaryPosition<1)throw new RuntimeException('Ordinary issued stock fixture unavailable.');
+        $stock=stockFixtureService($db);
+        $stock->returnIssued(10,19,19,$ordinaryPosition,1000,stockKey('http-quarantine-seed'),'HTTP damaged return',false,'fixture:damage-photo-http');
+        [$status,$body]=$send(30,$ops);
+        stockExpect($status===200&&str_contains($body,'Materiaal retourmelden')
+            &&str_contains($body,'Beschadigd / quarantaine')&&str_contains($body,'Retouren en schadeafhandeling'),
+            'Warehouse sees the return intake and quarantine queue, not a mechanic task');
+        stockExpect($send(31,$ops,['action'=>'register_return','project'=>'19','baseline_line'=>'19','position'=>(string)$ordinaryPosition,
+            'source_type'=>'ordinary','receipt'=>'','quantity'=>'1','condition'=>'damaged','evidence_ref'=>'fixture:unauthorized',
+            'reason'=>'Onbevoegd','request_key'=>stockKey('http-unauthorized-return')])[0]===403,
+            'Read-only user cannot register a material return');
         stockExpect((int)$db->query("SELECT COUNT(*) FROM office_module_permissions WHERE operator_id='30' AND module='projects' AND permission='read'")->fetchColumn()===1,'Existing unrelated permissions preserved');
         [$status,$body]=$send(30,$ops.'?position='.$position);
         stockExpect($status===200&&str_contains($body,'Nog niet geteld')&&str_contains($body,'Fysieke telling registreren')
@@ -130,6 +148,19 @@ function stockWorkspaceHttpTest(PDO $db):void
         stockExpect($send(30,$ops,$count)[0]===303&&$send(30,$ops,$count)[0]===303,'Count and replay both accepted without double posting');
         stockExpect((int)$db->query("SELECT physical_milli FROM office_stock_positions WHERE id=$position")->fetchColumn()===12500,'Resources physical count persisted');
         stockExpect((int)$db->query("SELECT COUNT(*) FROM office_stock_events WHERE position_id=$position AND event_type='count'")->fetchColumn()===1,'Count history is idempotent');
+        $damagedPost=['action'=>'register_return','project'=>'19','baseline_line'=>'19','position'=>(string)$ordinaryPosition,
+            'source_type'=>'ordinary','receipt'=>'','quantity'=>'1','condition'=>'damaged',
+            'evidence_ref'=>'fixture:damage-photo-http-2','reason'=>'Beschadigd retour magazijn',
+            'request_key'=>stockKey('http-damaged-return')];
+        stockExpect($send(30,$ops,$damagedPost)[0]===303,'Warehouse can register damaged material return');
+        $qBefore=(int)$db->query("SELECT quarantined_milli FROM office_stock_positions WHERE id=$ordinaryPosition")->fetchColumn();
+        stockExpect($qBefore===2000,'Damaged return is held in quarantine and not free stock');
+        $releasePost=['action'=>'resolve_quarantine','project'=>'19','baseline_line'=>'19','position'=>(string)$ordinaryPosition,
+            'quantity_milli'=>'1000','receipt'=>'','disposition'=>'release','evidence_ref'=>'fixture:inspection-http',
+            'reason'=>'Herkeurd en vrijgegeven','request_key'=>stockKey('http-quarantine-release')];
+        stockExpect($send(30,$ops,$releasePost)[0]===303,'Warehouse can release repaired quarantine after inspection');
+        stockExpect((int)$db->query("SELECT quarantined_milli FROM office_stock_positions WHERE id=$ordinaryPosition")->fetchColumn()===1000,
+            'Partial quarantine release leaves the remaining damaged quantity quarantined');
         [$status,$body]=$send(30,$ops.'?position='.$position);
         stockExpect($status===200&&str_contains($body,'Vrij onder minimum')&&str_contains($body,'Telling A')&&str_contains($body,'12,5'),'Real count and threshold shown; history visible');
         stockExpect($send(30,$ops,array_replace($count,['request_key'=>stockKey('http-stale'),'quantity'=>'5']))[0]===422,'Stale count rejected');
