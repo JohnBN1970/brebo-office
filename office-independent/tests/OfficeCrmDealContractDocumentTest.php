@@ -60,13 +60,16 @@ if (!is_string($handler) || !str_contains($handler, "REQUEST_METHOD")
 
 $extractor = static fn(string $bytes,string $mime,string $filename):array => [
     'status'=>'extracted',
-    'text'=>"Contractnummer: BREBO-23-2026\nOpdrachtsom: EUR 125000,00 excl. btw",
+    'text'=>"Contractnr.: BREBO-23-2026\nOpdrachtsom: EUR 125000,00 excl. btw\nContractdatum: 23-12-2026\nStartdatum: 01-01-2027\nEinddatum: 31-12-2027",
     'extractor'=>'fixture',
 ];
 $fromPdf = OfficeCrmDealContractDocument::recognizedFieldsFromBytes('%PDF-fixture','application/pdf','deal-23.pdf',$extractor);
 if ($fromPdf['status'] !== 'proposal'
     || ($fromPdf['fields']['reference'] ?? null) !== 'BREBO-23-2026'
-    || ($fromPdf['fields']['amount'] ?? null) !== '125000,00'
+    || ($fromPdf['fields']['amount'] ?? null) !== '125000.00'
+    || ($fromPdf['fields']['date'] ?? null) !== '2026-12-23'
+    || ($fromPdf['fields']['start'] ?? null) !== '2027-01-01'
+    || ($fromPdf['fields']['end'] ?? null) !== '2027-12-31'
     || $fromPdf['extractor'] !== 'fixture'
     || !str_contains($fromPdf['text'] ?? '', 'Contractdatum: 23-12-2026')) {
     throw new RuntimeException('managed PDF recognition proposal mismatch');
