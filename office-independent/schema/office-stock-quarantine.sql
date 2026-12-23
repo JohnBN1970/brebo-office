@@ -1,0 +1,9 @@
+ALTER TABLE office_stock_positions
+  ADD COLUMN quarantined_milli BIGINT UNSIGNED NOT NULL DEFAULT 0 AFTER reserved_milli;
+
+ALTER TABLE office_stock_events
+  MODIFY event_type ENUM(
+    'count','reserve','release','receive','issue','return',
+    'release_receipt','issue_receipt','return_receipt',
+    'quarantine_return','quarantine_receipt_return','quarantine_release','quarantine_dispose'
+  ) NOT NULL;
