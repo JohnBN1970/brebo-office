@@ -48,7 +48,9 @@ $page = file_get_contents(dirname(__DIR__) . '/public/office-documents.php');
 $handler = file_get_contents(dirname(__DIR__) . '/public/office-crm-agreement-document.php');
 if (!is_string($page) || !str_contains($page, "name=\"agreement_pdf\"")
     || !str_contains($page, 'name="opportunity_id"')
-    || !str_contains($page, 'value="confirm_contract"')) {
+    || !str_contains($page, 'value="confirm_contract"')
+    || !str_contains($page, 'Uitgelezen contracttekst controleren')
+    || !str_contains($page, '$documentsExtractedText')) {
     throw new RuntimeException('central Documents agreement UI contract missing');
 }
 if (!is_string($handler) || !str_contains($handler, "REQUEST_METHOD") 
