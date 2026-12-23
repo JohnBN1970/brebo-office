@@ -182,6 +182,35 @@ final class PurchaseInvoiceReviewService
                 continue;
             }
 
+            $statement = $this->db->prepare(
+                "SELECT *
+                 FROM office_purchase_invoice_evidence_audit
+                 WHERE entity_type = 'invoice_allocation'
+                   AND entity_id = :entity
+                   AND project_id = :project"
+            );
+
+            $statement->execute([
+                'entity' => (int)$row['invoice_line_id'],
+                'project' => $projectId,
+            ]);
+
+            $events = $statement->fetchAll(PDO::FETCH_ASSOC);
+
+            if (!PurchaseInvoiceAuditVerifier::approvalRecorded(
+                $row,
+                $events
+            )) {
+                $review[] = [
+                    'invoice_line_id' =>
+                        (int)$row['invoice_line_id'],
+                    'reason' =>
+                        'historical_authorization_not_verified',
+                ];
+
+                continue;
+            }
+
             $verified[] = $row;
         }
 
@@ -189,6 +218,7 @@ final class PurchaseInvoiceReviewService
             'allocations' => $verified,
             'review_lines' => $review,
             'audit_consistent' => $review === [],
+            'historical_review_verified' => $review === [],
             'forecast_ready' => false,
         ];
     }

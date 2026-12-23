@@ -286,7 +286,13 @@ public function read(int $projectId): array
             $dashboard['supplier_mapping_complete'] &&
             $dashboard['review_count'] === 0;
 
-        $dashboard['historical_review_verified'] = false;
+        $dashboard['historical_review_verified'] =
+            ($dashboard['historical_review_verified'] ?? false)
+                === true &&
+            ($supplierEvidence['historical_authorization_proven']
+                ?? false) === true &&
+            $dashboard['supplier_mapping_complete'] &&
+            $dashboard['review_count'] === 0;
         require_once __DIR__.'/PurchaseInvoiceCompleteness.php';
 
         $completeness = PurchaseInvoiceCompleteness::evaluate([

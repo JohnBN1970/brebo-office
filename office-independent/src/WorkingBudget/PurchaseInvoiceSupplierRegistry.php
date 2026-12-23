@@ -192,6 +192,24 @@ final class PurchaseInvoiceSupplierRegistry
 
             $q->execute(array_values($row));
 
+            if (!$this->access->allows($projectId,'write')) {
+                throw new DomainException(
+                    'Supplier approval access denied.'
+                );
+            }
+
+            $auditSnapshot = $row;
+
+            $auditSnapshot['approval_evidence'] = [
+                'version' => 1,
+                'actor' => $this->actor,
+                'project_id' => $projectId,
+                'permission' => 'write',
+                'decision' => 'allowed',
+                'checked_at' => $row['verified_at'],
+                'source' => 'server_evidence_transaction',
+            ];
+
             $q = $this->db->prepare(
                 'INSERT INTO '.
                 PurchaseInvoiceEvidenceSchema::AUDIT.
@@ -210,7 +228,7 @@ final class PurchaseInvoiceSupplierRegistry
                 $reason,
                 null,
                 json_encode(
-                    $row,JSON_THROW_ON_ERROR
+                    $auditSnapshot,JSON_THROW_ON_ERROR
                 ),
                 $row['verified_at'],
             ]);
@@ -319,6 +337,14 @@ final class PurchaseInvoiceSupplierRegistry
                 continue;
             }
 
+            if (!self::approvalRecorded($row,$events)) {
+                $review[] = [
+                    'relation_id'=>$relationId,
+                    'reason'=>'supplier_authorization_not_verified',
+                ];
+                continue;
+            }
+
             // Do not expose or reuse another project's
             // private evidence without authorization.
             if ((int)$events[0]['project_id']
@@ -366,8 +392,45 @@ final class PurchaseInvoiceSupplierRegistry
             'supplier_map'=>$map,
             'review_lines'=>$review,
             'mapping_complete'=>$review === [],
-            'historical_authorization_proven'=>false,
+            'historical_authorization_proven'=>
+                $review === [] && $map !== [],
         ];
+    }
+
+    public static function approvalRecorded(
+        array $row,
+        array $events
+    ): bool {
+        if (!self::auditMatches($row,$events)) {
+            return false;
+        }
+
+        try {
+            $snapshot = json_decode(
+                $events[0]['snapshot_json'],
+                true,512,JSON_THROW_ON_ERROR
+            );
+
+            $proof = $snapshot['approval_evidence'] ?? null;
+
+            return is_array($proof) &&
+                ($proof['version'] ?? null) === 1 &&
+                ($proof['actor'] ?? null)
+                    === $row['verified_by'] &&
+                ($proof['project_id'] ?? null)
+                    === (int)$row['project_id'] &&
+                ($proof['permission'] ?? null)
+                    === 'write' &&
+                ($proof['decision'] ?? null)
+                    === 'allowed' &&
+                ($proof['checked_at'] ?? null)
+                    === $row['verified_at'] &&
+                ($proof['source'] ?? null)
+                    === 'server_evidence_transaction';
+
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     public static function auditMatches(

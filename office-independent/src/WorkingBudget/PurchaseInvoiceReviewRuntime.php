@@ -415,9 +415,17 @@ final class PurchaseInvoiceReviewRuntime
         $result['allocation_review_count'] =
             count($review['review_lines'] ?? []);
 
-        $result['allocation_audit_complete'] = false;
+        $result['historical_review_verified'] =
+            ($review['historical_review_verified'] ?? false)
+                === true &&
+            $result['allocation_audit_consistent'] &&
+            $result['allocation_review_count'] === 0;
 
-        $result['historical_review_verified'] = false;
+        $result['allocation_audit_complete'] =
+            $result['historical_review_verified'] &&
+            ($result['matching_complete'] ?? false) === true &&
+            ($result['document_verification_complete'] ?? false)
+                === true;
         $result['forecast_ready'] = false;
         $result['open_commitment_cents'] = null;
 
@@ -467,9 +475,13 @@ final class PurchaseInvoiceReviewRuntime
         $result['audit_consistent'] =
             $stored['audit_consistent'];
 
-        // Do not infer historical authorization from
-        // an internally consistent audit snapshot.
-        $result['historical_review_verified'] = false;
+        // Historical authorization requires recorded
+        // server-side approval and consistent audit evidence.
+        $result['historical_review_verified'] =
+            ($stored['historical_review_verified'] ?? false)
+                === true &&
+            ($stored['audit_consistent'] ?? false)
+                === true;
 
         $result['forecast_ready'] = false;
 
