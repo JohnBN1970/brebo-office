@@ -16,6 +16,39 @@ try {
  $db=new PDO(getenv('OFFICE_INTAKE_PDO_DSN')?:'',getenv('OFFICE_INTAKE_DB_USER')?:'',getenv('OFFICE_INTAKE_DB_PASSWORD')?:'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
  $provider=new \Brebo\Office\Intake\WebsiteOfficeCrmCookieSessionProvider(new \Brebo\Office\Intake\WebsiteOfficeCrmSessionRepository($db),$_COOKIE,time());
  $operator=$provider->currentOperator();
+
+    // CC_CRM_REMAINING_ROUTE_GUARD
+    if (getenv('OFFICE_BASE_PATH') === '/office-test'
+        && $operator !== null) {
+        try {
+            require_once dirname(__DIR__)
+                .'/src/Crm/OfficeCrmScope.php';
+
+            $routeScope = new
+                \Brebo\Office\Crm\OfficeCrmScope($db);
+
+            $routeActor = (int)$operator->operatorId;
+
+            if (!$routeScope->allows(
+                $routeActor, 'read_all'
+            )) {
+                http_response_code(403);
+                exit('Geen toegang tot dit CRM-onderdeel.');
+            }
+
+            if (!$routeScope->allows(
+                $routeActor, 'edit'
+            ) || !$operator->canEditCrm) {
+                http_response_code(403);
+                exit('Geen CRM-bewerkrecht.');
+            }
+
+        } catch (\Throwable $e) {
+            http_response_code(503);
+            exit('CRM-autorisatie niet beschikbaar.');
+        }
+    }
+
  if (!$operator) { http_response_code(401); exit; }
  $active=$db->prepare('SELECT 1 FROM office_operator_accounts WHERE id=? AND active=1 LIMIT 1');
  $active->execute([$operator->operatorId]); if (!$active->fetchColumn()) { http_response_code(403); exit; }
@@ -32,7 +65,26 @@ try {
  if (!$id || !is_string($target) || !in_array($target,array_keys($next),true)) { http_response_code(400); exit; }
  if (getenv('OFFICE_TEST_FR201_SCHEMA_VERIFIED')==='enabled' && getenv('OFFICE_TEST_FR201_WRITE_ENABLED')==='enabled' && getenv('OFFICE_TEST_FR201_READINESS_ENABLED')==='enabled' && in_array($target,['qualified','onhold','rejected'],true)) { http_response_code(409); echo json_encode(['error'=>'Leg het menselijke besluit vast in de kwalificatietab.']); exit; }
  $db->beginTransaction();
- $stmt=$db->prepare('SELECT stage,status,converted_opportunity_id FROM office_crm_leads WHERE id=? FOR UPDATE');
+
+    // CC_LEAD_TRANSACTION_SCOPE
+    if (getenv('OFFICE_BASE_PATH') === '/office-test') {
+        require_once dirname(__DIR__)
+            .'/src/Crm/OfficeCrmScope.php';
+
+        $leadScope = new
+            \Brebo\Office\Crm\OfficeCrmScope($db);
+
+        if (!$leadScope->canEditLead(
+            (int)$operator->operatorId,
+            (int)$id
+        )) {
+            throw new \RuntimeException(
+                'crm_lead_scope_denied'
+            );
+        }
+    }
+
+    $stmt=$db->prepare('SELECT stage,status,converted_opportunity_id FROM office_crm_leads WHERE id=? FOR UPDATE');
  $stmt->execute([$id]); $lead=$stmt->fetch(PDO::FETCH_ASSOC);
  if (!$lead || $lead['status']!=='active' || $lead['converted_opportunity_id']!==null || !in_array($target,$next[$lead['stage']]??[],true)) {
   $db->rollBack(); http_response_code(409); echo json_encode(['error'=>'Faseovergang niet toegestaan']); exit;

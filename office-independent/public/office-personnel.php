@@ -233,6 +233,62 @@ if ($statusAction === 'change_account_lifecycle') {
     exit;
 }
 
+if ($statusAction === 'save_module_permission') {
+
+    if (!\Brebo\Office\Inzet\OfficeInzetPersonnelProfileCsrf::verify(
+        $_POST['csrf_token'] ?? null,
+        $operator->sessionId,
+        $secret
+    )) {
+        throw new \DomainException('Ongeldige formulierbevestiging.');
+    }
+
+    $personId = filter_var(
+        $_POST['person_id'] ?? null,
+        FILTER_VALIDATE_INT,
+        ['options'=>['min_range'=>1]]
+    );
+
+    $right = $_POST['module_permission'] ?? null;
+    $action = $_POST['permission_action'] ?? null;
+    $reason = $_POST['reason'] ?? null;
+
+    if ($personId === false
+        || !is_string($right)
+        || !is_string($action)
+        || !is_string($reason)) {
+        throw new \DomainException('Ongeldige aanvraag.');
+    }
+
+    $parts = explode(':',$right);
+
+    if (count($parts) !== 2) {
+        throw new \DomainException('Ongeldige bevoegdheid.');
+    }
+
+    require_once dirname(__DIR__)
+        .'/src/Inzet/OfficePersonnelPermissionAdmin.php';
+
+    (new \Brebo\Office\Inzet\OfficePersonnelPermissionAdmin(
+        $db
+    ))->change(
+        $operator->operatorId,
+        (int)$personId,
+        $parts[0],
+        $parts[1],
+        $action,
+        $reason
+    );
+
+    header(
+        'Location: /office-test/personeel/medewerkers/detail'
+        .'?status=all&person_id='.$personId.'&saved=1',
+        true,
+        303
+    );
+    exit;
+}
+
 if ($statusAction === 'save_project_create_permission') {
 
     if (
@@ -839,15 +895,30 @@ if ($detailPage && !$creating && is_int($selected) && isset($people[$selected]))
             (int)$linkedAccount['active'] === 1
             && (int)$people[$selected]['active'] === 1
         ) {
-            echo '<h4>Bevoegdheid project aanmaken wijzigen</h4>'
+            echo '<h4>Individuele bevoegdheid wijzigen</h4>'
                 .'<form method="post" '
                 .'action="/office-test/personeel/medewerkers">'
                 .'<input type="hidden" name="personnel_action" '
-                .'value="save_project_create_permission">'
+                .'value="save_module_permission">'
                 .'<input type="hidden" name="csrf_token" '
                 .'value="'.$e($csrf).'">'
                 .'<input type="hidden" name="person_id" '
                 .'value="'.(int)$selected.'">'
+                .'<label>Bevoegdheid '
+                .'<select name="module_permission" required>'
+                .'<option value="">Selecteer bevoegdheid</option>';
+
+            foreach ($permissionMatrix as $moduleKey=>$module) {
+                foreach ($module['permissions'] as $permissionKey=>$permission) {
+                    echo '<option value="'
+                        .$e($module['module'].':'.$permission['code']).'">'
+                        .$e($module['label'].' - '.$permission['label'])
+                        .($permission['granted']?' (toegekend)':' (niet toegekend)')
+                        .'</option>';
+                }
+            }
+
+            echo '</select></label>'
                 .'<label>Wijziging '
                 .'<select name="permission_action" required>'
                 .'<option value="">Maak een keuze</option>'

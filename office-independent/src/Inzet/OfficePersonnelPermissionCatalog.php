@@ -8,6 +8,15 @@ final class OfficePersonnelPermissionCatalog
     public static function modules(): array
     {
         return [
+            'crm' => [
+                'label' => 'CRM en verkoop',
+                'permissions' => [
+                    'read' => 'Toegewezen dossiers inzien',
+                    'read_all' => 'Alle dossiers inzien',
+                    'edit' => 'Bevoegde dossiers bewerken',
+                    'assign' => 'Dossiers toewijzen'
+                ]
+            ],
             'projects' => [
                 'label' => 'Projecten',
                 'permissions' => [

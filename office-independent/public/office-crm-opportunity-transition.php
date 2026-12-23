@@ -28,6 +28,30 @@ try {
 } catch (Throwable $e) { http_response_code(503); exit('CRM tijdelijk niet beschikbaar.'); }
 $id=filter_var($_GET['id']??0,FILTER_VALIDATE_INT)?:0;
 if ($id<1) { http_response_code(400); exit('Ongeldige deal.'); }
+
+$crmScope = null;
+$crmActor = (int)$operator->operatorId;
+
+if (\Brebo\Office\Intake\OfficeMount::isTest()) {
+    try {
+        require_once dirname(__DIR__).'/src/Crm/OfficeCrmScope.php';
+        $crmScope = new \Brebo\Office\Crm\OfficeCrmScope($db);
+
+        if (!$crmScope->canReadDeal($crmActor,$id)) {
+            http_response_code(404);
+            exit('Deal niet gevonden.');
+        }
+
+        if ($method === 'POST'
+            && !$crmScope->canEditDeal($crmActor,$id)) {
+            http_response_code(403);
+            exit('Geen schrijfrecht voor deze deal.');
+        }
+    } catch (Throwable $e) {
+        http_response_code(503);
+        exit('CRM-autorisatie tijdelijk niet beschikbaar.');
+    }
+}
 $stmt=$db->prepare("SELECT id,title,description,stage,status,revision,relation_id,contact_id,expected_value,expected_close_date,next_action,next_action_at,currency FROM office_crm_opportunities WHERE id=? LIMIT 1");
 $stmt->execute([$id]); $item=$stmt->fetch(PDO::FETCH_ASSOC);
 if (!$item) { http_response_code(404); exit('Deal niet gevonden.'); }
@@ -471,6 +495,11 @@ if ($method==='POST') {
         } catch (Throwable $e) {if ($db->inTransaction()) $db->rollBack();$_SESSION['deal_category_error']=$id;header('Location: /office-test/crm/verkoopkansen/fase?id='.$id,true,303);exit;}
     }
     if ($action==='save_deal_team') {
+        if ($crmScope !== null
+            && !$crmScope->allows($crmActor,'assign')) {
+            http_response_code(403);
+            exit('Geen recht om dealteams toe te wijzen.');
+        }
         if (!$operator->canEditCrm || $item['status']!=='open' || in_array($item['stage'],['won','lost'],true) || getenv('OFFICE_CRM_DEAL_TEAM_SCHEMA_VERIFIED')!=='enabled') {http_response_code(403);exit;}
         $revision=filter_var($_POST['revision']??null,FILTER_VALIDATE_INT);
         if (!$revision || $revision<1) {http_response_code(400);exit;}
