@@ -31,6 +31,46 @@ final class OfficeProcessFormRepository
             $stmt = $this->db->prepare("INSERT INTO office_process_form_instances (document_code,document_version,context_type,context_id,status,revision,data_json,created_by,updated_by) VALUES (?,?,?,?,'concept',1,?,?,?)");
             $stmt->execute([$code,$version,$contextType,$contextId,$json,$actor,$actor]);
             $id = (int)$this->db->lastInsertId();
+
+            if ($code === 'CL-204'
+                && $contextType === 'building'
+                && isset($data['kozijnopname'])) {
+
+                require_once __DIR__
+                    . '/OfficeCl204KozijnSignatureRevision.php';
+
+                $data = OfficeCl204KozijnSignatureRevision::bind(
+                    $data,$contextId,$id,1,$actor
+                );
+
+                self::validatePayload(
+                    $actor,$data,$reason,true
+                );
+
+                self::validateDocumentData($code,$data);
+
+                $json = json_encode(
+                    $data,
+                    JSON_THROW_ON_ERROR
+                    | JSON_UNESCAPED_UNICODE
+                );
+
+                $update = $this->db->prepare(
+                    "UPDATE office_process_form_instances
+                        SET data_json=?
+                      WHERE id=?
+                        AND document_code='CL-204'
+                        AND context_type='building'
+                        AND context_id=?
+                        AND revision=1
+                        AND status='concept'"
+                );
+
+                $update->execute([
+                    $json,$id,$contextId
+                ]);
+            }
+
             $this->appendEvent($id,1,$actor,'created',$reason,$json);
             $this->db->commit();
             return $id;
@@ -58,6 +98,42 @@ final class OfficeProcessFormRepository
      * The host MUST authorize the current operator for this building first.
      * Never use the unscoped load() with a browser-supplied form ID.
      */
+    public function lockBuildingOpname(
+        int $buildingId,
+        int $formId
+    ): ?array {
+        if ($buildingId < 1 || $formId < 1) {
+            throw new InvalidArgumentException('Invalid building or opname ID');
+        }
+
+        if (!$this->db->inTransaction()) {
+            throw new \LogicException('Active transaction required');
+        }
+
+        $stmt = $this->db->prepare(
+            "SELECT * FROM office_process_form_instances
+             WHERE id=? AND document_code='CL-204'
+               AND context_type='building' AND context_id=?
+             FOR UPDATE"
+        );
+
+        $stmt->execute([$formId, $buildingId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$row) return null;
+
+        $row['data'] = json_decode(
+            (string)$row['data_json'],
+            true,
+            512,
+            JSON_THROW_ON_ERROR
+        );
+
+        unset($row['data_json']);
+
+        return $row;
+    }
+
     public function loadBuildingOpname(int $buildingId, int $formId): ?array
     {
         if ($buildingId < 1 || $formId < 1) {
@@ -118,32 +194,128 @@ final class OfficeProcessFormRepository
      * Atomically revise a CL-204 draft only within its canonical building.
      * Prevents a stale or cross-building form ID from being updated.
      */
-    public function reviseBuildingOpname(int $buildingId, int $id, int $expectedRevision, string $actor, array $data, string $reason): int
-    {
-        if ($buildingId < 1 || $id < 1 || $expectedRevision < 1) {
-            throw new InvalidArgumentException('Invalid building opname revision');
-        }
-        self::validatePayload($actor, $data, $reason, true);
-        self::validateDocumentData('CL-204', $data);
-        $json = json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-        $this->db->beginTransaction();
-        try {
-            $stmt = $this->db->prepare(
-                "UPDATE office_process_form_instances
-                    SET revision=revision+1,data_json=?,updated_by=?
-                  WHERE id=? AND document_code='CL-204' AND context_type='building'
-                    AND context_id=? AND revision=? AND status='concept'"
+
+    public function reviseBuildingOpnameWithinTransaction(
+        int $buildingId,
+        int $id,
+        int $expectedRevision,
+        string $actor,
+        array $data,
+        string $reason
+    ): int {
+        if (!$this->db->inTransaction()) {
+            throw new RuntimeException(
+                'Active transaction required'
             );
-            $stmt->execute([$json, $actor, $id, $buildingId, $expectedRevision]);
-            if ($stmt->rowCount() !== 1) {
-                throw new RuntimeException('Opname gewijzigd, niet toegankelijk of niet meer in concept');
-            }
-            $revision = $expectedRevision + 1;
-            $this->appendEvent($id, $revision, $actor, 'revised', $reason, $json);
+        }
+
+        if ($buildingId < 1 || $id < 1
+            || $expectedRevision < 1) {
+            throw new InvalidArgumentException(
+                'Invalid building opname revision'
+            );
+        }
+
+        if (isset($data['kozijnopname'])) {
+            require_once __DIR__
+                . '/OfficeCl204KozijnSignatureRevision.php';
+
+            $data = OfficeCl204KozijnSignatureRevision::bind(
+                $data,$buildingId,$id,
+                $expectedRevision+1,$actor
+            );
+        }
+
+        self::validatePayload(
+            $actor, $data, $reason, true
+        );
+
+        self::validateDocumentData('CL-204', $data);
+
+        $json = json_encode(
+            $data,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
+        );
+
+        $stmt = $this->db->prepare(
+            "UPDATE office_process_form_instances
+                SET revision=revision+1,
+                    data_json=?,
+                    updated_by=?
+              WHERE id=?
+                AND document_code='CL-204'
+                AND context_type='building'
+                AND context_id=?
+                AND revision=?
+                AND status='concept'"
+        );
+
+        $stmt->execute([
+            $json,
+            $actor,
+            $id,
+            $buildingId,
+            $expectedRevision
+        ]);
+
+        if ($stmt->rowCount() !== 1) {
+            throw new RuntimeException(
+                'Opname gewijzigd of niet toegankelijk'
+            );
+        }
+
+        $revision = $expectedRevision + 1;
+
+        $this->appendEvent(
+            $id,
+            $revision,
+            $actor,
+            'revised',
+            $reason,
+            $json
+        );
+
+        return $revision;
+    }
+
+    public function reviseBuildingOpname(
+        int $buildingId,
+        int $id,
+        int $expectedRevision,
+        string $actor,
+        array $data,
+        string $reason
+    ): int {
+        if ($buildingId<1
+            || $id<1
+            || $expectedRevision<1) {
+            throw new InvalidArgumentException(
+                'Invalid building opname revision'
+            );
+        }
+
+        $this->db->beginTransaction();
+
+        try {
+            $revision =
+                $this->reviseBuildingOpnameWithinTransaction(
+                    $buildingId,
+                    $id,
+                    $expectedRevision,
+                    $actor,
+                    $data,
+                    $reason
+                );
+
             $this->db->commit();
+
             return $revision;
+
         } catch (\Throwable $e) {
-            if ($this->db->inTransaction()) $this->db->rollBack();
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+
             throw $e;
         }
     }

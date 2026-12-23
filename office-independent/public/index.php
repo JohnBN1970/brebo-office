@@ -262,6 +262,16 @@ if ($path === '/office-test/inzet/apparaten') {
   require $private . '/public/onsite-devices.php';
   exit;
 }
+// Measure uses existing Office operator sessions and CL-204 permissions.
+if ($path === '/office-test/measure/kozijnopname') {
+    require $private . '/public/office-measure-kozijn-mobile.php';
+    exit;
+}
+
+if ($path === '/office-test/api/measure/v1/kozijnopname') {
+  require $private . '/public/office-measure-kozijnopname.php';
+  exit;
+}
 if ($path === '/office-test/api/onsite/v1/activate') {
   require $private . '/public/onsite-activate.php';
   exit;

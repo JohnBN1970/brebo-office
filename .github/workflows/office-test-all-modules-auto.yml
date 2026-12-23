@@ -305,6 +305,8 @@ jobs:
         run: |
           php office-independent/tests/test_cl204_projectopname.php
           php office-independent/tests/test_cl204_draft_input.php
+          php office-independent/tests/OfficeCl204KozijnRegressionTest.php
+          node office-independent/tests/OfficeMeasureKozijnRegressionTest.mjs
           php office-independent/tests/test_cl204_building_route_contract.php
       - name: Verify Deal to Calc actions in Kanban, list and calendar
         run: php office-independent/tests/OfficeCrmDealCalcVisibilityTest.php

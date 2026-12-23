@@ -6,7 +6,7 @@ header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; img-src https://service.pdok.nl https://geo.api.vlaanderen.be data:; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' https://service.pdok.nl https://geo.api.vlaanderen.be data:; base-uri 'none'; frame-ancestors 'none'");
 if (!in_array(($_SERVER['REQUEST_METHOD'] ?? ''), ['GET', 'POST'], true)) {
   header('Allow: GET, POST');
   http_response_code(405);
@@ -465,6 +465,656 @@ if (($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['building_action']??nul
     http_response_code(503);exit('Zoneopslag tijdelijk niet beschikbaar.');
   }
 }
+
+
+// Private photo read for an authorized CL-204 opname.
+// Authorized BREBO kozijnopname PDF export.
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
+    && ($_POST['building_action'] ?? '') === 'cl204_pdf_register') {
+    if (!$cl204CsrfReady
+        || !is_string($_POST['csrf_token'] ?? null)
+        || !hash_equals($cl204Csrf, $_POST['csrf_token'])
+        || ($_SERVER['HTTP_ORIGIN'] ?? '') !== 'https://'.$host
+        || !$detail
+        || !$cl204CanManage
+        || getenv('OFFICE_BASE_PATH') !== '/office-test'
+        || getenv('OFFICE_TEST_CL204_OPNAMES_READ_ENABLED')
+            !== 'enabled') {
+        http_response_code(403);
+        exit;
+    }
+
+    try {
+        $opnameId = filter_var(
+            $_POST['form_id'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options'=>['min_range'=>1]]
+        );
+
+        $expectedRevision = filter_var(
+            $_POST['revision'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options'=>['min_range'=>1]]
+        );
+
+        if (!is_int($opnameId) || !is_int($expectedRevision)) {
+            throw new DomainException('PDF unavailable');
+        }
+
+        $src = dirname(__DIR__) . '/src/';
+
+        foreach ([
+            'Documents/OfficePrivateFileStorage.php',
+            'Documents/OfficeDocumentAccessGate.php',
+            'Process/OfficeCl204KozijnPhotoRead.php',
+            'Process/OfficeCl204KozijnPdfService.php',
+            'Process/OfficeCl204KozijnPdfRegistration.php',
+            'Documents/OfficeDocumentRegistry.php'
+        ] as $file) {
+            require_once $src . $file;
+        }
+
+        $actor = (string)$operator->operatorId;
+
+        $gate = new \Brebo\Office\Documents\OfficeDocumentAccessGate(
+            static function(
+                string $who,
+                string $type,
+                string $context,
+                string $action
+            ) use ($db, $actor, $buildingId): bool {
+
+                if ($who !== $actor || !in_array($action, ['read','upload','link'], true)) {
+                    return false;
+                }
+
+                if ($type === 'building') {
+                    if ($context !== (string)$buildingId) {
+                        return false;
+                    }
+
+                    $q = $db->prepare(
+                        "SELECT 1
+                           FROM office_project_buildings pb
+                           JOIN office_project_memberships m
+                             ON m.project_id=pb.project_id
+                           JOIN office_operator_accounts a
+                             ON a.id=m.operator_id AND a.active=1
+                           JOIN office_buildings b
+                             ON b.id=pb.building_id AND b.active=1
+                          WHERE pb.building_id=?
+                            AND m.operator_id=?
+                            AND m.permission='manage'
+                          LIMIT 1"
+                    );
+
+                    $q->execute([$buildingId,$actor]);
+
+                    return $q->fetchColumn() !== false;
+                }
+
+                if ($type === 'project') {
+                    $q = $db->prepare(
+                        "SELECT 1
+                           FROM office_project_memberships m
+                           JOIN office_operator_accounts a
+                             ON a.id=m.operator_id AND a.active=1
+                          WHERE m.project_id=?
+                            AND m.operator_id=?
+                            AND m.permission='manage'
+                          LIMIT 1"
+                    );
+
+                    $q->execute([$context,$actor]);
+
+                    return $q->fetchColumn() !== false;
+                }
+
+                return false;
+            }
+        );
+
+        $root = (string)getenv(
+            'OFFICE_DOCUMENT_STORAGE_ROOT'
+        );
+
+        if (realpath($root)
+            !== '/srv/brebo/private/office-test-documents') {
+            throw new RuntimeException(
+                'Test document storage unavailable'
+            );
+        }
+
+        $reader = new \Brebo\Office\Process\OfficeCl204KozijnPhotoRead(
+            $db,
+            new \Brebo\Office\Documents\OfficePrivateFileStorage(
+                $root
+            ),
+            $gate
+        );
+
+
+        $service = new \Brebo\Office\Process\OfficeCl204KozijnPdfService(
+            $db,
+            $reader,
+            $gate
+        );
+
+
+        $registration =
+            new \Brebo\Office\Process\OfficeCl204KozijnPdfRegistration(
+                $db,
+                $service,
+                new \Brebo\Office\Documents\OfficePrivateFileStorage(
+                    $root
+                ),
+                new \Brebo\Office\Documents\OfficeDocumentRegistry(
+                    $db
+                ),
+                $gate
+            );
+
+        $saved = $registration->register(
+            $actor,
+            (int)$buildingId,
+            $opnameId,
+            $expectedRevision
+        );
+
+        header(
+            'Location: /office-test/gebouwen?'
+            . http_build_query([
+                'id'=>(int)$buildingId,
+                'tab'=>'opnames',
+                'opname_id'=>$opnameId,
+                'kozijn_pdf_saved'=>1
+            ]),
+            true,
+            303
+        );
+
+        exit;
+
+    } catch (Throwable $e) {
+        http_response_code(409);
+        exit('PDF niet geregistreerd. Controleer de opname en revisie.');
+    }
+}
+
+if (isset($_GET['cl204_pdf'])) {
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET'
+        || !$detail
+        || !$cl204CanManage
+        || getenv('OFFICE_BASE_PATH') !== '/office-test'
+        || getenv('OFFICE_TEST_CL204_OPNAMES_READ_ENABLED')
+            !== 'enabled') {
+        http_response_code(403);
+        exit;
+    }
+
+    try {
+        $opnameId = filter_var(
+            $_GET['opname_id'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options'=>['min_range'=>1]]
+        );
+
+        $expectedRevision = filter_var(
+            $_GET['revision'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options'=>['min_range'=>1]]
+        );
+
+        if (!is_int($opnameId) || !is_int($expectedRevision)) {
+            throw new DomainException('PDF unavailable');
+        }
+
+        $src = dirname(__DIR__) . '/src/';
+
+        foreach ([
+            'Documents/OfficePrivateFileStorage.php',
+            'Documents/OfficeDocumentAccessGate.php',
+            'Process/OfficeCl204KozijnPhotoRead.php',
+            'Process/OfficeCl204KozijnPdfService.php'
+        ] as $file) {
+            require_once $src . $file;
+        }
+
+        $actor = (string)$operator->operatorId;
+
+        $gate = new \Brebo\Office\Documents\OfficeDocumentAccessGate(
+            static function(
+                string $who,
+                string $type,
+                string $context,
+                string $action
+            ) use ($db, $actor, $buildingId): bool {
+
+                if ($who !== $actor || $action !== 'read') {
+                    return false;
+                }
+
+                if ($type === 'building') {
+                    if ($context !== (string)$buildingId) {
+                        return false;
+                    }
+
+                    $q = $db->prepare(
+                        "SELECT 1
+                           FROM office_project_buildings pb
+                           JOIN office_project_memberships m
+                             ON m.project_id=pb.project_id
+                           JOIN office_operator_accounts a
+                             ON a.id=m.operator_id AND a.active=1
+                           JOIN office_buildings b
+                             ON b.id=pb.building_id AND b.active=1
+                          WHERE pb.building_id=?
+                            AND m.operator_id=?
+                            AND m.permission IN ('read','manage')
+                          LIMIT 1"
+                    );
+
+                    $q->execute([$buildingId,$actor]);
+
+                    return $q->fetchColumn() !== false;
+                }
+
+                if ($type === 'project') {
+                    $q = $db->prepare(
+                        "SELECT 1
+                           FROM office_project_memberships m
+                           JOIN office_operator_accounts a
+                             ON a.id=m.operator_id AND a.active=1
+                          WHERE m.project_id=?
+                            AND m.operator_id=?
+                            AND m.permission IN ('read','manage')
+                          LIMIT 1"
+                    );
+
+                    $q->execute([$context,$actor]);
+
+                    return $q->fetchColumn() !== false;
+                }
+
+                return false;
+            }
+        );
+
+        $root = (string)getenv(
+            'OFFICE_DOCUMENT_STORAGE_ROOT'
+        );
+
+        if (realpath($root)
+            !== '/srv/brebo/private/office-test-documents') {
+            throw new RuntimeException(
+                'Test document storage unavailable'
+            );
+        }
+
+        $reader = new \Brebo\Office\Process\OfficeCl204KozijnPhotoRead(
+            $db,
+            new \Brebo\Office\Documents\OfficePrivateFileStorage(
+                $root
+            ),
+            $gate
+        );
+
+
+        $service = new \Brebo\Office\Process\OfficeCl204KozijnPdfService(
+            $db,
+            $reader,
+            $gate
+        );
+
+        $export = $service->generate(
+            $actor,
+            (int)$buildingId,
+            $opnameId,
+            $expectedRevision
+        );
+
+        header('Content-Type: application/pdf');
+        header('Content-Length: '.strlen($export['bytes']));
+        header(
+            'Content-Disposition: attachment; filename="'
+            .$export['filename'].'"'
+        );
+        header('Cache-Control: private, no-store');
+        header('X-Content-Type-Options: nosniff');
+        header('Cross-Origin-Resource-Policy: same-origin');
+
+        echo $export['bytes'];
+        exit;
+
+    } catch (Throwable $e) {
+        http_response_code(404);
+        exit('PDF niet beschikbaar. Controleer de opname en revisie.');
+    }
+}
+
+if (isset($_GET['cl204_photo'])) {
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET'
+        || !$detail
+        || !$cl204CanManage
+        || getenv('OFFICE_BASE_PATH') !== '/office-test'
+        || getenv('OFFICE_TEST_CL204_OPNAMES_READ_ENABLED')
+            !== 'enabled') {
+        http_response_code(403);
+        exit;
+    }
+
+    try {
+        $opnameId = filter_var(
+            $_GET['opname_id'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options'=>['min_range'=>1]]
+        );
+
+        $documentId = filter_var(
+            $_GET['cl204_photo'],
+            FILTER_VALIDATE_INT,
+            ['options'=>['min_range'=>1]]
+        );
+
+        if (!is_int($opnameId) || !is_int($documentId)) {
+            throw new DomainException('Photo unavailable');
+        }
+
+        $src = dirname(__DIR__) . '/src/';
+
+        foreach ([
+            'Documents/OfficePrivateFileStorage.php',
+            'Documents/OfficeDocumentAccessGate.php',
+            'Process/OfficeCl204KozijnPhotoRead.php'
+        ] as $file) {
+            require_once $src . $file;
+        }
+
+        $actor = (string)$operator->operatorId;
+
+        $gate = new \Brebo\Office\Documents\OfficeDocumentAccessGate(
+            static function(
+                string $who,
+                string $type,
+                string $context,
+                string $action
+            ) use ($db, $actor, $buildingId): bool {
+
+                if ($who !== $actor || $action !== 'read') {
+                    return false;
+                }
+
+                if ($type === 'building') {
+                    if ($context !== (string)$buildingId) {
+                        return false;
+                    }
+
+                    $q = $db->prepare(
+                        "SELECT 1
+                           FROM office_project_buildings pb
+                           JOIN office_project_memberships m
+                             ON m.project_id=pb.project_id
+                           JOIN office_operator_accounts a
+                             ON a.id=m.operator_id AND a.active=1
+                           JOIN office_buildings b
+                             ON b.id=pb.building_id AND b.active=1
+                          WHERE pb.building_id=?
+                            AND m.operator_id=?
+                            AND m.permission IN ('read','manage')
+                          LIMIT 1"
+                    );
+
+                    $q->execute([$buildingId,$actor]);
+
+                    return $q->fetchColumn() !== false;
+                }
+
+                if ($type === 'project') {
+                    $q = $db->prepare(
+                        "SELECT 1
+                           FROM office_project_memberships m
+                           JOIN office_operator_accounts a
+                             ON a.id=m.operator_id AND a.active=1
+                          WHERE m.project_id=?
+                            AND m.operator_id=?
+                            AND m.permission IN ('read','manage')
+                          LIMIT 1"
+                    );
+
+                    $q->execute([$context,$actor]);
+
+                    return $q->fetchColumn() !== false;
+                }
+
+                return false;
+            }
+        );
+
+        $root = (string)getenv(
+            'OFFICE_DOCUMENT_STORAGE_ROOT'
+        );
+
+        if (realpath($root)
+            !== '/srv/brebo/private/office-test-documents') {
+            throw new RuntimeException(
+                'Test document storage unavailable'
+            );
+        }
+
+        $reader = new \Brebo\Office\Process\OfficeCl204KozijnPhotoRead(
+            $db,
+            new \Brebo\Office\Documents\OfficePrivateFileStorage(
+                $root
+            ),
+            $gate
+        );
+
+        $photo = $reader->resolve(
+            $actor,
+            (int)$buildingId,
+            $opnameId,
+            $documentId
+        );
+
+        header('Content-Type: '.$photo['mime_type']);
+        header('Content-Length: '.$photo['size']);
+        header('Content-Disposition: inline');
+        header('Cache-Control: private, no-store');
+        header('X-Content-Type-Options: nosniff');
+        header('Cross-Origin-Resource-Policy: same-origin');
+
+        readfile($photo['path']);
+        exit;
+
+    } catch (Throwable $e) {
+        http_response_code(404);
+        exit('Foto niet beschikbaar.');
+    }
+}
+
+// CL-204 photo evidence: existing authenticated building route.
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
+    && ($_POST['building_action'] ?? '') === 'cl204_photo_upload') {
+
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+
+    if (!$detail || !$cl204CsrfReady
+        || !is_string($_POST['csrf_token'] ?? null)
+        || !hash_equals($cl204Csrf, $_POST['csrf_token'])
+        || !hash_equals(
+            'https://' . $host,
+            (string)($_SERVER['HTTP_ORIGIN'] ?? '')
+        )) {
+        http_response_code(403);
+        echo json_encode(['ok'=>false]);
+        exit;
+    }
+
+    try {
+        $formId = filter_var(
+            $_POST['form_id'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options'=>['min_range'=>1]]
+        );
+
+        $revision = filter_var(
+            $_POST['revision'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options'=>['min_range'=>1]]
+        );
+
+        $position = $_POST['position'] ?? null;
+        $category = $_POST['category'] ?? null;
+
+        if (!is_int($formId)
+            || !is_int($revision)
+            || !is_string($position)
+            || !is_string($category)
+            || !is_array($_FILES['photo'] ?? null)) {
+            throw new InvalidArgumentException(
+                'Ongeldige foto-invoer'
+            );
+        }
+
+        $src = dirname(__DIR__) . '/src/';
+
+        foreach ([
+            'Documents/OfficePrivateFileStorage.php',
+            'Documents/OfficeDocumentRegistry.php',
+            'Documents/OfficeDocumentAccessGate.php',
+            'Process/OfficeCl204KozijnPhotoEvidence.php',
+            'Process/OfficeCl204KozijnPhotoStorage.php'
+        ] as $file) {
+            require_once $src . $file;
+        }
+
+        $actor = (string)$operator->operatorId;
+
+        $gate = new \Brebo\Office\Documents\OfficeDocumentAccessGate(
+            static function(
+                string $who,
+                string $type,
+                string $context,
+                string $action
+            ) use ($db, $actor, $buildingId): bool {
+
+                if ($who !== $actor
+                    || !in_array($action, ['upload','link'], true)) {
+                    return false;
+                }
+
+                if ($type === 'building') {
+                    if ($context !== (string)$buildingId) {
+                        return false;
+                    }
+
+                    $q = $db->prepare(
+                        "SELECT 1
+                           FROM office_project_buildings pb
+                           JOIN office_project_memberships m
+                             ON m.project_id=pb.project_id
+                           JOIN office_operator_accounts a
+                             ON a.id=m.operator_id AND a.active=1
+                           JOIN office_buildings b
+                             ON b.id=pb.building_id AND b.active=1
+                          WHERE pb.building_id=?
+                            AND m.operator_id=?
+                            AND m.permission='manage'
+                          LIMIT 1"
+                    );
+
+                    $q->execute([$buildingId, $actor]);
+
+                    return $q->fetchColumn() !== false;
+                }
+
+                if ($type === 'project') {
+                    $q = $db->prepare(
+                        "SELECT 1
+                           FROM office_project_buildings pb
+                           JOIN office_project_memberships m
+                             ON m.project_id=pb.project_id
+                           JOIN office_operator_accounts a
+                             ON a.id=m.operator_id AND a.active=1
+                          WHERE pb.building_id=?
+                            AND pb.project_id=?
+                            AND m.operator_id=?
+                            AND m.permission='manage'
+                          LIMIT 1"
+                    );
+
+                    $q->execute([
+                        $buildingId, $context, $actor
+                    ]);
+
+                    return $q->fetchColumn() !== false;
+                }
+
+                return false;
+            }
+        );
+
+        $storageRoot = (string)getenv(
+            'OFFICE_DOCUMENT_STORAGE_ROOT'
+        );
+
+        if (realpath($storageRoot)
+            !== '/srv/brebo/private/office-test-documents') {
+            throw new RuntimeException(
+                'Test document storage unavailable'
+            );
+        }
+
+        $service = new \Brebo\Office\Process\OfficeCl204KozijnPhotoStorage(
+            $db,
+            new \Brebo\Office\Documents\OfficePrivateFileStorage(
+                $storageRoot
+            ),
+            new \Brebo\Office\Documents\OfficeDocumentRegistry(
+                $db
+            ),
+            $gate
+        );
+
+        $documentId = $service->storeForRevision(
+            $actor,
+            (int)$buildingId,
+            $formId,
+            $revision,
+            $position,
+            $category,
+            $_FILES['photo']
+        );
+
+        echo json_encode([
+            'ok'=>true,
+            'document_id'=>$documentId,
+            'revision'=>$revision + 1
+        ]);
+
+    } catch (InvalidArgumentException | DomainException $e) {
+        http_response_code(422);
+        echo json_encode([
+            'ok'=>false,
+            'message'=>'Controleer foto, positie en revisie.'
+        ]);
+
+    } catch (Throwable $e) {
+        error_log(
+            'CL204 photo upload failed: ' . get_class($e)
+        );
+
+        http_response_code(409);
+        echo json_encode([
+            'ok'=>false,
+            'message'=>'Foto niet opgeslagen. Ververs de opname.'
+        ]);
+    }
+
+    exit;
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && !in_array($_POST['building_action']??null,['create','search_pdok'],true)) {
   if (!$detail || !$cl204CsrfReady || !is_string($_POST['csrf_token'] ?? null)
     || !hash_equals($cl204Csrf, $_POST['csrf_token'])) {
@@ -805,6 +1455,79 @@ if ($detail) {
         echo '<p role="status">Revisiehistorie tijdelijk niet beschikbaar.</p>';
       }
     }
+
+    if ($cl204RegisterReady
+        && $cl204CanManage
+        && $selectedOpname !== null) {
+
+      require_once dirname(__DIR__)
+        . '/src/Process/OfficeCl204KozijnPhotoGallery.php';
+
+
+      $kozijnPdfUrl = '/office-test/gebouwen?'
+        . http_build_query([
+          'id'=>(int)$buildingId,
+          'opname_id'=>(int)$selectedOpname['id'],
+          'revision'=>(int)$selectedOpname['revision'],
+          'cl204_pdf'=>1
+        ]);
+
+      if (isset($selectedOpname['data']['kozijnopname'])) {
+        echo '<p><a class="office-kozijn-pdf-download" href="'
+          . $h($kozijnPdfUrl)
+          . '">BREBO PDF downloaden</a></p>';
+
+        if ($cl204CsrfReady) {
+          echo '<form method="post" action="/office-test/gebouwen?id='
+            . (int)$buildingId . '">';
+
+          echo '<input type="hidden" name="building_action"'
+            . ' value="cl204_pdf_register">';
+
+          echo '<input type="hidden" name="csrf_token" value="'
+            . $h($cl204Csrf) . '">';
+
+          echo '<input type="hidden" name="form_id" value="'
+            . (int)$selectedOpname['id'] . '">';
+
+          echo '<input type="hidden" name="revision" value="'
+            . (int)$selectedOpname['revision'] . '">';
+
+          echo '<button type="submit">'
+            . 'PDF opslaan in Documenten</button></form>';
+        }
+
+        if (($_GET['kozijn_pdf_saved'] ?? '') === '1') {
+          echo '<p>PDF-registratie afgerond. '
+            . 'Controleer het document in Documenten.</p>';
+        }
+
+      }
+
+      echo \Brebo\Office\Process\OfficeCl204KozijnPhotoGallery::render(
+        $selectedOpname['data'],
+        (int)$buildingId,
+        (int)$selectedOpname['id']
+      );
+    }
+
+    if (
+        $cl204RegisterReady
+        && $cl204CanManage
+        && $selectedOpname !== null
+        && isset($selectedOpname['data']['kozijnopname'])
+        && getenv('OFFICE_TEST_MEASURE_KOZIJN_API_ENABLED') === 'enabled'
+    ) {
+        $measureMobileUrl = '/office-test/measure/kozijnopname?'
+            . http_build_query([
+                'building_id' => (int)$buildingId,
+                'opname_id' => (int)$selectedOpname['id'],
+            ]);
+        echo '<p><a href="'
+            . htmlspecialchars($measureMobileUrl, ENT_QUOTES, 'UTF-8')
+            . '">Openen in Measure</a></p>';
+    }
+
     if ($cl204RegisterReady && $cl204CsrfReady) {
       require_once dirname(__DIR__) . '/src/Process/OfficeCl204FormView.php';
       $draft = $selectedOpname !== null && $selectedOpname['status'] === 'concept' ? $selectedOpname['data'] : [];
@@ -817,6 +1540,11 @@ if ($detail) {
           echo '<input type="hidden" name="revision" value="' . (int)$selectedOpname['revision'] . '">';
         }
         echo \Brebo\Office\Process\OfficeCl204FormView::render($draft);
+
+        if ($selectedOpname !== null) {
+          echo '<script src="/office-test/assets/office-kozijnphoto.js" defer></script>';
+        }
+
         echo '<label for="cl204_reason">' . ($selectedOpname !== null ? 'Reden van wijziging' : 'Reden van vastlegging') . '</label><input id="cl204_reason" name="reason" maxlength="500" required>';
         echo '<button type="submit">' . ($selectedOpname !== null ? 'Revisie opslaan' : 'Conceptopname opslaan') . '</button></form></div>';
       }
