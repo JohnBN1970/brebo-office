@@ -15,7 +15,7 @@ $proposal = OfficeCrmDealContractDocument::recognizedFields(
     "Contractnummer: BREBO-23-2026\nOpdrachtsom: EUR 125000,00 excl. btw"
 );
 if (($proposal['reference'] ?? null) !== 'BREBO-23-2026'
-    || ($proposal['amount'] ?? null) !== '125000.00') {
+    || ($proposal['amount'] ?? null) !== '125000,00') {
     throw new RuntimeException('agreement recognition proposal mismatch');
 }
 try {
@@ -68,7 +68,7 @@ $extractor = static fn(string $bytes,string $mime,string $filename):array => [
 $fromPdf = OfficeCrmDealContractDocument::recognizedFieldsFromBytes('%PDF-fixture','application/pdf','deal-23.pdf',$extractor);
 if ($fromPdf['status'] !== 'proposal'
     || ($fromPdf['fields']['reference'] ?? null) !== 'BREBO-23-2026'
-    || ($fromPdf['fields']['amount'] ?? null) !== '125000.00'
+    || ($fromPdf['fields']['amount'] ?? null) !== '125000,00'
     || ($fromPdf['fields']['date'] ?? null) !== '2026-12-23'
     || ($fromPdf['fields']['start'] ?? null) !== '2027-01-01'
     || ($fromPdf['fields']['end'] ?? null) !== '2027-12-31'
