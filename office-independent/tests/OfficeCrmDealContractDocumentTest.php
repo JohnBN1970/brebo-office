@@ -26,4 +26,20 @@ try {
         throw $error;
     }
 }
+
+$db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$db->exec('CREATE TABLE office_documents (id INTEGER PRIMARY KEY, lifecycle_status TEXT NOT NULL)');
+$db->exec('CREATE TABLE office_document_contexts (document_id INTEGER NOT NULL, context_type TEXT NOT NULL, context_id TEXT NOT NULL, relation_role TEXT NOT NULL)');
+$db->exec("INSERT INTO office_documents VALUES (7,'active'),(8,'archived')");
+$db->exec("INSERT INTO office_document_contexts VALUES (7,'opportunity','23','contractual'),(7,'organization','20','contractual'),(8,'opportunity','23','contractual'),(8,'organization','20','contractual')");
+$contract = new \Brebo\Office\Crm\OfficeDealContract($db);
+$contract->requireRegisteredDocument(7, 23, 20);
+foreach ([[7,24,20],[7,23,21],[8,23,20],[99,23,20]] as [$document,$deal,$relation]) {
+    try {
+        $contract->requireRegisteredDocument($document,$deal,$relation);
+        throw new LogicException('document-context mismatch accepted');
+    } catch (DomainException $error) {
+        if ($error instanceof LogicException) { throw $error; }
+    }
+}
 echo "OFFICE_CRM_DEAL_CONTRACT_DOCUMENT_OK\n";
