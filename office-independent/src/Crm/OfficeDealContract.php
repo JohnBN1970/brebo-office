@@ -22,6 +22,21 @@ final class OfficeDealContract {
         $q->execute([$id]);$raw=$q->fetchColumn();
         return $raw===false?[]:json_decode($raw,true,32,JSON_THROW_ON_ERROR);
     }
+
+    /** Verify that a pre-registered central Documents item belongs to both canonical CRM contexts. */
+    public function requireRegisteredDocument(int $documentId,int $dealId,int $relationId): void {
+        if ($documentId<1 || $dealId<1 || $relationId<1) throw new DomainException('Contractdocument ontbreekt.');
+        $proof=$this->db->prepare("SELECT d.id FROM office_documents d
+            JOIN office_document_contexts deal_context ON deal_context.document_id=d.id
+                AND deal_context.context_type='opportunity' AND deal_context.context_id=?
+                AND deal_context.relation_role='contractual'
+            JOIN office_document_contexts organization_context ON organization_context.document_id=d.id
+                AND organization_context.context_type='organization' AND organization_context.context_id=?
+                AND organization_context.relation_role='contractual'
+            WHERE d.id=? AND d.lifecycle_status='active' LIMIT 1");
+        $proof->execute([(string)$dealId,(string)$relationId,$documentId]);
+        if (!$proof->fetchColumn()) throw new DomainException('Contractdocument hoort niet bij deze deal en opdrachtgever.');
+    }
     public static function recognize(string $text):array {
         $result=[];
         if(preg_match_all('/(?:aanneemsom|opdrachtsom|contractbedrag|opdrachtwaarde)\s*(?:excl\.?\s*btw)?\s*[:=]?\s*(?:€|EUR)\s*(\d{1,3}(?:\.\d{3})+|\d{1,12})(,\d{2})?(?![\d.,])\h+excl\.?\h*btw/iu',$text,$hits)===1)
@@ -44,7 +59,7 @@ final class OfficeDealContract {
         }
         return $out;
     }
-    public function save(array $item,int $actor,array $post,?array $upload,bool $confirm):array {
+    public function save(array $item,int $actor,array $post,?array $upload,bool $confirm,?int $registeredDocumentId=null):array {
         $id=(int)$item['id'];$rev=(int)$item['revision'];
         if(!self::enabled()||$actor<1||$id<1||$rev<1||($post['revision']??null)!==(string)$rev
             ||($item['currency']??'')!=='EUR'||!in_array($item['stage'],self::PHASES,true))throw new DomainException('Ververs de deal en controleer de valuta.');
@@ -63,16 +78,20 @@ final class OfficeDealContract {
         if($confirm && (($post['confirmed']??null)!=='1'||$data['date']===''||!preg_match('/[1-9]/',$data['amount'])||(int)$item['relation_id']<1))
             throw new DomainException('Bevestig de opdrachtgever, datum en positieve opdrachtsom.');
         $data['confirmed']=$confirm;
-        $write=function()use($id,$rev,$actor,$item,$upload,&$data){
+        $write=function()use($id,$rev,$actor,$item,$upload,$registeredDocumentId,&$data){
             $old=$this->latest($id);
             if(!empty($old['confirmed']))throw new DomainException('Contract reeds bevestigd.');
             $data['relation_id']=(int)$item['relation_id'];
             if(isset($old['relation_id'])&&$old['relation_id']!==$data['relation_id'])throw new DomainException('Opdrachtgever is gewijzigd.');
             $data['document']=$old['document']??null;
-            if($upload && ($upload['error']??null)!==UPLOAD_ERR_NO_FILE){
-                if(getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_ENABLED')!=='enabled'||getenv('OFFICE_TEST_CRM_DIRECT_PROJECT_TRANSFER_SCHEMA_VERIFIED')!=='enabled'||$data['relation_id']<1)throw new DomainException('Upload niet beschikbaar.');
-                $data['document']=(new OfficeCrmDirectProjectAcceptance($this->db))->registerContractPdf($actor,$item,$upload);
+            if ($registeredDocumentId !== null) {
+                if ($registeredDocumentId < 1 || ($upload && ($upload['error']??null)!==UPLOAD_ERR_NO_FILE)) {
+                    throw new DomainException('Gebruik één centraal geregistreerd contractdocument.');
+                }
+                $this->requireRegisteredDocument($registeredDocumentId,$id,(int)$item['relation_id']);
+                $data['document']=$registeredDocumentId;
             }
+            if($upload && ($upload['error']??null)!==UPLOAD_ERR_NO_FILE) throw new DomainException('Contractdocumenten moeten via de centrale Documenten-module worden geregistreerd.');
             (new OfficeDealMutationHistory($this->db))->record($id,$actor,$rev+1,['deal_contract'=>$old],['deal_contract'=>$data],'manual');
         };
         $from=$item['stored_stage']??$item['stage'];
@@ -80,13 +99,15 @@ final class OfficeDealContract {
             $ok=(new OfficeCrmOpportunityRepository($this->db))->transition($id,$from,'won',$actor,null,$item['stage'],$rev,$write);
             if(!$ok)throw new DomainException('Fase of revisie gewijzigd.');
         }else{
-            $this->db->beginTransaction();
+            $ownsTransaction=!$this->db->inTransaction();
+            if($ownsTransaction)$this->db->beginTransaction();
             try{
                 $q=$this->db->prepare("UPDATE office_crm_opportunities SET revision=revision+1 WHERE id=? AND revision=? AND stage=? AND EXISTS(SELECT 1 FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1)");
                 $q->execute([$id,$rev,$from,$actor]);
                 if($q->rowCount()!==1)throw new DomainException('Controleer rechten en revisie.');
-                $write();$this->db->commit();
-            }catch(\Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}
+                $write();
+                if($ownsTransaction)$this->db->commit();
+            }catch(\Throwable $e){if($ownsTransaction&&$this->db->inTransaction())$this->db->rollBack();throw $e;}
         }
         return $data;
     }

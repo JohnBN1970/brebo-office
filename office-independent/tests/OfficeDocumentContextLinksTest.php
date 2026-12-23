@@ -8,6 +8,7 @@ use Brebo\Office\Documents\OfficeDocumentContextLinks;
 putenv('OFFICE_BASE_PATH=/office-test');
 $cases = [
     'project' => ['42', '/office-test/documenten/nieuw?project_id=42'],
+    'opportunity' => ['23', '/office-test/documenten/nieuw?opportunity_id=23'],
     'building' => ['BUILDING-2', '/office-test/documenten/nieuw?building_id=BUILDING-2'],
     'organization' => ['17', '/office-test/documenten/nieuw?organization_id=17'],
     'contact' => ['9', '/office-test/documenten/nieuw?contact_id=9'],

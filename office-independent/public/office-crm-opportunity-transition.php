@@ -101,30 +101,7 @@ if ($method==='POST') {
         http_response_code(403); exit('Ongeldige formulierbeveiliging.');
     }
     $action=is_string($_POST['action']??null)?$_POST['action']:'';
-    if(in_array($action,['contract_draft','contract_confirm'],true)){
-        if(!$manualFlow){http_response_code(403);exit('Geen toegang tot contractinvoer.');}
-        $confirm=$action==='contract_confirm';
-        $actor=(int)$operator->operatorId;
-        try{
-            $data=$contracts->save($item,$actor,$_POST,$_FILES['contract_pdf']??null,$confirm);
-        }catch(Throwable $e){
-            http_response_code(422);exit('Contract niet opgeslagen. Controleer de actuele revisie, opdrachtgever, datum, bedrag, bevestiging en eventuele PDF. Ga terug naar de deal.');
-        }
-        $notice=$confirm?'Contract bevestigd · Gegund. Projectoverdracht nog te controleren.':'Contractconcept opgeslagen. De fase is behouden.';
-        if($confirm && $directEnabled && !str_contains((string)$item['description'],'PLANBOARD_V25_FICTITIOUS')){
-            try{
-                $accept=new \Brebo\Office\Crm\OfficeCrmDirectProjectAcceptance($db);
-                if($data['document']!==null)$accept->transferForOperator($actor,$id,$data['document'],$data['amount']);
-                else $accept->transferManuallyConfirmedForOperator($actor,$id,$data['amount']);
-                $notice='Contract bevestigd · Gegund. Directe projectoverdracht geregistreerd.';
-            }catch(Throwable $e){
-                $notice='Contract bevestigd · Gegund. Controleer de projectkoppeling op Overzicht. Gebruik bij een calculatie of uitgebrachte offerte de bestaande offerteoverdracht.';
-            }
-        }
-        $_SESSION['crm_opportunity_csrf']=bin2hex(random_bytes(32));
-        $_SESSION['contract_notice'][$id]=$notice;
-        header('Location: /office-test/crm/verkoopkansen/fase?id='.$id.'&tab=contract',true,303);exit;
-    }
+    if(in_array($action,['contract_draft','contract_confirm'],true)){ http_response_code(409); exit('Contracten worden uitsluitend via Documenten ingevoerd.'); }
     if ($action==='preview_quotation_pdf') {
         $origin=(string)($_SERVER['HTTP_ORIGIN']??'');
         $fetchSite=(string)($_SERVER['HTTP_SEC_FETCH_SITE']??'');
@@ -824,42 +801,21 @@ foreach ($tabs as $key=>$label) echo '<a href="'.$h($dealUrl.'&tab='.$key).'"'.(
 echo '</nav></header><section class="workspace-body">';
 if ($error!=='') echo '<p role="alert">'.$h($error).'</p>';
 if ($tab==='contract'){
-    echo '<article class="panel"><h2>Contractgegevens</h2>';
+    echo '<article class="panel"><h2>Contractdocumenten</h2>';
     if(!$manualFlow)echo '<p>Contractinvoer vereist CRM-schrijfrecht en actieve fase- en wijzigingshistorie.</p>';
     else try{
         $terms=$contracts->latest($id);
         if(isset($_SESSION['contract_notice'][$id])){
             echo '<p role="status">'.$h($_SESSION['contract_notice'][$id]).'</p>';unset($_SESSION['contract_notice'][$id]);
         }
-        $fixed=!empty($terms['confirmed']);
-        $fields=['reference'=>'Contractnummer','amount'=>'Aanneemsom excl. btw (EUR)','date'=>'Opdrachtdatum','start'=>'Start uitvoering','end'=>'Opleverdatum','terms'=>'Omvang, betalingstermijnen en overige afspraken'];
-        echo '<p>Opdrachtgever · relatie #'.(int)$item['relation_id'].' · '.($fixed?'Bevestigd':'Concept').'</p>';
-        if(!$fixed){
-            try{$proposals=$contracts->suggestions($id,(int)$operator->operatorId);}catch(Throwable){$proposals=[];}
-            foreach($proposals as $mid=>$suggestion){
-                echo '<p>Voorstel uit gekoppelde zakelijke e-mail #'.(int)$mid.' · '.$h(implode(' · ',$suggestion)).' <a href="'.$h($dealUrl.'&tab=contract&proposal='.$mid).'">Bekijken in formulier</a></p>';
-            }
-            $selected=filter_var($_GET['proposal']??0,FILTER_VALIDATE_INT);
-            if(isset($proposals[$selected])){
-                $terms=array_replace($terms,$proposals[$selected]);
-                echo '<p role="alert">Voorstel uit e-mail. Controleer het oorspronkelijke bericht, de opdrachtgever en het bedrag voor bevestiging.</p>';
-            }
-            echo '<form method="post" class="office-dossier-form" enctype="multipart/form-data" action="'.$h($dealUrl.'&tab=contract').'">'
-                .'<input type="hidden" name="csrf" value="'.$h($_SESSION['crm_opportunity_csrf']).'"><input type="hidden" name="revision" value="'.(int)$item['revision'].'">';
-        }
-        foreach($fields as $key=>$label){
-            $value=$h((string)($terms[$key]??''));
-            if($fixed){echo '<p><strong>'.$h($label).'</strong> '.($value===''?'—':$value).'</p>';continue;}
-            echo '<label>'.$h($label).($key==='terms'?'<textarea name="terms" maxlength="2000">'.$value.'</textarea>':
-                '<input type="'.(in_array($key,['date','start','end'],true)?'date':'text').'" name="'.$key.'" value="'.$value.'">').'</label>';
-        }
-        if(!empty($terms['document']))echo '<p>Opdrachtbewijs in relatiedossier #'.(int)$terms['document'].'</p>';
-        if(!$fixed){
-            if($directEnabled)echo '<label>Contract uploaden (PDF, max. 25 MB, optioneel)<input type="file" name="contract_pdf" accept=".pdf,application/pdf"></label>';
-            echo '<button name="action" value="contract_draft">Concept opslaan</button>'
-                .'<p>Vul voor gunning minimaal de opdrachtdatum en de aanneemsom in. Bij directe opdrachten start ook de projectoverdracht. Een offerteacceptatie blijft afzonderlijk vereist voor de offerteoverdracht.</p>'
-                .'<label><input type="checkbox" name="confirmed" value="1"> Ik bevestig deze opdracht en de overeengekomen waarde.</label>'
-                .'<button type="submit" name="action" value="contract_confirm">Contract bevestigen en gunnen</button></form>';
+        echo '<p>Opdrachtgever · relatie #'.(int)$item['relation_id'].'</p>';
+        if(!empty($terms['confirmed'])){
+            echo '<p role="status">Contract bevestigd · gegund.</p>';
+            if(!empty($terms['document']))echo '<p>Centraal contractdocument #'.(int)$terms['document'].'</p>';
+        }else{
+            echo '<p>Alle contractdocumenten en contractgegevens worden uitsluitend via de centrale Documenten-module ingevoerd. Daar worden overeenkomst, deal en opdrachtgever aan elkaar gekoppeld.</p>';
+            echo '<a class="document-action" href="/office-test/documenten?opportunity_id='.(int)$id.'">Contract invoeren via Documenten</a>';
+            if(!empty($terms['document']))echo '<p>Contractconcept geregistreerd · document #'.(int)$terms['document'].' · controle en bevestiging via Documenten.</p>';
         }
         echo '<a href="'.$h($dealUrl.'&tab=overzicht').'">Fase en projectoverdracht bekijken</a>';
     }catch(Throwable $e){echo '<p>Contractgegevens tijdelijk niet beschikbaar.</p>';}
