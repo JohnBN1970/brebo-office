@@ -116,6 +116,41 @@ try {
                     Stock::integer($match[1],true),Stock::integer($match[2],true),
                     Stock::integer($_POST['assignment_revision']??null),$val($_POST,'reason'));
                 header('Location: '.$url($path,['view'=>'planning','planning_project'=>$planningProject,'saved'=>'1']),true,303);exit;
+            } elseif($action==='register_return'){
+                if(!$workspace->canCount()){http_response_code(403);exit('Geen magazijnrecht voor retourregistratie.');}
+                $condition=$val($_POST,'condition');
+                if(!in_array($condition,['reusable','damaged'],true))throw new DomainException('Ongeldige retourconditie.');
+                $receiptRaw=$val($_POST,'receipt');
+                $receipt=$receiptRaw===''?null:Stock::integer($receiptRaw,true);
+                $workspace->registerReturn(
+                    Stock::integer($_POST['project']??null,true),
+                    Stock::integer($_POST['baseline_line']??null,true),
+                    Stock::integer($_POST['position']??null,true),
+                    Stock::quantity($_POST['quantity']??null),
+                    $val($_POST,'request_key'),
+                    $val($_POST,'reason'),
+                    $val($_POST,'source_type'),
+                    $receipt,
+                    $condition==='reusable',
+                    $val($_POST,'evidence_ref')
+                );
+                header('Location: '.$url($path,['view'=>'quarantine','saved'=>'1']).'#quarantine',true,303);exit;
+            } elseif($action==='resolve_quarantine'){
+                if(!$workspace->canManageQuarantine()){http_response_code(403);exit('Quarantainebeheer niet vrijgegeven.');}
+                $receiptRaw=$val($_POST,'receipt');
+                $receipt=$receiptRaw===''?null:Stock::integer($receiptRaw,true);
+                $workspace->resolveQuarantine(
+                    Stock::integer($_POST['project']??null,true),
+                    Stock::integer($_POST['baseline_line']??null,true),
+                    Stock::integer($_POST['position']??null,true),
+                    Stock::integer($_POST['quantity_milli']??null,true),
+                    $val($_POST,'request_key'),
+                    $val($_POST,'reason'),
+                    $val($_POST,'disposition'),
+                    $val($_POST,'evidence_ref'),
+                    $receipt
+                );
+                header('Location: '.$url($path,['view'=>'quarantine','saved'=>'1']).'#quarantine',true,303);exit;
             } else {
                 if($action!=='count'||!$workspace->canCount()){http_response_code(403);exit('Deze actie is niet toegestaan onder Resources.');}
                 $position=Stock::integer($_POST['position']??null,true);
@@ -156,6 +191,9 @@ try {
         catch(Throwable $e){$lotNotice='Partijgegevens tijdelijk niet beschikbaar.';error_log('Office lot metadata: '.$e::class);}
     }elseif($row!==null&&getenv('OFFICE_TEST_STOCK_LOT_METADATA_ENABLED')==='enabled')$lotNotice='Partijregistratie nog niet geverifieerd.';
     $canCount=!$settings&&$workspace->canCount();
+    $quarantineReady=$canCount&&Stock::quarantineSchemaReady($db);
+    $returnCandidates=$canCount?$workspace->returnCandidates():[];
+    $quarantineItems=$quarantineReady?$workspace->quarantineItems():[];
 }catch(DomainException $e){http_response_code(400);exit('Ongeldige voorraadselectie.');}
 catch(Throwable $e){error_log('Office stock workspace: '.$e::class);http_response_code(503);exit('Voorraad is nog niet beschikbaar.');}
 
@@ -170,7 +208,9 @@ $status=static function(array $r):string{
     return 'Beschikbaar';
 };
 $events=['count'=>'Telling','reserve'=>'Reservering','release'=>'Vrijgave','receive'=>'Ontvangst','issue'=>'Uitgifte','return'=>'Retour',
-    'issue_receipt'=>'Uitgifte levering','release_receipt'=>'Vrijgave levering','return_receipt'=>'Retour levering'];
+    'issue_receipt'=>'Uitgifte levering','release_receipt'=>'Vrijgave levering','return_receipt'=>'Retour levering',
+    'quarantine_return'=>'Beschadigde retour','quarantine_receipt_return'=>'Beschadigde ontvangstretour',
+    'quarantine_release'=>'Quarantaine vrijgegeven','quarantine_dispose'=>'Quarantaine afgevoerd'];
 header('Content-Type: text/html; charset=utf-8');
 ?>
 <!doctype html>
@@ -184,8 +224,53 @@ header('Content-Type: text/html; charset=utf-8');
 <p><?= $settings?'Inrichten van magazijnen, bestaande artikelen, voorraadbeleid en voorraadrechten.':'Fysieke voorraad, gereserveerde aantallen en vrije beschikbaarheid per artikel en locatie.' ?></p>
 </header>
 <?php if($notice!==''):?><p class="stock-notice" role="alert"><?= $h($notice) ?></p><?php elseif(($_GET['saved']??'')==='1'):?><p role="status">Wijziging opgeslagen.</p><?php endif; ?>
-<?php if($planningEnabled): ?>
-<nav aria-label="Resources voorraad"><a href="<?= $h($path) ?>" <?= !$planningView?'aria-current="page"':'' ?>>Voorraadoverzicht</a> · <a href="<?= $h($url($path,['view'=>'planning'])) ?>" <?= $planningView?'aria-current="page"':'' ?>>Materiaalplanning</a></nav>
+<?php if($planningEnabled||$canCount): ?>
+<nav aria-label="Resources voorraad"><a href="<?= $h($path) ?>">Voorraadoverzicht</a><?php if($planningEnabled): ?> · <a href="<?= $h($url($path,['view'=>'planning'])) ?>" <?= $planningView?'aria-current="page"':'' ?>>Materiaalplanning</a><?php endif; ?><?php if($canCount): ?> · <a href="<?= $h($path) ?>#quarantine">Retouren / schade</a><?php endif; ?></nav>
+<?php endif; ?>
+<?php if($canCount): ?>
+<section class="stock-panel" id="return-intake"><h2>Materiaal retourmelden</h2>
+<p>Dit wordt door uitvoerder of magazijn verwerkt; de monteur hoeft niets te registreren. Kies de exacte uitgiftebron en registreer alleen wat fysiek is teruggekomen.</p>
+<?php if($returnCandidates===[]): ?><p>Geen openstaande projectuitgiften beschikbaar voor retour.</p>
+<?php else: ?>
+<div class="stock-table"><table><thead><tr><th>Artikel</th><th>Project</th><th>Begrotingsregel</th><th>Bron</th><th>Maximaal retour</th><th>Retour verwerken</th></tr></thead><tbody>
+<?php foreach($returnCandidates as $candidate): ?><tr>
+<td><?= $h($candidate['article_code']) ?><small><?= $h($candidate['specification']) ?> · <?= $h($candidate['location_code']) ?></small></td>
+<td>#<?= $h($candidate['project_id']) ?></td><td>#<?= $h($candidate['baseline_line_id']) ?></td>
+<td><?= $candidate['receipt_id']===null?'Projectuitgifte':'Ontvangst #'.$h($candidate['receipt_id']) ?></td>
+<td><?= $fmt($candidate['returnable_milli']) ?> <?= $h($candidate['unit']) ?></td>
+<td><?= $form('register_return').$hidden('project',$candidate['project_id']).$hidden('baseline_line',$candidate['baseline_line_id'])
+    .$hidden('position',$candidate['position_id']).$hidden('source_type',$candidate['source_type'])
+    .$hidden('receipt',$candidate['receipt_id']??'').$hidden('request_key',bin2hex(random_bytes(32))) ?>
+<label>Retourhoeveelheid (<?= $h($candidate['unit']) ?>)<input name="quantity" inputmode="decimal" required placeholder="Werkelijk retour"></label>
+<label>Conditie<select name="condition" required><option value="reusable">Heel en herbruikbaar</option><option value="damaged" <?= $quarantineReady?'':'disabled' ?>>Beschadigd / quarantaine<?= $quarantineReady?'':' (nog niet vrijgegeven)' ?></option></select></label>
+<label>Bewijsreferentie (verplicht bij beschadiging)<input name="evidence_ref" maxlength="500"></label>
+<label>Reden / toelichting<input name="reason" maxlength="500" required></label>
+<button>Retour registreren</button></form></td></tr><?php endforeach; ?>
+</tbody></table></div>
+<?php endif; ?>
+</section>
+<section class="stock-panel" id="quarantine"><h2>Retouren en schadeafhandeling</h2>
+<p>Monteurs hoeven niets te registreren. Uitvoerder of magazijn verwerkt retouren. Herstelde materialen worden na controle vrijgegeven; afgekeurde materialen worden afgevoerd. Een fysieke afvoer maakt niet automatisch een leverancierscredit of financiële boeking aan.</p>
+<?php if(!$quarantineReady): ?>
+<p role="status">Quarantaineadministratie nog niet geïnstalleerd of geverifieerd. Retourbeoordeling blijft geblokkeerd.</p>
+<?php elseif($quarantineItems===[]): ?>
+<p>Geen openstaande beschadigde retouren.</p>
+<?php else: ?>
+<div class="stock-table"><table><thead><tr><th>Artikel</th><th>Locatie</th><th>Project</th><th>Begrotingsregel</th><th>Ontvangst</th><th>Quarantaine</th><th>Beoordeling</th></tr></thead><tbody>
+<?php foreach($quarantineItems as $item): ?><tr>
+<td><?= $h($item['article_code']) ?><small><?= $h($item['specification']) ?></small></td>
+<td><?= $h($item['location_code']) ?></td><td>#<?= $h($item['project_id']) ?></td><td>#<?= $h($item['baseline_line_id']) ?></td>
+<td><?= $item['receipt_id']===null?'Uitgifte':('#'.$h($item['receipt_id'])) ?></td><td><?= $fmt($item['quantity_milli']) ?> <?= $h($item['unit']) ?></td>
+<td><?= $form('resolve_quarantine').$hidden('project',$item['project_id']).$hidden('baseline_line',$item['baseline_line_id'])
+    .$hidden('position',$item['position_id']).$hidden('quantity_milli',$item['quantity_milli'])
+    .$hidden('receipt',$item['receipt_id']??'').$hidden('request_key',bin2hex(random_bytes(32))) ?>
+<label>Bewijsreferentie<input name="evidence_ref" maxlength="500" required></label>
+<label>Beoordeling / reden<input name="reason" maxlength="500" required></label>
+<button name="disposition" value="release">Hersteld en vrijgeven</button>
+<button name="disposition" value="dispose">Afgekeurd en afvoeren</button></form></td></tr><?php endforeach; ?>
+</tbody></table></div>
+<?php endif; ?>
+</section>
 <?php endif; ?>
 <?php if($planningView): ?>
 <section class="stock-panel">
@@ -267,11 +352,11 @@ if($selected!==null&&$selected['material']!==null&&$planningData['activities']!=
 <section class="stock-panel"><h2><?= $settings?'Voorraadbeleid per artikel en locatie':'Voorraadoverzicht' ?></h2>
 <form class="stock-search" method="get" action="<?= $h($path) ?>"><label>Artikel of locatie<input name="q" maxlength="120" value="<?= $h($search) ?>"></label><button>Zoeken</button></form>
 <?php if($result['rows']===[]):?><p>Nog geen voorraadposities gevonden. Een ontbrekende positie is geen nulvoorraad.</p><?php else:?>
-<div class="stock-table"><table><thead><tr><th>Artikel</th><th>Locatie</th><th>Eenheid</th><th>Fysiek</th><th>Gereserveerd</th><th>Vrij</th><th>Min.</th><th>Max.</th><th>Status</th></tr></thead><tbody>
+<div class="stock-table"><table><thead><tr><th>Artikel</th><th>Locatie</th><th>Eenheid</th><th>Fysiek</th><th>Gereserveerd</th><th>Quarantaine</th><th>Vrij</th><th>Min.</th><th>Max.</th><th>Status</th></tr></thead><tbody>
 <?php foreach($result['rows'] as $r):?><tr>
 <td><a href="<?= $h($url($path,['position'=>$r['id'],'q'=>$search,'page'=>$page])) ?>"><?= $h($r['article_code']) ?></a><small><?= $h($r['specification']) ?></small></td>
 <td><?= $h($r['location_code']) ?></td><td><?= $h($r['unit']) ?></td>
-<td><?= $fmt($r['physical_milli']) ?></td><td><?= $fmt($r['reserved_milli']) ?></td><td><?= $fmt($r['available_milli']) ?></td>
+<td><?= $fmt($r['physical_milli']) ?></td><td><?= $fmt($r['reserved_milli']) ?></td><td><?= $fmt($r['quarantined_milli']) ?></td><td><?= $fmt($r['available_milli']) ?></td>
 <td><?= $fmt($r['min_milli']) ?></td><td><?= $fmt($r['max_milli']) ?></td>
 <td><?= $h($status($r)) ?></td></tr><?php endforeach;?>
 </tbody></table></div>
@@ -289,7 +374,7 @@ if($selected!==null&&$selected['material']!==null&&$planningData['activities']!=
 <p class="stock-muted">Projectgestuurd: minimum en maximum beide nul. Verpakking en prijs blijven bij de bestaande materiaal- en leveranciersbron.</p>
 <label>Reden<input name="reason" maxlength="500" required></label><button>Beleid opslaan</button></form>
 <?php else:?>
-<div class="stock-grid"><div><h3>Fysiek</h3><p><?= $fmt($row['physical_milli']) ?></p></div><div><h3>Vrij beschikbaar</h3><p><?= $fmt($row['available_milli']) ?></p></div></div>
+<div class="stock-grid"><div><h3>Fysiek</h3><p><?= $fmt($row['physical_milli']) ?></p></div><div><h3>Gereserveerd</h3><p><?= $fmt($row['reserved_milli']) ?></p></div><div><h3>Quarantaine</h3><p><?= $fmt($row['quarantined_milli']) ?></p></div><div><h3>Vrij beschikbaar</h3><p><?= $fmt($row['available_milli']) ?></p></div></div>
 <?php if($canCount&&$row['reconciled']):?>
 <h3>Fysieke telling registreren</h3>
 <?= $form('count').$hidden('position',$row['id']).$hidden('revision',$row['revision']).$hidden('request_key',bin2hex(random_bytes(32))) ?>
@@ -297,8 +382,8 @@ if($selected!==null&&$selected['material']!==null&&$planningData['activities']!=
 <label>Reden / telreferentie<input name="reason" maxlength="500" required></label><button>Telling opslaan</button></form>
 <p class="stock-muted">Een telling is geen uitgifte of ontvangst. Een telling onder bestaande reserveringen wordt geweigerd.</p>
 <?php endif;?>
-<h3>Laatste voorraadmutaties</h3><div class="stock-table"><table><thead><tr><th>Datum</th><th>Handeling</th><th>Fysiek voor</th><th>Fysiek na</th><th>Gereserveerd na</th><th>Telreferentie</th></tr></thead><tbody>
-<?php foreach($history as $e):?><tr><td><?= $h($e['created_at']) ?></td><td><?= $h($events[$e['event_type']]??'Mutatie') ?></td><td><?= $fmt($e['physical_before']) ?></td><td><?= $fmt($e['physical_after']) ?></td><td><?= $fmt($e['reserved_after']) ?></td><td><?= $h($e['reason']) ?></td></tr><?php endforeach;?></tbody></table></div>
+<h3>Laatste voorraadmutaties</h3><div class="stock-table"><table><thead><tr><th>Datum</th><th>Handeling</th><th>Fysiek voor</th><th>Fysiek na</th><th>Gereserveerd na</th><th>Quarantaine na</th><th>Telreferentie</th></tr></thead><tbody>
+<?php foreach($history as $e):?><tr><td><?= $h($e['created_at']) ?></td><td><?= $h($events[$e['event_type']]??'Mutatie') ?></td><td><?= $fmt($e['physical_before']) ?></td><td><?= $fmt($e['physical_after']) ?></td><td><?= $fmt($e['reserved_after']) ?></td><td><?= $fmt($e['quarantined_after']) ?></td><td><?= $h($e['reason']) ?></td></tr><?php endforeach;?></tbody></table></div>
 <?php if($history===[]):?><p>Nog geen mutaties.</p><?php endif;?>
 <?php endif;?>
 </section>

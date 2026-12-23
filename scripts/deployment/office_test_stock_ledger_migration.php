@@ -8,9 +8,16 @@ function officeTestMigrateStockLedger(PDO $db,string $candidate): void
         || !in_array($db->query('SELECT DATABASE()')->fetchColumn(),['u213420663_office_test','office_stock_ledger_ci'],true)) {
         throw new RuntimeException('STOCK_LEDGER_ISOLATED_DATABASE_REQUIRED');
     }
+    $quarantineLookup=$db->prepare('SELECT checksum FROM office_development_migrations WHERE migration_id=?');
+    $quarantineLookup->execute(['stock-quarantine-20261223-v1']);
+    $quarantineInstalled=$quarantineLookup->fetchColumn()!==false;
     $expected=[
         'office_stock_locations'=>['id','code','name','active','created_by','created_at'],
-        'office_stock_positions'=>['id','location_id','catalogue_article_id','article_key','article_code','specification','unit','physical_milli','reserved_milli','revision','created_by','created_at'],
+        'office_stock_positions'=>array_merge(
+            ['id','location_id','catalogue_article_id','article_key','article_code','specification','unit','physical_milli','reserved_milli'],
+            $quarantineInstalled?['quarantined_milli']:[],
+            ['revision','created_by','created_at']
+        ),
         'office_stock_reservations'=>['position_id','baseline_line_id','project_id','held_milli','issued_milli'],
         'office_stock_events'=>['id','position_id','baseline_line_id','project_id','actor_id','event_type','request_key','request_sha256','reason','result_json','created_at'],
         'office_stock_procurement_actions'=>['request_key','request_sha256','project_id','baseline_line_id','actor_id','order_id','result_json','created_at'],
