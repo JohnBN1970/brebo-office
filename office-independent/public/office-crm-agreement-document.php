@@ -91,7 +91,7 @@ try {
             : ['status'=>'unavailable','fields'=>[]];
         $draftPost = $_POST;
         foreach (($proposal['fields'] ?? []) as $field => $value) {
-            if (in_array($field, ['reference','amount'], true)
+            if (in_array($field, ['reference','amount','date','start','end'], true)
                 && (!isset($draftPost[$field]) || !is_string($draftPost[$field]) || trim($draftPost[$field]) === '')) {
                 $draftPost[$field] = $value;
             }
@@ -106,9 +106,12 @@ try {
             if ($db->inTransaction()) $db->rollBack();
             throw $error;
         }
+        $_SESSION['documents_extracted_text'] = is_string($proposal['text'] ?? null) ? $proposal['text'] : '';
         $_SESSION['documents_notice'] = ($proposal['status'] ?? '') === 'proposal'
-            ? 'Overeenkomst opgeslagen. Herkende gegevens zijn als voorstel ingevuld; controleer deze vóór bevestiging.'
-            : 'Overeenkomst opgeslagen. PDF-herkenning was niet beschikbaar; vul de gegevens handmatig aan.';
+            ? (count($proposal['fields'] ?? []) > 0
+                ? 'Overeenkomst opgeslagen. Herkende gegevens zijn als voorstel ingevuld; controleer deze vóór bevestiging.'
+                : 'PDF is uitgelezen, maar contractvelden konden niet automatisch worden herkend. De uitgelezen tekst staat hieronder ter controle.')
+            : 'PDF-herkenning was niet beschikbaar; controleer de PDF en vul de gegevens handmatig aan.';
     } elseif ($action === 'confirm_contract') {
         $latest = $contracts->latest($dealId);
         $documentId = filter_var($latest['document'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);

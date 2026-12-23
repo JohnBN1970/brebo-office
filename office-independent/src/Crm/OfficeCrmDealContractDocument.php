@@ -121,9 +121,11 @@ final class OfficeCrmDealContractDocument
             || !is_string($result['text'] ?? null) || trim($result['text']) === '') {
             return ['status' => 'unavailable', 'fields' => []];
         }
+        $extractedText = trim($result['text']);
         return [
             'status' => 'proposal',
-            'fields' => self::recognizedFields($result['text']),
+            'fields' => self::recognizedFields($extractedText),
+            'text' => substr($extractedText, 0, 300000),
             'extractor' => is_string($result['extractor'] ?? null) ? $result['extractor'] : 'office_managed',
         ];
     }
