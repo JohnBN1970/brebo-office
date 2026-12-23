@@ -57,7 +57,8 @@ final class OfficeCrmDealContractDocument
         $gate = new OfficeDocumentAccessGate(\Closure::fromCallable($canAccessContext));
         $gate->requireAccess((string)$operatorId, $contexts, 'upload');
 
-        $this->db->beginTransaction();
+        $ownsTransaction = !$this->db->inTransaction();
+        if ($ownsTransaction) $this->db->beginTransaction();
         try {
             $stored = $this->storage->put($path);
             $documentId = $this->registry->register(
@@ -76,10 +77,10 @@ final class OfficeCrmDealContractDocument
                     'contractual'
                 );
             }
-            $this->db->commit();
+            if ($ownsTransaction) $this->db->commit();
             return $documentId;
         } catch (Throwable $error) {
-            if ($this->db->inTransaction()) {
+            if ($ownsTransaction && $this->db->inTransaction()) {
                 $this->db->rollBack();
             }
             throw $error;
