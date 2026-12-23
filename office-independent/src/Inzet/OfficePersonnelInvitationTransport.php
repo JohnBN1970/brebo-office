@@ -23,6 +23,7 @@ final class OfficePersonnelInvitationTransport
         $gateway = $root.'/packages/brebo-mail-gateway/src/';
 
         $dependencies = [
+            $root.'/src/Mail/OfficeMailOutgoingPolicy.php',
             $root.'/src/Mail/OfficeMailPostfixTransportAdapter.php',
             $gateway.'Contract/SmtpTransportInterface.php',
             $gateway.'Contract/StdinCommandRunnerInterface.php',
