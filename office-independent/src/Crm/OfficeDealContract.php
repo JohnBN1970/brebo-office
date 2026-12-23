@@ -99,13 +99,15 @@ final class OfficeDealContract {
             $ok=(new OfficeCrmOpportunityRepository($this->db))->transition($id,$from,'won',$actor,null,$item['stage'],$rev,$write);
             if(!$ok)throw new DomainException('Fase of revisie gewijzigd.');
         }else{
-            $this->db->beginTransaction();
+            $ownsTransaction=!$this->db->inTransaction();
+            if($ownsTransaction)$this->db->beginTransaction();
             try{
                 $q=$this->db->prepare("UPDATE office_crm_opportunities SET revision=revision+1 WHERE id=? AND revision=? AND stage=? AND EXISTS(SELECT 1 FROM office_operator_accounts WHERE id=? AND active=1 AND can_edit_crm=1)");
                 $q->execute([$id,$rev,$from,$actor]);
                 if($q->rowCount()!==1)throw new DomainException('Controleer rechten en revisie.');
-                $write();$this->db->commit();
-            }catch(\Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}
+                $write();
+                if($ownsTransaction)$this->db->commit();
+            }catch(\Throwable $e){if($ownsTransaction&&$this->db->inTransaction())$this->db->rollBack();throw $e;}
         }
         return $data;
     }
