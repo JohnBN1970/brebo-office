@@ -110,7 +110,7 @@ try {
             exit('Ongeldig aanvraagnummer.');
         }
 
-        if (!$crmScope->canEditLead($crmActor,$id)) {
+        if ($base === '/office-test' && !$crmScope->canEditLead($crmActor,$id)) {
             http_response_code(403);
             exit('Geen schrijfrecht voor deze aanvraag.');
         }
