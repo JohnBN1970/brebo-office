@@ -585,8 +585,10 @@ final class StockLedgerService
                 THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(result_json,'$.quantity_milli')) AS UNSIGNED) ELSE 0 END),0) AS quantity
             FROM office_stock_events
             WHERE position_id=? AND project_id=? AND baseline_line_id=?
-              AND (? IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(result_json,'$.receipt_id'))=CAST(? AS CHAR))",
-            [$position,$project,$line,$receipt,$receipt]);
+              AND ((? IS NULL AND (JSON_EXTRACT(result_json,'$.receipt_id') IS NULL
+                    OR JSON_UNQUOTE(JSON_EXTRACT(result_json,'$.receipt_id'))='null'))
+                OR (? IS NOT NULL AND JSON_UNQUOTE(JSON_EXTRACT(result_json,'$.receipt_id'))=CAST(? AS CHAR)))",
+            [$position,$project,$line,$receipt,$receipt,$receipt]);
         if($row===null)return 0;
         return self::num($row['quantity']);
     }

@@ -406,6 +406,12 @@ $damagedReceipt=$stock->returnReceipt(10,20,20,$h,$receiptId,5000,stockKey('rece
 stockExpect($damagedReceipt['after']['physical_milli']===40000&&$damagedReceipt['after']['quarantined_milli']===5000
     &&$damagedReceipt['after']['available_milli']===5000&&$damagedReceipt['receipt_id']===$receiptId,
     'Damaged receipt-backed return preserves receipt provenance and is excluded from free stock');
+stockReject(fn()=>$stock->resolveQuarantine(10,20,20,$h,1000,stockKey('receipt-wrong-source'),'Verkeerde bron','release','fixture:wrong-source'),
+    'Ordinary disposition cannot consume receipt-backed quarantine');
+stockReject(fn()=>$stock->resolveQuarantine(10,20,20,$h,1000,stockKey('receipt-wrong-lot'),'Verkeerde partij','release','fixture:wrong-lot',$receiptId+1),
+    'Quarantine disposition cannot consume another receipt lot');
+stockReject(fn()=>$stock->resolveQuarantine(10,20,20,$h,1000,stockKey('receipt-no-evidence'),'Geen bewijs','release',''),
+    'Quarantine disposition requires evidence reference');
 $receiptQuarantineRelease=$stock->resolveQuarantine(10,20,20,$h,2000,stockKey('receipt-quarantine-release'),'Hersteld na keuring','release','fixture:inspection-receipt',$receiptId);
 stockExpect($receiptQuarantineRelease['after']['quarantined_milli']===3000&&$receiptQuarantineRelease['after']['available_milli']===7000,
     'Receipt-specific quarantine release is limited to that source lot');
