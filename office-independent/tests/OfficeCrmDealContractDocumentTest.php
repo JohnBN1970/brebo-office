@@ -57,4 +57,26 @@ if (!is_string($handler) || !str_contains($handler, "REQUEST_METHOD")
     || !str_contains($handler, 'confirm_contract')) {
     throw new RuntimeException('central Documents agreement handler guard missing');
 }
+
+$extractor = static fn(string $bytes,string $mime,string $filename):array => [
+    'status'=>'extracted',
+    'text'=>"Contractnummer: BREBO-23-2026\nOpdrachtsom: EUR 125000,00 excl. btw",
+    'extractor'=>'fixture',
+];
+$fromPdf = OfficeCrmDealContractDocument::recognizedFieldsFromBytes('%PDF-fixture','application/pdf','deal-23.pdf',$extractor);
+if ($fromPdf['status'] !== 'proposal'
+    || ($fromPdf['fields']['reference'] ?? null) !== 'BREBO-23-2026'
+    || ($fromPdf['fields']['amount'] ?? null) !== '125000,00'
+    || $fromPdf['extractor'] !== 'fixture') {
+    throw new RuntimeException('managed PDF recognition proposal mismatch');
+}
+$unavailable = OfficeCrmDealContractDocument::recognizedFieldsFromBytes('%PDF-fixture','application/pdf','deal-23.pdf',
+    static fn():array => ['status'=>'provider_unavailable']);
+if ($unavailable !== ['status'=>'unavailable','fields'=>[]]) {
+    throw new RuntimeException('unavailable extraction must not invent contract values');
+}
+$notConfigured = OfficeCrmDealContractDocument::recognizedFieldsFromBytes('%PDF-fixture','application/pdf','deal-23.pdf',null);
+if ($notConfigured['status'] !== 'not_configured' && $notConfigured['status'] !== 'unavailable') {
+    throw new RuntimeException('unconfigured extraction status mismatch');
+}
 echo "OFFICE_CRM_DEAL_CONTRACT_DOCUMENT_OK\n";
