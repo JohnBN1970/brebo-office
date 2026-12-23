@@ -165,7 +165,7 @@ final class OfficeProjectPortfolioGantt {
   }
 
   /** Portfolio-specific compact view; existing dashboard and legacy view unchanged. */
-  public static function renderCompact(array $projects, string $base, array $window, ?array $capacity = null, bool $demo = false, ?string $nonce = null, bool $progressEntryEnabled = false, array $weekAssignments = []): string {
+  public static function renderCompact(array $projects, string $base, array $window, ?array $capacity = null, bool $demo = false, ?string $nonce = null, bool $progressEntryEnabled = false, array $weekAssignments = [], bool $wallboard = false): string {
     require_once __DIR__.'/OfficeProjectTrafficLight.php';
     require_once __DIR__.'/OfficeProjectPlanReader.php';
     $e = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -219,6 +219,7 @@ final class OfficeProjectPortfolioGantt {
     usort($visible, static fn(array $a, array $b): int => strnatcasecmp((string)$a['title'], (string)$b['title']));
     $html = '<div class="overall-planning">';
     if ($sourceMode) $html .= '<p role="status" class="office-portfolio-test-notice"><strong>Historische stand · 24-11-2026.</strong> Historische brongegevens, geen vastgestelde basisplanning of actuele voortgang. </p>';
+    if (!$wallboard) {
     $html .= '<div class="overall-toolbar"><nav class="office-view-switch" aria-label="Informatie">'
       .$link('Overallplanning', ['mode'=>'planning','from'=>$sourceMode?'':$from->format('Y-m-d')], $window['mode']==='planning')
       .$link($base === '/office-test' && !$demo ? 'Capaciteitsplanning · Geplande uren' : 'Geplande uren', ['mode'=>'capacity','range'=>'13','from'=>$sourceMode?'':$currentWeekFrom->format('Y-m-d')], $window['mode']==='capacity').'</nav>'
@@ -258,16 +259,17 @@ final class OfficeProjectPortfolioGantt {
        .(!$sourceMode ? '<span class="overall-key overall-red">Kritieke melding</span>' : '')
       .'<span class="overall-key overall-today-key">'.$e($referenceLabel.' · '.$today->format('d-m-Y')).'</span></div>';
 
+    }
     if ($base==='/office-test' && !$demo && !$sourceMode) {
       $html.='<span class="overall-key overall-preview">Concept met begrote uren · nog niet vrijgegeven</span>';
     }
-    if ($liveProgress) {
+    if (!$wallboard && $liveProgress) {
       $html .= '<p class="portfolio-gantt-note"><a href="'.$e($url()).'">Nu verversen</a>'
         .(is_string($nonce) && $nonce !== '' ? ' · Automatische verversing elke minuut, tijdens gebruik gepauzeerd.' : '')
         .' · Werkelijke voortgang komt uit de bestaande projectuitvoering.</p>';
     }
     $gridClass = $weekly ? 'overall-weeks-'.$periodCount : 'overall-months-48';
-    $bulk=$liveProgress && is_string($nonce) && $nonce!=='';
+    $bulk=!$wallboard && $liveProgress && is_string($nonce) && $nonce!=='';
     if($bulk){
       $html.='<details id="baseline-tools"><summary>Basisplanningen controleren en vaststellen</summary>'
         .'<label>Planningstatus <select><option value="">Alle</option><option>Concept</option><option>Vastgesteld</option><option>Onvolledig</option><option>Onbekend</option></select></label> '
@@ -384,7 +386,7 @@ final class OfficeProjectPortfolioGantt {
           .($variance < 0 ? 'achter' : ($variance > 0 ? 'voor' : 'op schema')).'</strong>';
       }
       $progressLink = '';
-      if ($liveProgress && $progressEntryEnabled && !$closed($project)) {
+      if (!$wallboard && $liveProgress && $progressEntryEnabled && !$closed($project)) {
         $hasEstablished = ($project['planning_source'] ?? '') === 'wbs'
           && (int)($project['planning_draft_count'] ?? 0) === 0
           && (int)($project['planning_missing_dates'] ?? 0) === 0
@@ -395,6 +397,13 @@ final class OfficeProjectPortfolioGantt {
       $state=($historicalDates || ($project['planning_source']??'')!=='wbs')?'Onbekend':((int)($project['planning_draft_count']??0)>0?'Concept':($conceptDates||!$valid?'Onvolledig':'Vastgesteld'));
       $selection=$bulk && $state==='Concept' && !$closed($project)
         ? '<input type="checkbox" data-plan-select aria-label="Selecteer '.$e($project['title']).'"> ' : '';
+      if ($wallboard) {
+        $html .= '<tr class="overall-project-row">'
+          .'<th scope="row" class="overall-project">Project'
+          .'<br><span class="overall-key overall-'.$e($progressColor).'">'.$e($progressLabel).'</span></th>'
+          .'<td class="overall-dates">'.$e($dateLabel).'</td><td colspan="'.$periodCount.'" class="overall-track">'
+          .'<svg class="overall-geometry" viewBox="0 0 '.($periodCount*100).' 32" preserveAspectRatio="none">';
+      } else {
       $html .= '<tr class="overall-project-row" data-project-url="'.$e($detail).'" data-plan-state="'.$state.'" title="Dubbelklik om de projectregel te openen">'
         .'<th scope="row" class="overall-project">'.$selection.'<a class="overall-project-name" href="'.$e($detail).'">'.$e($project['title']).'</a>'
         .($bulk?'<br><a href="'.$e($detail.'&tab=planning').'">Planning · '.$state.'</a>':'')
@@ -402,6 +411,7 @@ final class OfficeProjectPortfolioGantt {
         .$e($progressText).($sourceMode ? '<br>'.$e($snapshot['key'].' · Niet vastgesteld') : '<br>Projectbewaking: '.$e($light['label'].' · '.$light['reason']).'<br>'.$e(OfficeProjectPlanReader::laborLabel($project))).'<br><a href="'.$e($detail).'">Project openen →</a>'.$progressLink.'</div></details>'.$progressValue.'</th>'
         .'<td class="overall-dates">'.$e($dateLabel).'</td><td colspan="'.$periodCount.'" class="overall-track">';
       $html .= '<svg class="overall-geometry" viewBox="0 0 '.($periodCount*100).' 32" preserveAspectRatio="none" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$progressText.'; '.$light['label'].' '.$light['reason']).'">';
+      }
       for ($i=1; $i<$periodCount; $i++) {
         $lineClass = !$weekly && $i % 12 === 0 ? 'overall-year-line' : ($weekly ? 'overall-week-line' : 'overall-month-line');
         $html .= '<line class="'.$lineClass.'" x1="'.($i*100).'" x2="'.($i*100).'" y1="0" y2="32"/>';
@@ -428,13 +438,17 @@ final class OfficeProjectPortfolioGantt {
             $actualWidth = max(0.0,$actualRight-$actualLeft);
           }
           $barLabel = $progressText.'; '.$progressLabel;
+          if ($wallboard) {
+          $html .= '<g class="overall-bar overall-'. $e($preview!==null && $progressColor==='gray'?'preview':$progressColor).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round($barWidth*100,3).'" height="14"/>';
+          } else {
           $html .= '<a class="overall-bar overall-'. $e($preview!==null && $progressColor==='gray'?'preview':$progressColor).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$barLabel).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round($barWidth*100,3).'" height="14"/>';
+          }
           if ($actualWidth > 0) $html .= '<rect class="overall-actual-progress" x="'.round($actualLeft*100,3).'" y="12" width="'.round($actualWidth*100,3).'" height="8"/>';
           if (!$sourceMode && $actualEnd !== null && $actualEnd >= 0 && $actualEnd <= $periodCount) {
             $point = round($actualEnd*100,3);
             $html .= '<line class="overall-actual-marker" x1="'.$point.'" x2="'.$point.'" y1="7" y2="25"/>';
           }
-          $html .= '</a>';
+          $html .= $wallboard ? '</g>' : '</a>';
         }
       }
       if ($todayPosition >= 0 && $todayPosition < $periodCount) {
@@ -545,7 +559,7 @@ final class OfficeProjectPortfolioGantt {
 JS
         .'</script>';
     }
-    if (is_string($nonce) && $nonce !== '') {
+    if (!$wallboard && is_string($nonce) && $nonce !== '') {
       $html .= '<script nonce="'.$e($nonce).'">(function(){'
         .'const pointer={type:""};'
         .'function projectRow(event){if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.shiftKey||event.altKey||event.metaKey||event.target.closest(\'a,details,button,input,select,textarea\'))return null;return event.target.closest(\'.overall-project-row[data-project-url]\');}'
