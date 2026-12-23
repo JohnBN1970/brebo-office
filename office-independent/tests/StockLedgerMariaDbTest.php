@@ -357,7 +357,7 @@ stockExpect($damaged['after']['physical_milli']===21000&&$damaged['after']['quar
 stockExpect($damaged===$stock->returnIssued(10,19,19,$g,1000,stockKey('damaged'),'Beschadigd retour',false),'Damaged return retry is idempotent');
 stockReject(fn()=>$stock->issueReserved(11,19,19,$g,1000,stockKey('denied-issue'),'Onbevoegd'),'Issue authorization');
 $recalcIssue=$stock->reserveAvailable(10,19,19,$g,stockKey('recalc-issue'));
-stockExpect($recalcIssue['uncovered_milli']===0&&$recalcIssue['previous_issued_milli']===29000,'Issued ordinary stock excludes returned quarantined quantity from project coverage');
+stockExpect($recalcIssue['uncovered_milli']===1000&&$recalcIssue['previous_issued_milli']===29000,'Damaged returned quantity leaves an uncovered need and does not remain issued coverage');
 $returned=$stock->returnIssued(10,19,19,$g,10000,stockKey('return-g'),'Herbruikbaar retour',true);
 stockExpect($returned['after']['physical_milli']===31000&&$returned['after']['quarantined_milli']===1000
     &&$returned['after']['available_milli']===10000&&$returned['net_issued_milli']===19000,'Reusable return frees only reusable quantity; quarantine remains excluded');
