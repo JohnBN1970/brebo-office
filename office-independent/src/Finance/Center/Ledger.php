@@ -4,6 +4,9 @@ namespace Brebo\Office\Finance\Center;
 use PDO;
 use Brebo\Office\Finance\OfficeFinanceAccess;
 require_once __DIR__.'/Amounts.php';
+require_once __DIR__.'/LedgerPostingAmounts.php';
+require_once __DIR__.'/PurchaseCreditPaymentGuard.php';
+require_once __DIR__.'/PurchaseCreditReversalGuard.php';
 require_once __DIR__.'/PurchaseHourEvidence.php';
 final class Ledger {
   public function __construct(private readonly PDO $db,public readonly string $actor){}
@@ -49,11 +52,142 @@ final class Ledger {
     return ['drafts'=>$drafts,'postings'=>$q->fetchAll(PDO::FETCH_ASSOC)];
   }
   private function insert(array $p,array $lines): int{
-    $net=0;$vat=0;foreach($lines as $l){$net+=$l['net_cents'];$vat+=$l['vat_cents'];}if($net<0||$vat<0||$net+$vat<=0)throw new \DomainException('Boeking moet positief zijn; gebruik tegenboeken voor een correctie.');
+
+    // Credit posting remains blocked until its complete
+    // transaction and settlement workflow is connected.
+    if (($p['kind'] ?? '') === 'purchase_credit') {
+        throw new \DomainException(
+            'Creditboekingsketen nog niet vrijgegeven.'
+        );
+    }
+
+    $totals = LedgerPostingAmounts::calculate(
+        (string)$p['kind'],
+        $lines
+    );
+
+    $net = $totals['net_cents'];
+    $vat = $totals['vat_cents'];
+
     $q=$this->db->prepare('INSERT INTO office_finance_postings(source_key,document_key,source_kind,source_id,document_ref,booking_date,due_date,operator_id,net_cents,vat_cents,gross_cents,g_cents,cash_due,source_hash,snapshot_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
     $q->execute([$p['key'],$p['document_key']??null,$p['kind'],$p['source_id']??null,$p['reference'],$p['date'],$p['due']??null,$this->actor,$net,$vat,$net+$vat,$p['g_cents']??0,$p['cash_due']??1,Amounts::hash($p['snapshot']),json_encode($p['snapshot'],JSON_THROW_ON_ERROR),gmdate('c')]);$id=(int)$this->db->lastInsertId();
     $q=$this->db->prepare('INSERT INTO office_finance_posting_lines(posting_id,office_project_id,category,net_cents,vat_cents,gross_cents,description) VALUES(?,?,?,?,?,?,?)');foreach($lines as $l)$q->execute([$id,$l['project'],$l['category'],$l['net_cents'],$l['vat_cents'],$l['net_cents']+$l['vat_cents'],$l['description']]);$this->audit('cost_booked',$id,['source_kind'=>$p['kind'],'source_id'=>$p['source_id']??null]);return $id;
   }
+
+  /**
+   * Prepare a purchase credit against a canonical
+   * booked purchase. No financial posting is created.
+   */
+  public function preparePurchaseCredit(
+      int $originalPostingId,
+      int $projectId,
+      int $supplierId,
+      string $invoiceNumber,
+      array $requestedLines
+  ): array {
+      $this->authorize(true);
+
+      require_once __DIR__.
+          '/PurchaseCreditTransaction.php';
+
+      $transaction = new PurchaseCreditTransaction(
+          $this->db,
+          $this->actor
+      );
+
+      return $transaction->preview(
+          $originalPostingId,
+          $projectId,
+          $supplierId,
+          $invoiceNumber,
+          $requestedLines
+      );
+  }
+
+  /**
+   * Validate that a reviewed proposal has not changed.
+   * Booking remains blocked until settlement and
+   * complete credit history are supported.
+   */
+  public function bookPurchaseCredit(
+      int $originalPostingId,
+      int $projectId,
+      int $supplierId,
+      string $invoiceNumber,
+      array $requestedLines,
+      string $expectedHash,
+      ?string $bookingDate = null
+  ): int {
+      $this->authorize(true);
+
+      if (!preg_match(
+          '/^[a-f0-9]{64}$/D',
+          $expectedHash
+      )) {
+          throw new \DomainException(
+              'Ongeldige creditcontrole.'
+          );
+      }
+
+      if (PHP_SAPI !== 'cli' ||
+          $this->db->getAttribute(
+              \PDO::ATTR_DRIVER_NAME
+          ) !== 'mysql' ||
+          getenv('OFFICE_CREDIT_ISOLATED_TEST')
+              !== 'enabled' ||
+          $this->db->query(
+              'SELECT DATABASE()'
+          )->fetchColumn()
+              !== 'purchase_invoice_reconciliation_ci') {
+          throw new \DomainException(
+              'Creditboeking geblokkeerd.'
+          );
+      }
+
+      if ($bookingDate === null) {
+          throw new \DomainException(
+              'Creditboekingsdatum ontbreekt.'
+          );
+      }
+
+      $proposal = $this->preparePurchaseCredit(
+          $originalPostingId,
+          $projectId,
+          $supplierId,
+          $invoiceNumber,
+          $requestedLines
+      );
+
+      if (!isset($proposal['proposal_hash']) ||
+          !is_string($proposal['proposal_hash']) ||
+          !hash_equals(
+              $proposal['proposal_hash'],
+              $expectedHash
+          )) {
+          throw new \DomainException(
+              'Creditvoorstel gewijzigd.'
+          );
+      }
+
+      require_once __DIR__.
+          '/PurchaseCreditTransaction.php';
+
+      $transaction = new PurchaseCreditTransaction(
+          $this->db,
+          $this->actor
+      );
+
+      return $transaction->book(
+          $originalPostingId,
+          $projectId,
+          $supplierId,
+          $invoiceNumber,
+          $requestedLines,
+          $expectedHash,
+          $bookingDate
+      );
+  }
+
   public function bookPurchase(int $id,string $expectedHash,string $today,string $gAmount='0',array $approvedHours=[]): int{
     $this->authorize(true);$today=Amounts::date($today);$this->db->beginTransaction();try{
       $i=$this->purchase($id,true);if(!hash_equals(Amounts::hash($i),$expectedHash))throw new \DomainException('Concept gewijzigd; controleer opnieuw.');if($i['currency']!=='EUR')throw new \DomainException('Alleen EUR-facturen worden ondersteund.');
@@ -105,7 +239,25 @@ final class Ledger {
       ||!preg_match('/^moneybird:[A-Za-z0-9_-]{1,55}:[A-Za-z0-9_-]{1,55}(?::a[0-9]{4})?$/D',$reference)))
       throw new \DomainException('Geen bankkoppelrecht.');
     $this->db->beginTransaction();try{
-      if($type==='expense'){$p=$this->get($id,true);if($p['status']!=='booked'||(int)$p['revision']!==$revision||(int)$p['cash_due']!==1||$cents>(int)$p['gross_cents']-(int)$p['paid_cents']||$date<$p['booking_date'])throw new \DomainException('Betaling past niet bij de actuele boeking.');
+      if($type==='expense'){$p=$this->get($id,true);
+        if (($p['source_kind'] ?? null) === 'purchase') {
+            $creditQuery = $this->db->query(
+                "SELECT source_kind,status,snapshot_json
+                 FROM office_finance_postings
+                 WHERE source_kind='purchase_credit'
+                 AND status='booked'"
+            );
+
+            PurchaseCreditPaymentGuard::requirePaymentAllowed(
+                $p,
+                $creditQuery->fetchAll(PDO::FETCH_ASSOC)
+            );
+        } else {
+            PurchaseCreditPaymentGuard::requirePaymentAllowed(
+                $p,[]
+            );
+        }
+if($p['status']!=='booked'||(int)$p['revision']!==$revision||(int)$p['cash_due']!==1||$cents>(int)$p['gross_cents']-(int)$p['paid_cents']||$date<$p['booking_date'])throw new \DomainException('Betaling past niet bij de actuele boeking.');
         $q=$this->db->prepare('SELECT COALESCE(SUM(amount_cents),0) FROM office_finance_cash_records WHERE entity_type=? AND entity_id=? AND account_bucket=?');$q->execute([$type,$id,$bucket]);$already=(int)$q->fetchColumn();$limit=$bucket==='g'?(int)$p['g_cents']:(int)$p['gross_cents']-(int)$p['g_cents'];if($cents>$limit-$already)throw new \DomainException('Betaling past niet bij de gewone/G-rekeningverdeling.');
         $this->db->prepare('UPDATE office_finance_postings SET paid_cents=paid_cents+?,revision=revision+1 WHERE id=?')->execute([$cents,$id]);
       }else{
@@ -118,7 +270,25 @@ final class Ledger {
   }
   public function sales(): \Brebo\Office\Sales\OfficeSalesService {return new \Brebo\Office\Sales\OfficeSalesService($this->db,$this->actor);}
   public function reverse(int $id,int $revision,string $reason): void{
-    $this->authorize(true);$reason=Amounts::text($reason);$this->db->beginTransaction();try{$p=$this->get($id,true);if($p['status']!=='booked'||(int)$p['revision']!==$revision||(int)$p['paid_cents']!==0)throw new \DomainException('Alleen een onbetaalde actuele boeking kan worden tegengeboekt.');
+    $this->authorize(true);$reason=Amounts::text($reason);$this->db->beginTransaction();try{$p=$this->get($id,true);
+      if (($p['source_kind'] ?? null) === 'purchase') {
+          $creditQuery = $this->db->query(
+              "SELECT source_kind,status,snapshot_json
+               FROM office_finance_postings
+               WHERE source_kind='purchase_credit'
+               AND status='booked'"
+          );
+
+          PurchaseCreditReversalGuard::requireReversalAllowed(
+              $p,
+              $creditQuery->fetchAll(PDO::FETCH_ASSOC)
+          );
+      } else {
+          PurchaseCreditReversalGuard::requireReversalAllowed(
+              $p,[]
+          );
+      }
+if($p['status']!=='booked'||(int)$p['revision']!==$revision||(int)$p['paid_cents']!==0)throw new \DomainException('Alleen een onbetaalde actuele boeking kan worden tegengeboekt.');
       $this->db->prepare("UPDATE office_finance_postings SET status='reversed',document_key=NULL,source_key=?,revision=revision+1 WHERE id=?")->execute([$p['source_key'].':reversed:'.$id,$id]);if($p['source_kind']==='purchase'){PurchaseHourEvidence::forActor($this->db,$this->actor)->release($id);$this->db->prepare("UPDATE office_finance_invoices SET status='draft' WHERE id=? AND status='booked'")->execute([$p['source_id']]);$this->db->prepare('INSERT INTO office_finance_invoice_events(invoice_id,event_type,operator_id,event_data) VALUES(?,?,?,?)')->execute([$p['source_id'],'finance_reversed',$this->actor,json_encode(['posting_id'=>$id,'reason'=>$reason],JSON_THROW_ON_ERROR)]);}$this->audit('cost_reversed',$id,['reason'=>$reason]);$this->db->commit();}catch(\Throwable $e){$this->db->rollBack();throw $e;}
   }
 }

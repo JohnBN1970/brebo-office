@@ -626,7 +626,7 @@
       }
       box.addEventListener('input',update);
       box.querySelector('[data-reset-estimate]').addEventListener('click',() => {
-        for (const field of fields) field.value = '';
+        for (const field of fields) field.value = field.hasAttribute('data-automatic-order') ? field.defaultValue : '';
         update();
       });
       update();
