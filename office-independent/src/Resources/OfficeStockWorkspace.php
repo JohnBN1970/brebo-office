@@ -233,7 +233,8 @@ final class OfficeStockWorkspace
             throw new DomainException('Geen projecttoegang voor deze retour.');
         if(!$reusable&&!self::quarantineSchemaReady($this->db))
             throw new DomainException('Beschadigde retouren blijven geblokkeerd totdat quarantaine is vrijgegeven.');
-        $evidenceRef=self::reason($evidenceRef);
+        $evidenceRef=trim($evidenceRef);
+        if(!$reusable||$evidenceRef!=='')$evidenceRef=self::reason($evidenceRef);
         $reason=self::reason($reason);
         $ledger=$this->returnLedger();
         return $sourceType==='receipt'

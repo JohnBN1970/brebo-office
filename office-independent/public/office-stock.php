@@ -243,7 +243,7 @@ header('Content-Type: text/html; charset=utf-8');
     .$hidden('receipt',$candidate['receipt_id']??'').$hidden('request_key',bin2hex(random_bytes(32))) ?>
 <label>Retourhoeveelheid (<?= $h($candidate['unit']) ?>)<input name="quantity" inputmode="decimal" required placeholder="Werkelijk retour"></label>
 <label>Conditie<select name="condition" required><option value="reusable">Heel en herbruikbaar</option><option value="damaged" <?= $quarantineReady?'':'disabled' ?>>Beschadigd / quarantaine<?= $quarantineReady?'':' (nog niet vrijgegeven)' ?></option></select></label>
-<label>Bewijsreferentie (foto / dossier)<input name="evidence_ref" maxlength="500" required></label>
+<label>Bewijsreferentie (foto / dossier; verplicht bij beschadiging)<input name="evidence_ref" maxlength="500"></label>
 <label>Reden / toelichting<input name="reason" maxlength="500" required></label>
 <button>Retour registreren</button></form></td></tr><?php endforeach; ?>
 </tbody></table></div>
