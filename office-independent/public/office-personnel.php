@@ -192,7 +192,7 @@ $creating = ($_GET['view'] ?? '') === 'new'
     && ($personnelAdmin || $projects !== []);
 header('Content-Type: text/html; charset=utf-8');
 header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Medewerkers · BREBO Office</title></head><body class="office-personnel-page"><main><div class="office-personnel-head"><div><h1>Personeel · Medewerkers</h1><p>Centraal medewerkersoverzicht. Alleen medewerkers uit projecten die je mag beheren.</p></div></div>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Medewerkers · BREBO Office</title></head><body class="office-personnel-page"><main><div class="office-personnel-head"><div><h1>Personeel · Medewerkers</h1><p>Centraal medewerkersoverzicht. Zichtbaarheid volgens je personeels- en projectrechten.</p></div></div>';
 require_once dirname(__DIR__).'/src/Intake/OfficeRecordActions.php';
 $personnelActions = ['new'=>'/office-test/personeel/medewerkers?view=new'];
 $personnelAllowed = ['new'=>true, 'edit'=>false, 'archive'=>false, 'delete'=>false];
@@ -265,7 +265,7 @@ if ($detailPage && !$creating && is_int($selected) && isset($people[$selected]))
         }
 
         // Reuse Office-native OnSite routes; all POST actions recheck manager rights.
-        if (getenv('OFFICE_ONSITE_SCHEMA_VERIFIED') === 'enabled'
+        if ($projectId > 0 && getenv('OFFICE_ONSITE_SCHEMA_VERIFIED') === 'enabled'
           && getenv('OFFICE_CRM_SESSION_MODE') === 'enabled') {
           try {
             require_once dirname(__DIR__) . '/src/Inzet/OnSiteOfficeDeviceManagementRepository.php';
