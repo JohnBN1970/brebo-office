@@ -50,9 +50,23 @@ final class OfficeCrmDocumentContextAccess
             throw new RuntimeException('crm_document_context_denied');
         }
 
-        return [
+        $contexts = [
             ['context_type' => 'opportunity', 'context_id' => (string)(int)$deal['id']],
-            ['context_type' => 'organization', 'context_id' => (string)(int)$deal['relation_id']],
         ];
+
+        $relationId = (int)$deal['relation_id'];
+
+        $sharedAllowed = $write
+            ? $scope->canEditRelation($operatorId, $relationId)
+            : $scope->canReadRelationSharedContent($operatorId, $relationId);
+
+        if ($sharedAllowed) {
+            $contexts[] = [
+                'context_type' => 'organization',
+                'context_id' => (string)$relationId,
+            ];
+        }
+
+        return $contexts;
     }
 }
