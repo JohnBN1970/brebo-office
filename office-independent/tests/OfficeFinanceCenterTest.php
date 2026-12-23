@@ -228,6 +228,13 @@ ok(str_contains($view::chart('hours',$base,$view::hours(null,null,$base)),'chart
 $db->prepare("UPDATE office_finance_postings SET paid_cents=5001 WHERE id=?")->execute([$pid]);
 rejects(fn()=>$positionReader->read(10,'2026-12-10'));
 $db->prepare("UPDATE office_finance_postings SET paid_cents=5000 WHERE id=?")->execute([$pid]);
+$scenario=$view::costScenario(10000,12000,5000,18000);
+ok(str_contains($scenario,'Boven begroting') && str_contains($scenario,'€ 20,00')
+    && str_contains($scenario,'data-posted="12000"') && str_contains($scenario,'data-contract="18000"')
+    && substr_count($scenario,'data-estimate')===4,'Orders stay separate and scenario uses visible costs once');
+ok(!str_contains($view::costScenario(10000,null,5000,18000),'data-cost-scenario')
+    && !str_contains($view::costScenario(null,12000,null,null),'data-cost-scenario'),'Missing verified sources block scenario');
+ok(str_contains($view::costScenario(0,0,null,null),'data-contract=""'),'Zero budget valid and missing revenue stays unknown');
 $overCost=$view::costSummary(10000,null,null,15000);
 ok(str_contains($overCost,'class="project-chart-limit"')&&str_contains($overCost,'class="project-chart-excess"')&&str_contains($overCost,'overschrijding € 50,00'),'Only excess above net budget is red');
 $equalCost=$view::costSummary(15000,null,null,15000);
