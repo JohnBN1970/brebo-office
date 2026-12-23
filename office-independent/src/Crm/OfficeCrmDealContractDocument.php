@@ -9,6 +9,8 @@ use Brebo\Office\Documents\OfficeDocumentTypes;
 use Brebo\Office\Documents\OfficePrivateFileStorage;
 use PDO;
 use RuntimeException;
+use Closure;
+require_once dirname(__DIR__).'/Materials/MaterialManagedExtraction.php';
 use Throwable;
 
 /**
@@ -94,5 +96,35 @@ final class OfficeCrmDealContractDocument
             throw new RuntimeException('crm_agreement_text_too_large');
         }
         return OfficeDealContract::recognize($extractedText);
+    }
+
+    /**
+     * Extract native PDF text/OCR through the existing managed Office provider.
+     * Results are proposals only; the user must inspect and confirm them in Documents.
+     *
+     * @return array{status:string,fields:array<string,string>,extractor?:string}
+     */
+    public static function recognizedFieldsFromBytes(
+        string $bytes,
+        string $mime,
+        string $filename,
+        ?Closure $extractor = null
+    ): array {
+        if ($bytes === '' || strlen($bytes) > 25 * 1024 * 1024
+            || $mime !== 'application/pdf' || $filename === '') {
+            throw new RuntimeException('crm_agreement_extraction_input_invalid');
+        }
+        $extractor ??= \Brebo\Office\Materials\MaterialManagedExtraction::fromEnvironment();
+        if ($extractor === null) return ['status' => 'not_configured', 'fields' => []];
+        $result = $extractor($bytes, $mime, $filename);
+        if (!is_array($result) || ($result['status'] ?? null) !== 'extracted'
+            || !is_string($result['text'] ?? null) || trim($result['text']) === '') {
+            return ['status' => 'unavailable', 'fields' => []];
+        }
+        return [
+            'status' => 'proposal',
+            'fields' => self::recognizedFields($result['text']),
+            'extractor' => is_string($result['extractor'] ?? null) ? $result['extractor'] : 'office_managed',
+        ];
     }
 }

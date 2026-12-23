@@ -63,6 +63,7 @@ try {
     require_once dirname(__DIR__).'/src/Documents/OfficeDocumentAccessGate.php';
     require_once dirname(__DIR__).'/src/Documents/OfficeDocumentTypes.php';
     require_once dirname(__DIR__).'/src/Crm/OfficeCrmDealContractDocument.php';
+    require_once dirname(__DIR__).'/src/Materials/MaterialManagedExtraction.php';
 
     $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
     $actor = (int)$operator->operatorId;
@@ -79,17 +80,35 @@ try {
         };
         $storage = new \Brebo\Office\Documents\OfficePrivateFileStorage((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT'));
         $registry = new \Brebo\Office\Documents\OfficeDocumentRegistry($db);
+        $upload = $_FILES['agreement_pdf'] ?? [];
+        $temporaryPath = $upload['tmp_name'] ?? null;
+        $filename = is_string($upload['name'] ?? null) ? basename(str_replace('\\', '/', $upload['name'])) : '';
+        $bytes = is_string($temporaryPath) && is_uploaded_file($temporaryPath) ? file_get_contents($temporaryPath) : false;
+        $proposal = is_string($bytes)
+            ? \Brebo\Office\Crm\OfficeCrmDealContractDocument::recognizedFieldsFromBytes(
+                $bytes, 'application/pdf', $filename, \Brebo\Office\Materials\MaterialManagedExtraction::fromEnvironment()
+            )
+            : ['status'=>'unavailable','fields'=>[]];
+        $draftPost = $_POST;
+        foreach (($proposal['fields'] ?? []) as $field => $value) {
+            if (in_array($field, ['reference','amount'], true)
+                && (!isset($draftPost[$field]) || !is_string($draftPost[$field]) || trim($draftPost[$field]) === '')) {
+                $draftPost[$field] = $value;
+            }
+        }
         $db->beginTransaction();
         try {
             $documentId = (new \Brebo\Office\Crm\OfficeCrmDealContractDocument($db,$storage,$registry))
-                ->registerAgreement($actor,$dealId,$_FILES['agreement_pdf'] ?? [],$canAccess);
-            $contracts->save($deal,$actor,$_POST,null,false,$documentId);
+                ->registerAgreement($actor,$dealId,$upload,$canAccess);
+            $contracts->save($deal,$actor,$draftPost,null,false,$documentId);
             $db->commit();
         } catch (Throwable $error) {
             if ($db->inTransaction()) $db->rollBack();
             throw $error;
         }
-        $_SESSION['documents_notice'] = 'Overeenkomst en contractconcept zijn gezamenlijk opgeslagen in Documenten.';
+        $_SESSION['documents_notice'] = ($proposal['status'] ?? '') === 'proposal'
+            ? 'Overeenkomst opgeslagen. Herkende gegevens zijn als voorstel ingevuld; controleer deze vóór bevestiging.'
+            : 'Overeenkomst opgeslagen. PDF-herkenning was niet beschikbaar; vul de gegevens handmatig aan.';
     } elseif ($action === 'confirm_contract') {
         $latest = $contracts->latest($dealId);
         $documentId = filter_var($latest['document'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
