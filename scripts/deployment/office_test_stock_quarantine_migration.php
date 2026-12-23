@@ -15,6 +15,7 @@ function officeTestMigrateStockQuarantine(PDO $db,string $candidate,bool $apply=
     if(count($statements)!==2
         ||!str_starts_with($statements[0],'ALTER TABLE office_stock_positions')
         ||!str_contains($statements[0],'ADD COLUMN quarantined_milli BIGINT UNSIGNED NOT NULL DEFAULT 0')
+        ||!str_contains($statements[0],'CONSTRAINT chk_stock_quarantine_balance CHECK')
         ||!str_starts_with($statements[1],'ALTER TABLE office_stock_events')
         ||!str_contains($statements[1],"'quarantine_return'")
         ||!str_contains($statements[1],"'quarantine_dispose'"))
@@ -28,21 +29,28 @@ function officeTestMigrateStockQuarantine(PDO $db,string $candidate,bool $apply=
     $column->execute();$columnType=$column->fetchColumn();
     $event=$db->prepare("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_stock_events' AND COLUMN_NAME='event_type'");
     $event->execute();$eventType=$event->fetchColumn();
+    $constraint=$db->prepare("SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+        WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='office_stock_positions'
+          AND CONSTRAINT_NAME='chk_stock_quarantine_balance' AND CONSTRAINT_TYPE='CHECK'");
+    $constraint->execute();$constraintPresent=(int)$constraint->fetchColumn()===1;
     $installed=is_string($columnType)&&strtolower($columnType)==='bigint(20) unsigned'
-        &&is_string($eventType)&&str_contains($eventType,'quarantine_receipt_return')&&str_contains($eventType,'quarantine_dispose');
+        &&is_string($eventType)&&str_contains($eventType,'quarantine_receipt_return')
+        &&str_contains($eventType,'quarantine_dispose')&&$constraintPresent;
     if($previous!==false){
         if(!hash_equals($checksum,(string)$previous)||!$installed)throw new RuntimeException('STOCK_QUARANTINE_SCHEMA_DRIFT');
         return 'ALREADY_REGISTERED';
     }
-    if($columnType!==false||$installed)throw new RuntimeException('STOCK_QUARANTINE_PARTIAL_OR_UNREGISTERED_SCHEMA');
+    if($columnType!==false||$installed||$constraintPresent)throw new RuntimeException('STOCK_QUARANTINE_PARTIAL_OR_UNREGISTERED_SCHEMA');
     if(!$apply)return 'PENDING_STOCK_QUARANTINE';
     if((int)$db->query("SELECT GET_LOCK('office_test_stock_quarantine_migration',0)")->fetchColumn()!==1)
         throw new RuntimeException('STOCK_QUARANTINE_MIGRATION_LOCK_UNAVAILABLE');
     try{
         foreach($statements as$statement)$db->exec($statement);
         $column->execute();$columnType=$column->fetchColumn();$event->execute();$eventType=$event->fetchColumn();
+        $constraint->execute();$constraintPresent=(int)$constraint->fetchColumn()===1;
         if(!is_string($columnType)||strtolower($columnType)!=='bigint(20) unsigned'
-            ||!is_string($eventType)||!str_contains($eventType,'quarantine_return')||!str_contains($eventType,'quarantine_dispose'))
+            ||!is_string($eventType)||!str_contains($eventType,'quarantine_return')
+            ||!str_contains($eventType,'quarantine_dispose')||!$constraintPresent)
             throw new RuntimeException('STOCK_QUARANTINE_SCHEMA_VERIFY_FAILED');
         $db->prepare('INSERT INTO office_development_migrations(migration_id,checksum) VALUES(?,?)')->execute([$id,$checksum]);
         return 'CREATED_REQUIRES_RUNTIME_ACTIVATION';

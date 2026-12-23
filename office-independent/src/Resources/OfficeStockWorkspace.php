@@ -62,9 +62,14 @@ final class OfficeStockWorkspace
             $event=$db->prepare("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
                 AND TABLE_NAME='office_stock_events' AND COLUMN_NAME='event_type'");
             $event->execute();$type=$event->fetchColumn();
+            $constraint=$db->prepare("SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+                WHERE CONSTRAINT_SCHEMA=DATABASE() AND TABLE_NAME='office_stock_positions'
+                  AND CONSTRAINT_NAME='chk_stock_quarantine_balance' AND CONSTRAINT_TYPE='CHECK'");
+            $constraint->execute();
             return (int)$column->fetchColumn()===1&&is_string($type)
                 &&str_contains($type,'quarantine_return')&&str_contains($type,'quarantine_receipt_return')
-                &&str_contains($type,'quarantine_release')&&str_contains($type,'quarantine_dispose');
+                &&str_contains($type,'quarantine_release')&&str_contains($type,'quarantine_dispose')
+                &&(int)$constraint->fetchColumn()===1;
         }catch(Throwable){return false;}
     }
 
