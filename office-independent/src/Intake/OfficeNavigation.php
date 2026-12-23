@@ -88,8 +88,71 @@ final class OfficeNavigation {
     }
   }
 
+
+  public static function commercialWorkbenchVisible(): bool {
+    if (getenv('OFFICE_BASE_PATH') !== '/office-test') return false;
+
+    try {
+      foreach ([
+        'OfficeMount.php',
+        'WebsiteCrmOperatorContext.php',
+        'WebsiteCrmOperatorSessionProviderInterface.php',
+        'WebsiteOfficeCrmSessionRepository.php',
+        'WebsiteOfficeCrmCookieSessionProvider.php'
+      ] as $file) require_once __DIR__.'/'.$file;
+
+      require_once dirname(__DIR__).'/Crm/OfficeCrmScope.php';
+
+      $db = new \PDO(
+        getenv('OFFICE_INTAKE_PDO_DSN') ?: '',
+        getenv('OFFICE_INTAKE_DB_USER') ?: '',
+        getenv('OFFICE_INTAKE_DB_PASSWORD') ?: '',
+        [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]
+      );
+
+      $operator = (new WebsiteOfficeCrmCookieSessionProvider(
+        new WebsiteOfficeCrmSessionRepository($db),
+        $_COOKIE,
+        time()
+      ))->currentOperator();
+
+      if ($operator === null) return false;
+
+      $scope = new \Brebo\Office\Crm\OfficeCrmScope($db);
+      $actor = (int)$operator->operatorId;
+
+      $stmt = $db->prepare(
+        'SELECT can_edit_crm FROM office_operator_accounts
+         WHERE id=? AND active=1'
+      );
+      $stmt->execute([$actor]);
+
+      return (int)$stmt->fetchColumn() === 1
+        && $scope->hasCrmRead($actor)
+        && $scope->allows($actor,'edit');
+
+    } catch (\Throwable) {
+      return false;
+    }
+  }
+
   public static function permissionLinkVisible(string $url): bool {
     $path = parse_url($url, PHP_URL_PATH);
+
+    foreach ([
+      '/office-test/calculatie',
+      '/office-test/calculatie-offertes',
+      '/office-test/calc-werkbank',
+      '/office-test/crm/offertes',
+      '/office-test/offertes'
+    ] as $commercialPath) {
+      if ($path === $commercialPath ||
+          str_starts_with((string)$path,$commercialPath.'/')) {
+        return self::commercialWorkbenchVisible();
+      }
+    }
+
+
 
     $rules = [
       '/office-test/inkoop' => ['procurement','read'],
