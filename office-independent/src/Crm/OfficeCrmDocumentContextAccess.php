@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-namespace Brebo\\Office\\Crm;
+namespace Brebo\Office\Crm;
 
 use PDO;
 use RuntimeException;
@@ -15,9 +15,7 @@ final class OfficeCrmDocumentContextAccess
 {
     public function __construct(private readonly PDO $db) {}
 
-    /**
-     * @return list<array{context_type:string,context_id:string}>
-     */
+    /** @return list<array{context_type:string,context_id:string}> */
     public function contextsForOpportunity(int $operatorId, int $opportunityId, string $action): array
     {
         if ($operatorId < 1 || $opportunityId < 1 || !in_array($action, ['read', 'upload', 'link'], true)) {
@@ -31,7 +29,7 @@ final class OfficeCrmDocumentContextAccess
             JOIN office_operator_accounts a ON a.id=?
             WHERE o.id=? AND a.active=1';
         if ($write) {
-            $sql .= ' AND a.can_edit_crm=1 AND o.status=\'open\' AND o.stage NOT IN (\'won\',\'lost\')';
+            $sql .= " AND a.can_edit_crm=1 AND o.status='open' AND o.stage NOT IN ('won','lost')";
         }
         $query = $this->db->prepare($sql);
         $query->execute([$operatorId, $opportunityId]);
