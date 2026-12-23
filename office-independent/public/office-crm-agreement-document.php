@@ -79,10 +79,17 @@ try {
         };
         $storage = new \Brebo\Office\Documents\OfficePrivateFileStorage((string)getenv('OFFICE_DOCUMENT_STORAGE_ROOT'));
         $registry = new \Brebo\Office\Documents\OfficeDocumentRegistry($db);
-        $documentId = (new \Brebo\Office\Crm\OfficeCrmDealContractDocument($db,$storage,$registry))
-            ->registerAgreement($actor,$dealId,$_FILES['agreement_pdf'] ?? [],$canAccess);
-        $contracts->save($deal,$actor,$_POST,null,false,$documentId);
-        $_SESSION['documents_notice'] = 'Overeenkomst opgeslagen in Documenten en gekoppeld aan de deal en opdrachtgever.';
+        $db->beginTransaction();
+        try {
+            $documentId = (new \Brebo\Office\Crm\OfficeCrmDealContractDocument($db,$storage,$registry))
+                ->registerAgreement($actor,$dealId,$_FILES['agreement_pdf'] ?? [],$canAccess);
+            $contracts->save($deal,$actor,$_POST,null,false,$documentId);
+            $db->commit();
+        } catch (Throwable $error) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $error;
+        }
+        $_SESSION['documents_notice'] = 'Overeenkomst en contractconcept zijn gezamenlijk opgeslagen in Documenten.';
     } elseif ($action === 'confirm_contract') {
         $latest = $contracts->latest($dealId);
         $documentId = filter_var($latest['document'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
