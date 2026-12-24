@@ -255,8 +255,8 @@ final class OfficeProjectPortfolioGantt {
       .'<span>'.count($visible).' van '.count($projects).' toegankelijke projecten'.'</span>'
       .($sourceMode
         ? '<span class="overall-key overall-green">Op planning (historisch)</span><span class="overall-key overall-darkgreen">Voor op planning (historisch)</span><span class="overall-key overall-purple">Achter op planning (historisch)</span><span class="overall-key overall-gray">Onvolledig</span>'
-        : '<span class="overall-key overall-green">Op lineaire planning</span><span class="overall-key overall-darkgreen">Voor op planning</span><span class="overall-key overall-purple">Achter / einddatum verstreken</span><span class="overall-key overall-gray">Voortgang onbekend</span>')
-       .(!$sourceMode ? '<span class="overall-key overall-red">Kritieke melding</span>' : '')
+        : '<span class="overall-key overall-green">Op lineaire planning</span><span class="overall-key overall-darkgreen">Voor op planning</span><span class="overall-key overall-purple">14 dagen of meer achter</span><span class="overall-key overall-gray">Voortgang onbekend</span>')
+       .(!$sourceMode ? '<span class="overall-key overall-red">Minder dan 14 dagen achter</span>' : '')
       .'<span class="overall-key overall-today-key">'.$e($referenceLabel.' · '.$today->format('d-m-Y')).'</span></div>';
 
     }
@@ -337,12 +337,15 @@ final class OfficeProjectPortfolioGantt {
       $verifiedCompletedOnTime = ($progress['available'] ?? false) === true
         && ($progress['all_done'] ?? false) === true && ($progress['overdue'] ?? true) === false;
       $endExpired = $valid && !$historicalDates && !$conceptDates && !$closed($project) && $finishDate < $today && !$verifiedCompletedOnTime;
-      $progressColor = ($historicalDates || $conceptDates) ? 'gray' : ($endExpired ? 'purple'
+      $expiredDays = $endExpired ? (float)$finishDate->diff($today)->days : 0.0;
+      $expiredColor = OfficeProjectPlanReader::delayColor($expiredDays);
+      if (($progress['color'] ?? null) === 'purple') $expiredColor = 'purple';
+      $progressColor = ($historicalDates || $conceptDates) ? 'gray' : ($endExpired ? $expiredColor
         : (in_array($progress['color'] ?? null,['purple','gray','green','darkgreen','red'],true) ? $progress['color'] : 'gray'));
-      if (!$sourceMode && !$closed($project) && $light['color'] === 'red') $progressColor = 'red';
+      // Critical risks remain separate from the schedule color.
       $progressLabel = match($progressColor) {
-        'purple'=>'Achter / einddatum verstreken','green'=>'Op lineaire planning','darkgreen'=>'Voor op planning',
-        'red'=>'Kritieke melding','gray'=>'Voortgang onbekend',default=>'Voortgang onbekend'
+        'purple'=>'14 dagen of meer achter','green'=>'Op lineaire planning','darkgreen'=>'Voor op planning',
+        'red'=>'Minder dan 14 dagen achter','gray'=>'Voortgang onbekend',default=>'Voortgang onbekend'
       };
       $progressText = 'Werkelijke voortgang niet beschikbaar';
       if (($progress['available'] ?? false) === true) {
@@ -578,7 +581,7 @@ JS
     }
     if (!$weekly) $html .= '<p class="portfolio-gantt-note">Vierjaars-overzicht per maand. Kies Kwartaal of 4 weken voor weekdetail.</p>';
     if ($sourceMode) $html .= '<p class="portfolio-gantt-note">Kleuren vergelijken het werkelijke en geplande bronpercentage op 24-11-2026: groen binnen 1 procentpunt, donkergroen voor, paars achter, grijs bij ontbrekende datums of percentages. Bronstatus is geen actuele oplevering of kritieke-padbeoordeling.</p>';
-    else $html .= '<p class="portfolio-gantt-note">De gele standlijn is vandaag; de markering in de balk geeft het werkelijke voortgangspercentage aan (geen werkelijke einddatum). Paars markeert een aantoonbaar verstreken einddatum of achterstand; grijs betekent dat voortgang niet betrouwbaar is vastgesteld. Groen en donkergroen volgen uitsluitend actuele voortgangsbewijzen ten opzichte van de lineaire kalenderreferentie. Deze referentie is geen resource-loaded basisplanning. Rood markeert een geregistreerde kritieke melding. Historische datumreferenties en conceptplanningen gelden niet als vastgestelde planning.</p>';
+    else $html .= '<p class="portfolio-gantt-note">De gele standlijn is vandaag; de markering in de balk geeft het werkelijke voortgangspercentage aan (geen werkelijke einddatum). Rood markeert achterstand korter dan 14 dagen; paars vanaf 14 dagen; grijs betekent dat voortgang niet betrouwbaar is vastgesteld. Groen en donkergroen volgen uitsluitend actuele voortgangsbewijzen ten opzichte van de lineaire kalenderreferentie. Deze referentie is geen resource-loaded basisplanning. Kritieke meldingen worden afzonderlijk bij projectbewaking weergegeven. Historische datumreferenties en conceptplanningen gelden niet als vastgestelde planning.</p>';
     if ($window['mode'] === 'capacity' && $base === '/office-test' && !$demo) {
       $html .= '<p class="portfolio-gantt-note">De afwijking in weken is het verschil tussen voortgang en kalenderreferentie maal de looptijd in weken, inclusief start- en eindweek. WBS verdeelt de vastgestelde uren gelijkmatig over de looptijd per activiteit. Inzet telt geplande en bevestigde bruto diensturen per project. Tekort is het deel van de weekraming zonder geplande inzet. De vergelijking houdt geen rekening met vakbekwaamheid, verlof of werkelijk gewerkte uren. — betekent onbekend.</p>';
     }

@@ -106,16 +106,26 @@ final class OfficeProjectPlanReader {
    * The planned comparison is explicitly a linear calendar reference, not a
    * resource-loaded baseline. Missing/stale evidence never becomes green.
    */
+  public static function delayColor(float $days): string {
+    if ($days >= 14.0) return 'purple';
+    if ($days > 0.0) return 'red';
+    if ($days < 0.0) return 'darkgreen';
+    return 'green';
+  }
+
   private static function summarizeProgress(array $project,DateTimeImmutable $now): array {
     $items=$project['plan_items']??[];
     if(!is_array($items)||$items===[])return ['available'=>false,'color'=>'gray','reason'=>'Geen native WBS-activiteiten'];
     if((int)($project['planning_draft_count']??0)>0)return ['available'=>false,'color'=>'gray','reason'=>'WBS bevat conceptactiviteiten'];
-    $weightTotal=0;$actualTotal=0.0;$plannedTotal=0.0;$fresh=true;$overdue=false;$allDone=true;$latest=null;
+    $delayTotal=0.0;$overdueDays=0.0;$weightTotal=0;$actualTotal=0.0;$plannedTotal=0.0;$fresh=true;$overdue=false;$allDone=true;$latest=null;
     foreach($items as $item) {
       $status=(string)($item['status']??'');
       if($status==='cancelled')continue;
       $scheduledEnd=self::dateTime($item['ends_at']??null);
-      if($status!=='done'&&$scheduledEnd!==null&&$now>$scheduledEnd)$overdue=true;
+      if($status!=='done'&&$scheduledEnd!==null&&$now>$scheduledEnd){
+        $overdue=true;
+        $overdueDays=max($overdueDays,(float)$scheduledEnd->setTime(0,0)->diff($now->setTime(0,0))->days);
+      }
     }
     foreach($items as $item) {
       $status=(string)($item['status']??'');
@@ -132,29 +142,37 @@ final class OfficeProjectPlanReader {
         ||$evidence['progress_percent']<0||$evidence['progress_percent']>100
         ||($evidence['status']??null)!==$status
         ||(int)($evidence['revision']??0)!==(int)($item['revision']??0)
-        ||!is_string($evidence['observed_at']??null))return ['available'=>false,'color'=>$overdue?'purple':'gray','reason'=>$overdue?'Einddatum verstreken; voortgangsbewijs ontbreekt':'Voortgangsbewijs ontbreekt'];
+        ||!is_string($evidence['observed_at']??null))return ['available'=>false,'color'=>$overdue?self::delayColor(max(0.001,$overdueDays)):'gray','reason'=>$overdue?'Einddatum verstreken; voortgangsbewijs ontbreekt':'Voortgangsbewijs ontbreekt'];
       $observed=self::dateTime($evidence['observed_at']);
       if(!$observed||$observed>$now||($status==='done')!==($evidence['progress_percent']===100))
-        return ['available'=>false,'color'=>$overdue?'purple':'gray','reason'=>'Voortgangsbewijs ongeldig of niet actueel'];
+        return ['available'=>false,'color'=>$overdue?self::delayColor(max(0.001,$overdueDays)):'gray','reason'=>'Voortgangsbewijs ongeldig of niet actueel'];
       if($status!=='done'&&$observed->format('Y-m-d')!==$now->format('Y-m-d'))$fresh=false;
       if($latest===null||$observed>$latest)$latest=$observed;
-      if($status==='done'&&$observed>$end)$overdue=true;
+      if($status==='done'&&$observed>$end){
+        $overdue=true;
+        $overdueDays=max($overdueDays,(float)$end->setTime(0,0)->diff($observed->setTime(0,0))->days);
+      }
       $comparison=$status==='done'?$observed:$now;
       $expected=max(0.0,min(100.0,100.0*($comparison->getTimestamp()-$start->getTimestamp())/($end->getTimestamp()-$start->getTimestamp())));
       $weight=$minutes;
       $weightTotal+=$weight;
       $actualTotal+=$evidence['progress_percent']*$weight;
       $plannedTotal+=$expected*$weight;
+      $durationDays=($end->getTimestamp()-$start->getTimestamp())/86400;
+      $delayTotal+=(($expected-$evidence['progress_percent'])/100)*$durationDays*$weight;
     }
     if($weightTotal<=0)return ['available'=>false,'color'=>'gray','reason'=>'Geen gewogen werkpakketinspanning'];
     $actual=round($actualTotal/$weightTotal,1);
     $planned=round($plannedTotal/$weightTotal,1);
     $delta=round($actual-$planned,1);
     $ahead=$delta>1.0||($allDone&&$delta>0.0);
-    $color=$overdue?'purple':(!$fresh?'gray':($ahead?'darkgreen':($delta< -1.0?'purple':'green')));
+    $delayDays=$delayTotal/$weightTotal;
+    if($overdue)$delayDays=max(0.001,$delayDays,$overdueDays);
+    $color=$overdue?self::delayColor($delayDays)
+      :(!$fresh?'gray':($ahead?'darkgreen':($delayDays>0.0?self::delayColor($delayDays):'green')));
     $reason=$overdue?'Einddatum aantoonbaar verstreken':(!$fresh?'Voortgangsregistratie niet van vandaag':($ahead?'Voor op lineaire kalenderreferentie':($delta< -1.0?'Achter op lineaire kalenderreferentie':'Op lineaire kalenderreferentie')));
     return ['available'=>true,'actual_percent'=>$actual,'planned_percent'=>$planned,'delta_percent_points'=>$delta,
-      'all_done'=>$allDone,'overdue'=>$overdue,'fresh'=>$fresh,
+      'all_done'=>$allDone,'overdue'=>$overdue,'fresh'=>$fresh,'delay_days'=>$delayDays,
       'observed_at'=>$latest?->format('Y-m-d H:i:s'),'color'=>$color,'reason'=>$reason,
       'comparison'=>'lineaire kalenderreferentie; geen resource-loaded baseline'];
   }

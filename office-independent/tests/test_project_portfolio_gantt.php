@@ -238,7 +238,7 @@ checkGantt(str_contains($currentBoard,'Vandaag · 30-12-2026') && !str_contains(
 checkGantt(str_contains($currentBoard,'Historische datumreferentie; actuele planning niet vastgesteld'),'historical dates explicitly not approved');
 checkGantt(str_contains($currentBoard,'05-01-2026 / 30-11-2026')&&str_contains($currentBoard,'Niet vastgesteld'),'retain real historic dates without inventing missing pair');
 checkGantt(str_contains($currentBoard,'01-12-2026 / 05-01-2027')&&str_contains($currentBoard,'90,0% werkelijk'),'current WBS dates and progress take precedence');
-checkGantt(substr_count($currentBoard,'class="overall-bar overall-gray"')===2 && substr_count($currentBoard,'class="overall-bar overall-red"')===1,'historic and concept dates neutral; registered critical risk red');
+checkGantt(substr_count($currentBoard,'class="overall-bar overall-gray"')===3 && substr_count($currentBoard,'class="overall-bar overall-red"')===0,'historic, concept and unknown progress neutral; risk separate');
 checkGantt(substr_count($currentBoard,'class="overall-standline"')===5 && substr_count($currentBoard,'class="overall-actual-progress"')===1,'today line for every row and only current verified progress fill');
 checkGantt(stripos($currentBoard,'Bronplanning')===false && str_contains($currentBoard,'Overallplanning'),'current board terminology');
 checkGantt(!str_contains($currentBoard,'>Historische stand</a>') && !str_contains($currentBoard,'mode=source'), 'current planning offers no separate historical tab');

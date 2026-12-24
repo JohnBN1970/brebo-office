@@ -116,6 +116,7 @@ $titles=['projects'=>'Projectcockpit','finance'=>'Financecockpit','quality'=>'Ke
 $descriptions=['projects'=>'Voortgang, planning en uren van jouw toegankelijke projecten.','finance'=>'Facturen, betalingen en financiële aandachtspunten.','quality'=>'Kwaliteitsacties, risico’s en documenten uit jouw dossiers.','builder'=>'Kies de cijfers die je nodig hebt en bepaal hun volgorde.','wallboard'=>'Project- en kwaliteitscijfers voor het kantooroverzicht.'];
 header('Content-Type: text/html; charset=utf-8');
 echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.$titles[$view].' · CompanyControl</title><link rel="stylesheet" href="/office-test/assets/office-dashboard.css">';
+if($monitor)echo '<link rel="stylesheet" href="/office-test/assets/office-project.css">';
 if($view==='finance')echo '<link rel="stylesheet" href="/office-test/assets/office-finance-dashboard.css">';
 echo '</head><body><main class="office-dashboard-page"><div class="office-dash-heading"><div><h1>'.$titles[$view].'</h1><p>'.$e($descriptions[$view]).'</p></div></div><nav class="office-dash-tabs" aria-label="Dashboards">';
 foreach($titles as $key=>$title){if($key==='finance'&&!$suite['finance'])continue;echo '<a href="/office-test/mijn-dashboard?view='.$key.'"'.($view===$key?' aria-current="page"':'').'>'.$e($title).'</a>';}
@@ -149,7 +150,7 @@ if ($monitor) {
   $window = \Brebo\Office\Project\OfficeProjectPortfolioGantt::window([
     'mode'=>'planning', 'range'=>'26'
   ]);
-  echo '<section class="office-dash-panel" id="wallboard-project-planning">'
+  echo '<section class="office-dash-panel office-wallboard-planning" id="wallboard-project-planning">'
     .'<h2>Integrale projectplanning</h2>'
     .\Brebo\Office\Project\OfficeProjectPortfolioGantt::renderCompact(
       $suite['projects'], '/office-test', $window,

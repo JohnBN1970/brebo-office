@@ -193,19 +193,21 @@ $db->prepare("UPDATE office_project_plan_events SET after_json=? WHERE activity_
 $staleProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
 if(($staleProjection[0]['progress_summary']['color']??null)!=='gray')
   throw new RuntimeException('Stale progress must remain gray, never green');
-$db->exec("UPDATE office_project_plan_activities SET starts_at='2026-12-17 08:00:00',ends_at='2026-12-18 16:00:00' WHERE id=2");
+$lateStart=(new DateTimeImmutable($observed))->modify('-7 days')->format('Y-m-d H:i:s');
+$lateEnd=(new DateTimeImmutable($observed))->modify('-6 days')->format('Y-m-d H:i:s');
+$db->exec("UPDATE office_project_plan_activities SET starts_at='".$lateStart."',ends_at='".$lateEnd."' WHERE id=2");
 $currentEvidence=json_encode(['progress_percent'=>25,'observed_at'=>$observed,'status'=>'in_progress','revision'=>2],JSON_THROW_ON_ERROR);
 $db->prepare("UPDATE office_project_plan_events SET after_json=? WHERE activity_id=2")->execute([$currentEvidence]);
 $lateProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
-if(($lateProjection[0]['progress_summary']['color']??null)!=='purple')
-  throw new RuntimeException('Expired activity end date must retain BREBO purple');
+if(($lateProjection[0]['progress_summary']['color']??null)!=='red')
+  throw new RuntimeException('Six days overdue must be BREBO red');
 // The same existing execution writer must change the very next portfolio read.
 if($writer->recordProgress(4,2,2,1,true,50,'Fictieve voortgangsproef')!==3)
   throw new RuntimeException('Live progress revision not recorded');
 $updatedProjection=\Brebo\Office\Project\OfficeProjectPlanReader::enrich($db,[['id'=>4]]);
 $updated=$updatedProjection[0]['progress_summary']??[];
 if(($updated['available']??false)!==true||($updated['fresh']??false)!==true
-  ||abs((float)($updated['actual_percent']??0)-66.7)>0.01||($updated['color']??null)!=='purple')
+  ||abs((float)($updated['actual_percent']??0)-66.7)>0.01||($updated['color']??null)!=='red')
   throw new RuntimeException('Execution writer not reflected in current portfolio progress');
 echo "PROJECT_PORTFOLIO_WBS_AND_LABOR_SOURCE_PASS\\n";
 
