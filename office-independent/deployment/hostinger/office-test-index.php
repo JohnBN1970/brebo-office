@@ -155,6 +155,7 @@ $routes = [
   '/office-test/finance/nieuw' => 'office-finance-new.php',
   '/office-test/finance/concept' => 'office-finance-draft.php',
   '/office-test/inzet/dienst/nieuw' => 'office-inzet-shift-create.php',
+  '/office-test/inzet/uren/nieuw' => 'office-inzet-manual-hours-create.php',
   '/office-test/inzet/overwerk' => 'office-inzet-overtime.php',
   '/office-test/inzet/importcontrole' => 'office-inzet-import-review.php',
   '/office-test/instellingen/integraties/ftd' => 'office-ftd-project-import.php',
