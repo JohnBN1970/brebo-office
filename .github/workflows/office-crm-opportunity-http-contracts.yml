@@ -14,6 +14,8 @@ on:
       - 'scripts/deployment/office_test_deal_customer_intake_migration.php'
       - 'office-independent/tests/OfficeDealCustomerIntakeMySqlTest.php'
       - 'office-independent/tests/OfficeDealCustomerIntakeHttpContractTest.php'
+      - 'office-independent/tests/OfficeDealCustomerIntakeVpsMigrationContractTest.php'
+      - 'office-independent/deployment/vps/deal-customer-intake-migrate.php'
       - 'office-independent/public/office-deal-customer-intake-api.php'
       - 'office-independent/public/index.php'
       - 'office-independent/src/Process/OfficeLeadQualification.php'
@@ -69,5 +71,7 @@ jobs:
           php office-independent/tests/test_process_form_fr201_crm_integration.php
           php office-independent/tests/test_process_form_fr201_partial_revision.php
           php office-independent/tests/OfficeDealCustomerIntakeHttpContractTest.php
+          php -l office-independent/deployment/vps/deal-customer-intake-migrate.php
+          php office-independent/tests/OfficeDealCustomerIntakeVpsMigrationContractTest.php
           php office-independent/tests/OfficeCrmDealIntakeMySqlTest.php
           php office-independent/tests/OfficeCrmDealIntakeVpsMigrationContractTest.php
