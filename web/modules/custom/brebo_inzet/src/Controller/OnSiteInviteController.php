@@ -40,9 +40,9 @@ final class OnSiteInviteController extends ControllerBase {
         '#markup' => '<p>' . $this->t('OnSite-uitnodiging kan niet worden gemaakt: gebruik een Nederlands mobiel nummer als 06xxxxxxxx of +316xxxxxxxx.') . '</p>',
       ];
     }
-    $message = (string) $this->t('BREBO OnSite: open deze persoonlijke link op je iPhone om OnSite eenmalig aan Office te koppelen:');
+    $message = (string) $this->t('OnSite: open deze persoonlijke link op je iPhone om OnSite eenmalig aan Office te koppelen:');
     $message .= ' ' . $invitation['install_url'];
-    $message .= "\n\n" . (string) $this->t('BREBO OnSite is bedoeld voor automatisch in- en uitklokken bij toegewezen projectzones. Deze functie is nog niet vrijgegeven. Je krijgt bij ingebruikname uitleg over de benodigde locatietoestemming en privacyinstellingen.');
+    $message .= "\n\n" . (string) $this->t('OnSite is bedoeld voor automatisch in- en uitklokken bij toegewezen projectzones. Deze functie is nog niet vrijgegeven. Je krijgt bij ingebruikname uitleg over de benodigde locatietoestemming en privacyinstellingen.');
     $whatsAppUrl = 'https://wa.me/' . $digits . '?text=' . rawurlencode((string) $message);
 
     return [

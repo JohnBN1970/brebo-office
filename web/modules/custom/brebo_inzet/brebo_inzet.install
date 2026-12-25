@@ -235,13 +235,13 @@ function _brebo_inzet_ensure_onsite_user_fields(): void {
       'label' => 'Mobiel nummer',
       'type' => 'string',
       'storage' => ['max_length' => 32],
-      'description' => 'Mobiel nummer voor eenmalige BREBO OnSite-verificatie.',
+      'description' => 'Mobiel nummer voor eenmalige OnSite-verificatie.',
     ],
     'field_brebo_onsite_language' => [
       'label' => 'OnSite taal',
       'type' => 'string',
       'storage' => ['max_length' => 35],
-      'description' => 'BCP-47 taalcode die BREBO OnSite na koppeling gebruikt, bijvoorbeeld nl, en, ro, pl of uk.',
+      'description' => 'BCP-47 taalcode die OnSite na koppeling gebruikt, bijvoorbeeld nl, en, ro, pl of uk.',
     ],
   ];
 
@@ -288,7 +288,7 @@ function _brebo_inzet_ensure_onsite_presence_schema(): void {
     NodeType::create([
       'type' => $bundle,
       'name' => 'OnSite aanwezigheidsevent',
-      'description' => 'Ruwe IN/UIT-waarneming vanuit BREBO OnSite. Dit is bewijs van aanwezigheid en geen geboekte werktijd.',
+      'description' => 'Ruwe IN/UIT-waarneming vanuit OnSite. Dit is bewijs van aanwezigheid en geen geboekte werktijd.',
       'new_revision' => FALSE,
       'preview_mode' => 0,
       'display_submitted' => FALSE,

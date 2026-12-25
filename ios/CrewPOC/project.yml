@@ -19,7 +19,7 @@ targets:
     info:
       path: Resources/Info.plist
       properties:
-        CFBundleDisplayName: "BREBO OnSite"
+        CFBundleDisplayName: "OnSite"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleIconName: AppIcon
@@ -31,8 +31,8 @@ targets:
               - brebo-onsite
         NSCameraUsageDescription: "OnSite gebruikt de camera alleen voor een projectfoto die je zelf wilt doorgeven."
         NSMicrophoneUsageDescription: "OnSite gebruikt de microfoon alleen wanneer je zelf een spraakbericht opneemt."
-        NSLocationWhenInUseUsageDescription: "BREBO OnSite gebruikt je locatie om aanwezigheid op het toegewezen project te herkennen."
-        NSLocationAlwaysAndWhenInUseUsageDescription: "BREBO OnSite gebruikt geofencing om binnenkomst en vertrek bij toegewezen projecten aantoonbaar te registreren. Er wordt geen routehistorie opgeslagen."
+        NSLocationWhenInUseUsageDescription: "OnSite gebruikt je locatie om aanwezigheid op het toegewezen project te herkennen."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "OnSite gebruikt geofencing om binnenkomst en vertrek bij toegewezen projecten aantoonbaar te registreren. Er wordt geen routehistorie opgeslagen."
         BGTaskSchedulerPermittedIdentifiers:
           - nl.brebo.onsite.refresh
         UIBackgroundModes:

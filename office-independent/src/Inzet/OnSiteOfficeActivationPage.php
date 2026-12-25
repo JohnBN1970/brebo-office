@@ -30,7 +30,7 @@ JS;
   }
 
   public static function landing(): string {
-    return self::document('<h1>BREBO OnSite</h1><p>Office-test</p>'
+    return self::document('<h1>OnSite</h1><p>Office-test</p>'
       . '<p id="activation-status">Open deze persoonlijke link op je telefoon. JavaScript is nodig om de app te openen.</p>'
       . '<p><a id="open-onsite" hidden>Open OnSite</a></p>'
       . self::installButtons()
@@ -50,7 +50,7 @@ JS;
     }
     // A URL fragment stays out of the landing request, server logs and previews.
     $link = 'https://' . $publicHost . '/office-test/inzet/onsite/activatie-uitgeven#activation=' . $token;
-    $text = 'BREBO OnSite: open deze persoonlijke link op je iPhone of Android-toestel met de BREBO OnSite-testapp: '
+    $text = 'OnSite: open deze persoonlijke link op je iPhone of Android-toestel met de OnSite-testapp: '
       . $link . "\nEenmalig te gebruiken; geldig tot " . $invitation['expires_at'] . ' UTC.';
     $whatsapp = 'https://wa.me/?text=' . rawurlencode($text);
     $h = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -58,14 +58,14 @@ JS;
       . '<p><a href="' . $h($whatsapp) . '" target="_blank" rel="noopener noreferrer">Deel via WhatsApp</a></p>'
       . '<p><a href="' . $h($link) . '" rel="noreferrer">Open de activatielink op je telefoon</a></p>'
       . '<p>Geldig tot (UTC): ' . $h($invitation['expires_at']) . '</p>'
-      . '<p>Alleen voor de BREBO OnSite-testversie. Opnieuw uitgeven maakt een eerdere ongebruikte link ongeldig.</p>');
+      . '<p>Alleen voor de OnSite-testversie. Opnieuw uitgeven maakt een eerdere ongebruikte link ongeldig.</p>');
   }
 
   private static function installButtons(): string {
     $links = [
       ['OFFICE_ONSITE_IOS_INSTALL_URL', 'iPhone / iOS', 'App installeren voor iPhone'],
     ];
-    $html = '<div class="install-options" aria-label="BREBO OnSite installeren">';
+    $html = '<div class="install-options" aria-label="OnSite installeren">';
     foreach ($links as [$key, $platform, $label]) {
       $url = getenv($key);
       if (!is_string($url) || !preg_match('~^https://[^\\s<>"]+$~iD', $url)) {

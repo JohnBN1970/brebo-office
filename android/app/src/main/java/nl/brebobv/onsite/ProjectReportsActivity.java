@@ -36,7 +36,7 @@ public final class ProjectReportsActivity extends Activity {
     private EditText original;
     private String detectedLanguage="";
     private TextView status,dateLabel;
-    private Button send,retry,discard,cameraButton,galleryButton,pdfButton;
+    private Button send,retry,discard,cameraButton,galleryButton;
     private LocalDate neededOn=LocalDate.now();
     private String token,packageProject,packageNode,packageTitle;
     private int packageRevision;
@@ -100,13 +100,14 @@ public final class ProjectReportsActivity extends Activity {
                 label(composer,names.get(index),18);
             }
         }
-        original=field(composer,"Schrijf of dicteer een bericht",8000,false);
+        original=field(composer,"Controleer spraaktekst",8000,false);
+        original.setVisibility(View.GONE);
         button(composer,"Inspreken / spraakbericht",this::openSpeech);
         label(composer,"Bijlagen",19);photoRows=column(composer);
         cameraButton=button(composer,"Foto maken",this::takePhoto);
         galleryButton=button(composer,"Foto kiezen uit galerij",()->chooseFile(false));
-        pdfButton=button(composer,"PDF toevoegen",()->chooseFile(true));
-        label(composer,"Maximaal 2 bijlagen samen, één PDF tot 3 MB, spraak tot 30 seconden. Melding inclusief bijlagen maximaal 4,3 MB. Office verwijdert technische fotometadata.",13);
+
+        label(composer,"Maximaal twee bijlagen. Spreek maximaal 30 seconden in.",13);
         send=button(composer,"Verzend naar CompanyControl",this::submit);
         label(root,"Mijn meldingen",20);receipts=column(root);
         button(root,"Ontvangsten vernieuwen",this::loadReceipts);
@@ -181,7 +182,7 @@ public final class ProjectReportsActivity extends Activity {
                     runOnUiThread(()->{
                         if(!sameDevice())return;
                         busy=false;send.setEnabled(true);
-                        original.setText("");detectedLanguage="";
+                        original.setText("");original.setVisibility(View.GONE);detectedLanguage="";
                         photos.clear();document=null;voiceAttachment=null;showPhotos();refreshPending();flush(true);
                     });
                 }catch(Exception e){runOnUiThread(()->{if(sameDevice()){busy=false;send.setEnabled(true);updateAttachmentControls();status.setText("Melding kon niet veilig worden opgeslagen.");refreshPending();}});}
@@ -239,6 +240,7 @@ public final class ProjectReportsActivity extends Activity {
         voiceCapture=new VoiceCaptureDialog(this,project,(source,detected)->{
             if(!sameDevice()||busy||!project.equals(selectedProject()))return;
             boolean empty=original.getText().toString().trim().isEmpty();
+            original.setVisibility(View.VISIBLE);
             original.setText(empty?source:original.getText().toString()+"\n"+source);
             detectedLanguage=empty&&detected!=null?detected:"";
         },(attachmentCount()<2||voiceAttachment!=null)?audio->{
@@ -403,7 +405,7 @@ public final class ProjectReportsActivity extends Activity {
     private void updateAttachmentControls(){
         boolean available=!busy&&attachmentCount()<2;
         cameraButton.setEnabled(available);galleryButton.setEnabled(available);
-        pdfButton.setEnabled(available&&document==null);
+
     }
     private void deleteCamera(){
         if(cameraUri!=null){revokeUriPermission(cameraUri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);cameraUri=null;}
