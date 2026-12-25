@@ -1444,7 +1444,7 @@ if ($tab==='offertes') {
                                 echo '<label><input type="checkbox" name="confirm_reviewed_text" value="yes" required> Ik heb de tekst op inhoud, scope en juistheid gecontroleerd.</label><button name="action" value="review_quotation_ai" type="submit">Beoordeelde tekst opslaan als nieuwe versie</button><button name="action" value="discard_quotation_ai" type="submit" formnovalidate>Voorstel verwerpen</button></form>';
                             }
                             echo '<details class="quotation-studio-ai"><summary>AI-offertespecialist · voorstel schrijven</summary><p>Maakt een projectspecifieke inleiding en werkbeschrijving; technische uitgangspunten alleen als de bron die bevat. Planning, uitsluitingen en voorwaarden worden niet ingevuld zonder bevestigde gegevens.</p><p>Controleer de bronregels op vertrouwelijke informatie. Alleen deze regels en de technische identificatie worden via de bestaande AI-koppeling verwerkt, geen aparte klant-, prijs-, marge- of voorwaardenvelden.</p><form class="office-dossier-form" method="post">'.$aiFields.'<ul>';
-                            foreach ($source['lines'] as $entry) echo '<li>'.$h($entry['quantity']).' × '.$h($entry['description']).'</li>';
+                            foreach ($source['lines'] as $entry) echo '<li>'.$h(\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::displayQuantity($entry['quantity'])).' × '.$h($entry['description']).'</li>';
                             echo '</ul><label><input type="checkbox" name="confirm_ai_context" value="yes" required> Ik heb deze gegevens gecontroleerd en geef toestemming voor deze AI-verwerking.</label><button name="action" value="propose_quotation_ai" type="submit">AI-tekstvoorstel maken</button></form></details>';
                         } catch (Throwable $e) {
                             echo '<p>AI-tekstvoorstel niet beschikbaar voor deze versie of bevoegdheid. Handmatig bewerken blijft mogelijk.</p>';
@@ -1475,7 +1475,7 @@ if ($tab==='offertes') {
                                 if (!is_array($line)) continue;
                                 $type=(string)($line['rule_type']??'normal');
                                 $prefix=match($type){'option'=>'Optie (niet inbegrepen): ','note'=>'Toelichting: ','allowance'=>'Stelpost: ','distributed'=>'Verdisconteerd: ','adjustable'=>'Verrekenbaar: ',default=>''};
-                                echo '<li>'.$h($prefix.($type==='note'?'':(string)($line['quantity']??'').' × ').(string)($line['description']??'')).'</li>';
+                                echo '<li>'.$h($prefix.($type==='note'?'':\Brebo\Office\Quotation\OfficeCalculationQuotationDraft::displayQuantity((string)($line['quantity']??'')).' × ').(string)($line['description']??'')).'</li>';
                             }
                             echo '</ul>';
                         }
