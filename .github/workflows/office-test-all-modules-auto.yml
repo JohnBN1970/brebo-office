@@ -1128,3 +1128,44 @@ jobs:
             --var "ROUNDTRIP_ACCEPTANCE_FROM:$from" --var "ROUNDTRIP_ACCEPTANCE_UNTIL:$until" \
             --var ROUNDTRIP_ACCEPTANCE_ENABLED:enabled --var MONEYBIRD_DOCUMENT_INTAKE_ENABLED:enabled \
             --var MONEYBIRD_DOCUMENT_RECOGNITION_ENABLED:enabled --var MONEYBIRD_DOCUMENT_RESULT_ENABLED:enabled
+
+  finance_single_source_session:
+    name: Process CC-2752-01 in Office-test Finance
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop' && inputs.configure_cc_2752_01 == true
+    needs: moneybird_roundtrip_publication
+    runs-on: ubuntu-latest
+    environment: office-test-vps
+    timeout-minutes: 10
+    steps:
+      - name: Run isolated preflight and process the permitted source
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_OFFICE_TEST_HOST }}
+          VPS_PORT: ${{ secrets.VPS_OFFICE_TEST_PORT }}
+          VPS_USER: ${{ secrets.VPS_OFFICE_TEST_USER }}
+          VPS_KEY: ${{ secrets.VPS_OFFICE_TEST_SSH_KEY }}
+          VPS_HOST_KEY: ${{ secrets.VPS_OFFICE_TEST_HOST_KEY }}
+          MB_ADMIN: ${{ secrets.MONEYBIRD_ACCEPTANCE_ADMINISTRATION_ID }}
+          CC_SECRET: ${{ secrets.BREBO_ACCOUNTING_ACCEPTANCE_SHARED_SECRET }}
+        run: |
+          set -euo pipefail
+          [[ "$VPS_USER" == brebo-deploy && "$VPS_PORT" =~ ^[0-9]+$ ]]
+          umask 077
+          sshdir=$(mktemp -d)
+          trap 'rm -rf "$sshdir"' EXIT
+          printf '%s\n' "$VPS_KEY" > "$sshdir/key"
+          printf '%s\n' "$VPS_HOST_KEY" > "$sshdir/known_hosts"
+          run_source() {
+            MODE="$1" python3 -c 'import json,os; print(json.dumps({k:os.environ[v] for k,v in [("mode","MODE"),("administration","MB_ADMIN"),("secret","CC_SECRET")]}))' |
+              ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$sshdir/known_hosts" -o ConnectTimeout=15 -i "$sshdir/key" -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" \
+                'socat -t 180 STDIO UNIX-CONNECT:/run/brebo-office-test-moneybird-source.sock'
+          }
+          result=$(run_source --check)
+          grep -qx FINANCE_WORKER_PREFLIGHT=PASS <<< "$result"
+          grep -qx FINANCE_AUTO_MAIL=PREFLIGHT_PASS <<< "$result"
+          grep -qx FINANCE_MONEYBIRD=PREFLIGHT_PASS <<< "$result"
+          result=$(run_source --moneybird-source)
+          for counter in FAILED DENIED RECONCILIATION; do
+            grep -qx "FINANCE_MONEYBIRD_${counter}=0" <<< "$result"
+          done
+          grep -E '^FINANCE_(AUTO_MAIL|MONEYBIRD)_[A-Z_]+=[0-9]+$' <<< "$result"
