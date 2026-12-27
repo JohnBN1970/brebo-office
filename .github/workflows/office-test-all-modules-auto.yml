@@ -415,7 +415,7 @@ jobs:
           OFFICE_CALC_CI_DSN: mysql:host=127.0.0.1;port=3306;dbname=calc_workbench_ci;charset=utf8mb4
           OFFICE_CALC_CI_DB_USER: root
           OFFICE_CALC_CI_DB_PASSWORD: report_ci_root
-        run: php scripts/ci/test_calc_workbench_http.php
+        run: bash scripts/ci/run_calc_http_regression.sh
       - name: Verify Calc commercial quotation, fixed price and PDF in MariaDB
         env:
           OFFICE_CALC_COMMERCIAL_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=commercial_chain_ci;charset=utf8mb4
