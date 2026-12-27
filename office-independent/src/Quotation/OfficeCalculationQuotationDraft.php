@@ -302,6 +302,10 @@ final class OfficeCalculationQuotationDraft
                     '/(?:^|(?<=[.!?]))\s*Dit concept is bedoeld voor menselijke beoordeling\.(?=\s|$)/iu',
                     '', $value
                 ));
+                if ($field==='technical' && $value==='') {
+                    unset($raw[$field]);
+                    continue;
+                }
                 if ($value==='' || preg_match('/\bmenselijke\s+beoordeling\b/iu',$value))
                     throw new DomainException('Interne beoordelingsmelding in klanttekst.');
                 $raw[$field]=$value;
