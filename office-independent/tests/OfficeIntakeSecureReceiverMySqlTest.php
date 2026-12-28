@@ -195,3 +195,70 @@ foreach ([
  }
 }
 echo "OfficeIntakeSecureReceiverMySqlTest OK (website + Kozijn Klaar HMAC, replay, 30 designs >8 KiB)\n";
+
+ // Signed image transport and private document registration using a disposable DB.
+foreach ([
+ '/Documents/OfficePrivateFileStorage.php',
+ '/Documents/OfficeDocumentRegistry.php',
+ '/Intake/OfficeKozijnKlaarPhotoRegistry.php',
+ '/Intake/OfficeKozijnKlaarPhotoReceiver.php',
+] as $file) require_once $root . $file;
+foreach (\Brebo\Office\Documents\OfficeDocumentRegistry::schema() as $sql) $db->exec($sql);
+$db->exec(\Brebo\Office\Intake\OfficeKozijnKlaarPhotoRegistry::schema());
+$photoDir = sys_get_temp_dir() . '/office-photo-ci-' . bin2hex(random_bytes(12));
+if (!mkdir($photoDir, 0700)) throw new RuntimeException('fixture_storage_failed');
+try {
+ $photoDetails = $kk;
+ $photoDetails['benefit']['answers']['photos'] = 'yes';
+ $photoIntake = json_encode([
+   'source'=>'kozijnklaar', 'request_id'=>'KK-PHOTO-CI-001',
+   'disciplines'=>['levering_montage'], 'kozijnklaar_details'=>$photoDetails,
+ ], JSON_THROW_ON_ERROR);
+ $n = hash('sha256', 'photo-intake');
+ $photoParent = $receiver->receive('kozijnklaar', $photoIntake, $timestamp, $kkSign($photoIntake,$n),$n,$now);
+ $storage = new \Brebo\Office\Documents\OfficePrivateFileStorage($photoDir);
+ $photoKey = str_repeat('p',48);
+ $photoReceiver = new \Brebo\Office\Intake\OfficeKozijnKlaarPhotoReceiver(
+   new OfficeIntakeSourceAuthenticator(['kozijnklaar-photo'=>$photoKey]),
+   new OfficeIntakeReplayGuard($db),
+   new \Brebo\Office\Intake\OfficeKozijnKlaarPhotoRegistry($db,$storage,
+     new \Brebo\Office\Documents\OfficeDocumentRegistry($db))
+ );
+ $png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=';
+ $envelope = static fn(string $id,string $image):string => json_encode([
+   'version'=>'kozijnklaar-photo-v1','request_id'=>$id,'image_base64'=>$image,
+ ], JSON_THROW_ON_ERROR);
+ $photoBody = $envelope('KK-PHOTO-CI-001',$png);
+ $send = static function(string $raw,string $label) use ($photoReceiver,$photoKey,$timestamp,$now):array {
+   $nonce = hash('sha256',$label);
+   $sig = 'sha256='.hash_hmac('sha256',"kozijnklaar-photo\n".$timestamp."\n".$nonce."\n".$raw,$photoKey);
+   return $photoReceiver->receive($raw,$timestamp,$sig,$nonce,$now);
+ };
+ $photo = $send($photoBody,'photo-1');
+ if ($photo['document_id'] < 1 || $send($photoBody,'photo-retry') !== $photo) {
+   throw new RuntimeException('photo_retry_failed');
+ }
+ $expectRejected(static fn()=>$send($photoBody,'photo-1'),'photo_replay_accepted');
+ $expectRejected(static fn()=>$send($envelope('KK-NOT-FOUND',$png),'photo-no-parent'),'photo_without_intake_accepted');
+ $expectRejected(static fn()=>$send($envelope('KK-PHOTO-CI-001',base64_encode('not an image')),'photo-fake'),'fake_photo_accepted');
+ $noDetails = $kk;
+ $noDetails['benefit']['answers']['photos']='no';
+ $noBody = json_encode(['source'=>'kozijnklaar','request_id'=>'KK-PHOTO-NO','disciplines'=>['levering_montage'],'kozijnklaar_details'=>$noDetails],JSON_THROW_ON_ERROR);
+ $n=hash('sha256','no-photo-intake');
+ $receiver->receive('kozijnklaar',$noBody,$timestamp,$kkSign($noBody,$n),$n,$now);
+ $expectRejected(static fn()=>$send($envelope('KK-PHOTO-NO',$png),'photo-no-answer'),'photo_without_yes_accepted');
+ $q=$db->prepare('SELECT p.request_id,p.sha256,o.storage_key FROM office_intake_kozijnklaar_photos p JOIN office_documents d ON d.id=p.document_id JOIN office_document_originals o ON o.id=d.original_id WHERE p.document_id=?');
+ $q->execute([$photo['document_id']]);
+ $row=$q->fetch(PDO::FETCH_ASSOC);
+ if (!$row || (int)$row['request_id']!==$photoParent['request_id']
+   || $row['sha256']!==hash('sha256',base64_decode($png,true))
+   || file_get_contents($storage->authorizedPath($row['storage_key']))!==base64_decode($png,true)
+   || (int)$db->query('SELECT COUNT(*) FROM office_intake_kozijnklaar_photos')->fetchColumn()!==1) {
+   throw new RuntimeException('photo_readback_failed');
+ }
+ echo "Kozijn Klaar signed photo integration OK\n";
+} finally {
+ $it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($photoDir,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+ foreach($it as $entry) { if($entry->isDir()) rmdir($entry->getPathname()); else unlink($entry->getPathname()); }
+ rmdir($photoDir);
+}
