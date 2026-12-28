@@ -67,6 +67,31 @@ Historische remote onderhoudsworkflows krijgen geen automatische ontwikkeltrigge
 - De huidige migratie- en acceptatieroute bevat het startdossier als eerste scenario. Voeg nieuwe modulemigraties en functionele scenario's aan deze centrale route toe, niet via losse deployments.
 
 
+
+
+### Persoonlijke Deal-klantintake: bevoegde VPS-schema-installatie
+
+De klantintakebron (#2481) en deze installer moeten beide regulier gemerged en actief zijn; controleer de exacte release-SHA en het gereviewde scriptblob. Installeer uitsluitend op Office-test. De bestaande Deal-intake, categorieën, CRM-relaties en nonce-tabel moeten al aanwezig zijn. `--plan` en `--verify` zijn read-only. `--apply` vergt expliciete bevestiging, controleert het bestaande schema en de migratieledger, maakt vóór nieuwe DDL een private databasebackup en installeert één additieve tabel. Bij drift of een ongeregistreerde tabel stopt de installer; geen automatische reparatie. De installer verandert geen FPM-flags, mailinstellingen of externe toegang.
+
+```bash
+set -euo pipefail
+SHA="$(basename "$(readlink -f /srv/brebo/office-test/current)")"
+[[ "$SHA" =~ ^[a-f0-9]{40}$ ]]
+test "$(cat /srv/brebo/office-test/current/.office-source-sha)" = "$SHA"
+REPO=/srv/brebo/office-test/shared/source-cache/repo
+STAGING="$(mktemp -d)"
+trap 'rm -rf -- "$STAGING"' EXIT
+git -C "$REPO" show "$SHA:office-independent/deployment/vps/deal-customer-intake-migrate.php" > "$STAGING/installer.php"
+test "$(git hash-object "$STAGING/installer.php")" = "aa001c72097abe1629b745c607d8460d25dfc724"
+sudo install -o root -g root -m 0700 "$STAGING/installer.php" /usr/local/sbin/office-test-deal-customer-intake-migrate.php
+sudo php /usr/local/sbin/office-test-deal-customer-intake-migrate.php --plan "$SHA"
+# Pas na beoordeling van de planuitvoer:
+# sudo php /usr/local/sbin/office-test-deal-customer-intake-migrate.php --apply "$SHA" CONFIRM-OFFICE-TEST-DEAL-CUSTOMER-INTAKE
+# sudo php /usr/local/sbin/office-test-deal-customer-intake-migrate.php --verify "$SHA"
+```
+
+Na geslaagde schema-verificatie blijft de functionaliteit uit. Verifieer afzonderlijk de actuele FPM-/VPS-configuratie, het dedicated geheim, exact dev-platform-adres, testontvanger, testmailtransport en de test-only deploymentgrens. De actuele Platform-workflow `website-deploy.yml` publiceert bij iedere develop-push rechtstreeks naar brebobv.nl, in tegenstelling tot het eerder vastgelegde dev-platform-model. Platform #251 mag daarom niet via develop worden gemerged zolang deze releasegrens niet aantoonbaar is opgelost of productie expliciet is vrijgegeven. Geen echte mails of productietoegang bij de schema-installatie. Private uploads en praktijkacceptatie blijven aparte stappen.
+
 ### Office-test PDF-archief voor verkoopfacturen
 
 De centrale VPS-uitrol installeert broncode. Een bevoegde VPS-beheerder kan de afzonderlijke archiefmigratie plannen, toepassen en verifiëren. Gebruik de actieve, geteste release en de gereviewde Git-blobs uit de bestaande broncache. Kopieer de bestanden als beheerder met de aangegeven eigenaar en rechten.
