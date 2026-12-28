@@ -134,7 +134,7 @@ if($view==='finance'){
   echo \Brebo\Office\Finance\OfficeFinanceDashboard::render($suite['finance_data'],static fn(string $path,array $query=[]):string=>'/office-test/'.$path.($query?'?'.http_build_query($query):''));
 }
 if($monitor){
-  echo '<section class="office-dash-monitor" data-wallboard data-boards="'.$e(implode(',',array_keys($boardState['boards']))).'"><h2>Kantooroverzicht</h2><p>Alleen vrijgegeven tellingen van projecten, kwaliteit en risico’s.</p><div class="office-dash-toolbar"><button type="button" data-fullscreen>Volledig scherm</button><button type="button" data-present aria-pressed="false">Presentatiemodus</button><span>Verversing elke minuut</span><a href="?view=wallboard&amp;mode=strategy">Onze doelstellingen · strategische tijdlijn</a></div>';
+  echo '<section class="office-dash-monitor" data-wallboard data-boards="'.$e(implode(',',array_keys($boardState['boards']))).'"><h2>Kantooroverzicht</h2><p>Planning van toegankelijke projecten; alleen vrijgegeven tellingen van kwaliteit en risico’s.</p><div class="office-dash-toolbar"><button type="button" data-fullscreen>Volledig scherm</button><button type="button" data-present aria-pressed="false">Presentatiemodus</button><span>Verversing elke minuut</span><a href="?view=wallboard&amp;mode=strategy">Onze doelstellingen · strategische tijdlijn</a></div>';
 }
 $groups=$view==='projects'
   ? ['Projectoverzicht'=>['projects','critical','waiting'],'Werkbegroting en opdracht'=>['budget','contract']]

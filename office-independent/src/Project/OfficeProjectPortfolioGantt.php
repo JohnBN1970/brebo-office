@@ -404,8 +404,10 @@ final class OfficeProjectPortfolioGantt {
         ? '<input type="checkbox" data-plan-select aria-label="Selecteer '.$e($project['title']).'"> ' : '';
       if ($wallboard) {
         $html .= '<tr class="overall-project-row">'
-          .'<th scope="row" class="overall-project">Project'
-          .'<br><span class="overall-key overall-'.$e($progressColor).'">'.$e($progressLabel).'</span></th>'
+          .'<th scope="row" class="overall-project">'.$e($project['title'])
+          .'<br><span class="overall-key overall-'.$e($progressColor).'">'.$e($progressLabel).'</span>'
+          .($progressColor==='gray'?'<span class="overall-progress-value">'.$e($conceptDates?'Conceptplanning · niet vastgesteld':($historicalDates?'Historische datumreferentie':'Actuele voortgang niet beschikbaar')).'</span>':'')
+          .'</th>'
           .'<td class="overall-dates">'.$e($dateLabel).'</td><td colspan="'.$periodCount.'" class="overall-track">'
           .'<svg class="overall-geometry" viewBox="0 0 '.($periodCount*100).' 32" preserveAspectRatio="none">';
       } else {
@@ -444,7 +446,7 @@ final class OfficeProjectPortfolioGantt {
           }
           $barLabel = $progressText.'; '.$progressLabel;
           if ($wallboard) {
-          $html .= '<g class="overall-bar overall-'. $e($preview!==null && $progressColor==='gray'?'preview':$progressColor).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round($barWidth*100,3).'" height="14"/>';
+          $html .= '<g class="overall-bar overall-'. $e($progressColor).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round($barWidth*100,3).'" height="14"/>';
           } else {
           $html .= '<a class="overall-bar overall-'. $e($preview!==null && $progressColor==='gray'?'preview':$progressColor).'" href="'.$e($detail).'" aria-label="'.$e($project['title'].': '.$dateLabel.'; '.$barLabel).'"><title>'.$e($dateLabel.' · '.$barLabel).'</title><rect x="'.round($left*100,3).'" y="9" width="'.round($barWidth*100,3).'" height="14"/>';
           }
