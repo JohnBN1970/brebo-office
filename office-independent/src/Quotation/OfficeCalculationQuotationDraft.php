@@ -17,6 +17,14 @@ require_once __DIR__.'/../Calculation/OfficeCalcExecutionSnapshot.php';
  */
 final class OfficeCalculationQuotationDraft
 {
+    public static function displayQuantity(string $quantity): string
+    {
+        if (!str_contains($quantity, '.')) {
+            return $quantity;
+        }
+        return str_replace('.', ',', rtrim(rtrim($quantity, '0'), '.'));
+    }
+
     public static function create(PDO $db, int $dealId, int $draftId, int $versionNo, int $actor): int
     {
         if (min($dealId, $draftId, $versionNo, $actor) < 1 || $db->inTransaction()) {
