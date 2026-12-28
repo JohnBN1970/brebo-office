@@ -5,6 +5,9 @@ namespace Brebo\Office\Project;
 use PDO;
 use DateTimeImmutable;
 use DateTimeZone;
+use Brebo\Office\Inzet\OfficeInzetCalendar;
+
+require_once dirname(__DIR__).'/Inzet/OfficeInzetCalendar.php';
 
 /** Read-only projection. Caller supplies project rows already authorized by Office ACL.
  * Canonical WBS activities take precedence per project; never merge duplicate schedules.
@@ -106,8 +109,66 @@ final class OfficeProjectPlanReader {
    * The planned comparison is explicitly a linear calendar reference, not a
    * resource-loaded baseline. Missing/stale evidence never becomes green.
    */
+  public static function workingDaysBetween(
+    DateTimeImmutable $from,
+    DateTimeImmutable $to
+  ): float {
+    $zone = new DateTimeZone('Europe/Brussels');
+    $from = $from->setTimezone($zone)->setTime(0,0);
+    $to = $to->setTimezone($zone)->setTime(0,0);
+
+    if ($to <= $from) return 0.0;
+
+    $codes = OfficeInzetCalendar::closedCodes(
+      (string)getenv('OFFICE_TEST_INZET_CLOSED_HOLIDAYS')
+    );
+
+    $days = 0.0;
+    for ($day = $from->modify('+1 day');
+         $day <= $to;
+         $day = $day->modify('+1 day')) {
+      if (OfficeInzetCalendar::day($day, [], $codes)['closed'] === false) {
+        $days += 1.0;
+      }
+    }
+    return $days;
+  }
+
+  public static function workingDuration(
+    DateTimeImmutable $from,
+    DateTimeImmutable $to
+  ): float {
+    if ($to <= $from) return 0.0;
+
+    $zone = new DateTimeZone('Europe/Brussels');
+    $from = $from->setTimezone($zone);
+    $to = $to->setTimezone($zone);
+
+    $codes = OfficeInzetCalendar::closedCodes(
+      (string)getenv('OFFICE_TEST_INZET_CLOSED_HOLIDAYS')
+    );
+
+    $days = 0.0;
+    for ($day = $from->setTime(0,0);
+         $day < $to;
+         $day = $day->modify('+1 day')) {
+      if (OfficeInzetCalendar::day($day, [], $codes)['closed'] !== false) {
+        continue;
+      }
+
+      $next = $day->modify('+1 day');
+      $start = max($day->getTimestamp(), $from->getTimestamp());
+      $end = min($next->getTimestamp(), $to->getTimestamp());
+
+      $days += max(0, $end - $start)
+        / ($next->getTimestamp() - $day->getTimestamp());
+    }
+
+    return $days;
+  }
+
   public static function delayColor(float $days): string {
-    if ($days >= 14.0) return 'purple';
+    if ($days >= 10.0) return 'purple';
     if ($days > 0.0) return 'red';
     if ($days < 0.0) return 'darkgreen';
     return 'green';
@@ -124,7 +185,7 @@ final class OfficeProjectPlanReader {
       $scheduledEnd=self::dateTime($item['ends_at']??null);
       if($status!=='done'&&$scheduledEnd!==null&&$now>$scheduledEnd){
         $overdue=true;
-        $overdueDays=max($overdueDays,(float)$scheduledEnd->setTime(0,0)->diff($now->setTime(0,0))->days);
+        $overdueDays=max($overdueDays,self::workingDaysBetween($scheduledEnd,$now));
       }
     }
     foreach($items as $item) {
@@ -150,7 +211,7 @@ final class OfficeProjectPlanReader {
       if($latest===null||$observed>$latest)$latest=$observed;
       if($status==='done'&&$observed>$end){
         $overdue=true;
-        $overdueDays=max($overdueDays,(float)$end->setTime(0,0)->diff($observed->setTime(0,0))->days);
+        $overdueDays=max($overdueDays,self::workingDaysBetween($end,$observed));
       }
       $comparison=$status==='done'?$observed:$now;
       $expected=max(0.0,min(100.0,100.0*($comparison->getTimestamp()-$start->getTimestamp())/($end->getTimestamp()-$start->getTimestamp())));
@@ -158,7 +219,7 @@ final class OfficeProjectPlanReader {
       $weightTotal+=$weight;
       $actualTotal+=$evidence['progress_percent']*$weight;
       $plannedTotal+=$expected*$weight;
-      $durationDays=($end->getTimestamp()-$start->getTimestamp())/86400;
+      $durationDays=self::workingDuration($start,$end);
       $delayTotal+=(($expected-$evidence['progress_percent'])/100)*$durationDays*$weight;
     }
     if($weightTotal<=0)return ['available'=>false,'color'=>'gray','reason'=>'Geen gewogen werkpakketinspanning'];
