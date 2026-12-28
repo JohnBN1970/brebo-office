@@ -218,7 +218,7 @@ public final class MainActivity extends Activity {
         }
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(name(p)).setMessage(details.toString()).setNegativeButton("Terug",null);
         if(Api.isCurrentOfficeTest()&&id.matches("[1-9][0-9]{0,18}")){
-            dialog.setPositiveButton("Melding", (d,w)->openReport(id,false));
+            dialog.setPositiveButton("Foto maken", (d,w)->openReport(id,false,true));
             dialog.setNeutralButton("Inspreken",(d,w)->openReport(id,true));
         }
         dialog.show();
@@ -266,15 +266,11 @@ public final class MainActivity extends Activity {
         if(Api.isCurrentOfficeTest()){
             button("Ontvangen berichten",()->startActivity(new Intent(this,WorkPackagesActivity.class).putExtra("office_mailbox",true)));
             button("Mijn werkpakketten",()->startActivity(new Intent(this,WorkPackagesActivity.class)));
-            if(recognized.size()==1){
-                JSONObject project=recognized.get(0);
-                String id=project.optString("id");
+            if(assigned.length()>0){
                 LinearLayout actions=new LinearLayout(this);
                 root.addView(actions);
-                captureButton(actions,android.R.drawable.ic_btn_speak_now,"Werk inspreken",()->openReport(id,true));
-                captureButton(actions,android.R.drawable.ic_menu_camera,"Foto maken",()->openReport(id,false,true));
-            }else if(assigned.length()>0){
-                button("Project kiezen en melden",()->openReport(null,false));
+                captureButton(actions,android.R.drawable.ic_btn_speak_now,"Werk inspreken",()->captureProject(assigned,recognized,true));
+                captureButton(actions,android.R.drawable.ic_menu_camera,"Foto maken",()->captureProject(assigned,recognized,false));
             }
         }else button("Inspreken (lokale opname)",this::openVoiceCapture);
         text("MIJN PROJECTEN",13,GREEN);projectRows(assigned);
@@ -284,6 +280,20 @@ public final class MainActivity extends Activity {
             if(rows.isEmpty())text("Nog geen bewaarde IN/UIT-registraties.",15,MUTED);
             else{registrationRow(rows.get(0),assigned);button("Bekijk registraties",()->{selectedTab=2;render();});}
         }catch(Exception e){text("Registraties tijdelijk niet leesbaar.",15,MUTED);}
+    }
+    private void captureProject(JSONArray assigned,java.util.List<JSONObject> recognized,boolean voice){
+        if(recognized.size()==1){
+            openReport(recognized.get(0).optString("id"),voice,!voice);
+            return;
+        }
+        java.util.List<JSONObject> choices=new java.util.ArrayList<>();
+        java.util.List<String> names=new java.util.ArrayList<>();
+        for(int i=0;i<assigned.length();i++){
+            JSONObject project=assigned.optJSONObject(i);
+            if(project!=null){ choices.add(project); names.add(name(project)); }
+        }
+        new AlertDialog.Builder(this).setTitle("Kies project").setItems(names.toArray(new String[0]),
+            (dialog,index)->openReport(choices.get(index).optString("id"),voice,!voice)).show();
     }
     private void renderProjects(JSONArray assigned){
         heading("Projecten");text("Toegewezen vanuit Office",15,MUTED);projectRows(assigned);

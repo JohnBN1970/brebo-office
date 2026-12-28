@@ -43,21 +43,21 @@ class ProductionBuildTest(unittest.TestCase):
 
     def test_http_probe_requires_contract_and_non_test_invitation(self):
         denied = (401, json.dumps({"ok": False, "error": "device_not_linked"}).encode())
-        with patch.object(module, "read_response", side_effect=[denied] * 3 + [(200, b"BREBO OnSite")]) as request:
+        with patch.object(module, "read_response", side_effect=[denied] * 3 + [(200, b"<h1>OnSite</h1>")]) as request:
             module.verify_http(module.PRODUCTION_BASE)
             self.assertEqual(request.call_count, 4)
         for result in ((302, b""), (503, b""), (401, b'{"ok":false,"error":"legacy"}')):
             with patch.object(module, "read_response", return_value=result):
                 with self.assertRaises(ValueError):
                     module.verify_http(module.PRODUCTION_BASE)
-        with patch.object(module, "read_response", side_effect=[denied] * 3 + [(200, b"BREBO OnSite Office-test")]):
+        with patch.object(module, "read_response", side_effect=[denied] * 3 + [(200, b"<h1>OnSite</h1> Office-test")]):
             with self.assertRaises(ValueError):
                 module.verify_http(module.PRODUCTION_BASE)
 
     def test_generated_ios_metadata_only_and_reject_test_app(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "Info.plist"
-            original = {"CFBundleDisplayName": "BREBO OnSite",
+            original = {"CFBundleDisplayName": "OnSite",
                         "OnSiteAPIBaseURL": "https://sboffice.brebobv.nl",
                         "CFBundleVersion": "5", "NSLocationAlwaysAndWhenInUseUsageDescription": "unchanged"}
             path.write_bytes(plistlib.dumps(original))

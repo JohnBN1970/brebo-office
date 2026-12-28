@@ -262,7 +262,7 @@ brebo_inzet.onsite_install:
   path: '/onsite/install'
   defaults:
     _controller: '\Drupal\brebo_inzet\Controller\OnSiteInstallController::page'
-    _title: 'BREBO OnSite'
+    _title: 'OnSite'
   requirements:
     _access: 'TRUE'
 

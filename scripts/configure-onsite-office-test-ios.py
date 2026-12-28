@@ -10,7 +10,7 @@ PATH = ROOT / "ios/CrewPOC/Resources/Info.plist"
 def configure(path: Path) -> None:
     with path.open("rb") as handle:
         data = plistlib.load(handle)
-    if data.get("CFBundleDisplayName") not in ("BREBO OnSite", "OnSite Test"):
+    if data.get("CFBundleDisplayName") not in ("OnSite", "OnSite Test"):
         raise ValueError("Unexpected OnSite plist; refusing to alter another app")
     if data.get("OnSiteAPIBaseURL") not in (
         "https://sboffice.brebobv.nl", "https://brebobv.nl/office-test",
@@ -19,7 +19,7 @@ def configure(path: Path) -> None:
         raise ValueError("Unexpected API base URL; refusing to alter build")
     data["OnSiteAPIBaseURL"] = "https://office-test.brebobv.nl/office-test"
     data["OnSiteEnvironment"] = "office-test"
-    data["CFBundleDisplayName"] = "OnSite Test"
+    data["CFBundleDisplayName"] = "OnSite"
     with path.open("wb") as handle:
         plistlib.dump(data, handle)
 

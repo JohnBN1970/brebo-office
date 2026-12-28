@@ -61,7 +61,7 @@ function brebo_inzet_form_user_form_alter(array &$form, \Drupal\Core\Form\FormSt
 
   $form['brebo_onsite'] = [
     '#type' => 'details',
-    '#title' => t('BREBO OnSite'),
+    '#title' => t('OnSite'),
     '#open' => TRUE,
     '#weight' => 90,
   ];

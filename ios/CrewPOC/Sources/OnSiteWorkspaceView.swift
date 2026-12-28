@@ -51,15 +51,17 @@ struct OnSiteWorkspaceView: View {
                 }
                 .padding(.vertical, 8)
             }
-            if OnSiteConfiguration.isOfficeTest, automaticPresence, activeProjects.count == 1, let project = activeProjects.first {
-                Section(project.name) {
+            if OnSiteConfiguration.isOfficeTest && !projects.isEmpty {
+                let recognized = automaticPresence && activeProjects.count == 1 ? activeProjects.first : nil
+                let targets = recognized.map { [$0] } ?? projects
+                Section(recognized?.name ?? "Werk melden") {
                     HStack(spacing: 16) {
-                        NavigationLink { OnSiteReportView(projects: [project], startWithVoice: true) } label: {
+                        NavigationLink { OnSiteReportView(projects: targets, startWithVoice: true) } label: {
                             Image(systemName: "mic.fill").font(.title).frame(maxWidth: .infinity, minHeight: 52)
                         }
                         .accessibilityLabel("Werk inspreken")
-                        .accessibilityIdentifier("onsite.voice-report.today.\(project.id)")
-                        NavigationLink { OnSiteReportView(projects: [project], startWithCamera: true) } label: {
+                        .accessibilityIdentifier("onsite.voice-report.today.\(recognized?.id ?? "select")")
+                        NavigationLink { OnSiteReportView(projects: targets, startWithCamera: true) } label: {
                             Image(systemName: "camera.fill").font(.title).frame(maxWidth: .infinity, minHeight: 52)
                         }
                         .accessibilityLabel("Foto maken")
@@ -119,22 +121,12 @@ struct OnSiteWorkspaceView: View {
                     NavigationLink { OnSiteWorkPackagesView() } label: {
                         Label("Mijn werkpakketten", systemImage: "clipboard")
                     }
-                    NavigationLink { OnSiteReportView(projects: projects) } label: {
-                        Label("Melding, foto of materiaal", systemImage: "camera.badge.ellipsis")
-                    }
                 }
             }
-            Section(OnSiteConfiguration.isOfficeTest ? "Spraakmelding naar CompanyControl" : "Inspreken (lokale opname)") {
-                ForEach(OnSiteConfiguration.isOfficeTest && automaticPresence && activeProjects.count == 1 ? [] : projects) { project in
-                    if OnSiteConfiguration.isOfficeTest {
-                        NavigationLink { OnSiteReportView(projects: [project], startWithVoice: true) } label: {
-                            Label(project.name, systemImage: "mic.circle")
-                        }
-                        .accessibilityIdentifier("onsite.voice-report.today.\(project.id)")
-                    } else {
-                        NavigationLink { OnSiteVoiceCaptureView(projectName: project.name) } label: {
-                            Label(project.name, systemImage: "mic.circle")
-                        }
+            if !OnSiteConfiguration.isOfficeTest {
+                Section("Inspreken (lokale opname)") {
+                    ForEach(projects) { project in
+                        NavigationLink { OnSiteVoiceCaptureView(projectName: project.name) } label: { Text(project.name) }
                     }
                 }
             }
@@ -315,8 +307,8 @@ struct OnSiteProjectDetailView: View {
             }
             if OnSiteConfiguration.isOfficeTest {
                 Section("Doorgeven") {
-                    NavigationLink { OnSiteReportView(projects: [project]) } label: {
-                        Label("Melding, foto of materiaal", systemImage: "paperplane")
+                    NavigationLink { OnSiteReportView(projects: [project], startWithCamera: true) } label: {
+                        Label("Foto maken", systemImage: "camera")
                     }
                     NavigationLink { OnSiteReportView(projects: [project], startWithVoice: true) } label: {
                         Label("Spraakmelding naar CompanyControl", systemImage: "mic")

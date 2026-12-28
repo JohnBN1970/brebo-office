@@ -64,7 +64,7 @@ def verify_http(base):
         if json.loads(body) != {"ok": False, "error": "device_not_linked"}:
             raise ValueError(endpoint + "_contract_mismatch")
     status, body = read_response(base, "/inzet/onsite/activatie-uitgeven")
-    if (status != 200 or len(body) > 65536 or b"BREBO OnSite" not in body
+    if (status != 200 or len(body) > 65536 or b">OnSite<" not in body and b"BREBO OnSite" not in body
             or b"office-test" in body.lower()):
         raise ValueError("production_invitation_not_ready")
     # These are unauthenticated probes only; the operator's separate runtime
@@ -75,7 +75,7 @@ def configure_ios(path, base):
     if base != PRODUCTION_BASE:
         raise ValueError("production_base_not_approved")
     data = plistlib.loads(path.read_bytes())
-    if (data.get("CFBundleDisplayName") != "BREBO OnSite"
+    if (data.get("CFBundleDisplayName") != "OnSite"
             or data.get("OnSiteEnvironment") not in (None, "production")
             or data.get("OnSiteAPIBaseURL") not in ("https://sboffice.brebobv.nl", PRODUCTION_BASE)):
         raise ValueError("unexpected_generated_onsite_plist")

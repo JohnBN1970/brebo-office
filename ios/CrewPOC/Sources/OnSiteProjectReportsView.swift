@@ -339,7 +339,7 @@ struct OnSiteReportView: View {
                     }
                 }
                 Section("Bericht") {
-                    TextField("Schrijf of dicteer een bericht", text: $text, axis: .vertical).lineLimit(4...9)
+                    if !text.isEmpty { TextField("Controleer spraaktekst", text: $text, axis: .vertical) }
                     Button { voice = true } label: { Label("Inspreken / spraakbericht", systemImage: "mic.circle") }
                         .disabled(package == nil && project.isEmpty)
                         .accessibilityIdentifier("onsite.report.voice")
@@ -354,18 +354,6 @@ struct OnSiteReportView: View {
                     if speechDraftReady {
                         Label("Spraaktekst klaar. Controleer en verzend de melding hieronder.", systemImage: "text.bubble")
                             .font(.callout)
-                    }
-                    Text("Je kunt ook de dicteermicrofoon van het iPhone-toetsenbord gebruiken in het berichtveld.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if kind == .materialRequest {
-                    Section("Materiaal aanvragen") {
-                        TextField("Materiaal / productcode", text: $material.material)
-                        TextField("Hoeveelheid", text: $material.quantity).keyboardType(.decimalPad)
-                        TextField("Eenheid", text: $material.unit)
-                        DatePicker("Gewenste leverdatum", selection: $material.neededOn, displayedComponents: .date)
-                        TextField("Afleverlocatie / woning", text: $material.location)
-                        Text("Dit is een aanvraag, geen bestelling.").font(.caption)
                     }
                 }
                 Section("Projectfoto's") {
@@ -388,19 +376,6 @@ struct OnSiteReportView: View {
                     .accessibilityIdentifier("onsite.report.gallery")
                     if selectedPhoto != nil { ProgressView("Foto voorbereiden…") }
                     Text("Maximaal 2 bijlagen samen. Office verwijdert technische fotometadata.").font(.caption)
-                }
-                Section("Documenten") {
-                    if let document {
-                        HStack {
-                            Label(document.filename, systemImage: "doc.fill")
-                            Spacer()
-                            Button(role: .destructive) { self.document = nil } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
-                        }
-                    }
-                    Button { chooseDocument = true } label: { Label("PDF toevoegen", systemImage: "paperclip") }
-                        .disabled(selectedPhoto != nil || document != nil || attachmentCount >= 2)
-                        .accessibilityIdentifier("onsite.report.document")
-                    Text("Eén PDF van maximaal 3 MB. Melding inclusief alle bijlagen maximaal 4,3 MB.").font(.caption)
                 }
                 if let error { Text(error).foregroundStyle(.secondary) }
             }
@@ -432,6 +407,9 @@ struct OnSiteReportView: View {
         .task {
             if project.isEmpty { project = package?.projectId ?? (projects.count == 1 ? projects.first?.id ?? "" : "") }
             delivery.refresh()
+            await loadReceipts()
+        }
+        .task(id: project) {
             if (startWithVoice || startWithCamera) && !initialVoicePresented && !delivery.pending && !delivery.busy
                 && !(package?.projectId ?? project).isEmpty {
                 initialVoicePresented = true
@@ -440,7 +418,6 @@ struct OnSiteReportView: View {
                     else { error = "Camera niet beschikbaar. Kies een foto uit je bibliotheek." }
                 } else { voice = true }
             }
-            await loadReceipts()
         }
         .task(id: selectedPhoto) {
             guard let item = selectedPhoto else { return }
