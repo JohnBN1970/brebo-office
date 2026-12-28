@@ -35,6 +35,11 @@ final class OfficeCl204FormView
         $out .= '</fieldset><fieldset><legend>Vrijgavestatus (alleen bevoegd besluit)</legend>';
         $out .= '<p>V1 t/m V6 wordt door de bevoegde beoordelaar vastgesteld; niet door dit conceptformulier.</p>';
         $out .= '</fieldset></section>';
+        require_once __DIR__.'/OfficeCl204KozijnFormView.php';
+        $kozijn = $draft['kozijnopname'] ?? [];
+        $out .= OfficeCl204KozijnFormView::render(
+            is_array($kozijn) ? $kozijn : []
+        );
         return $out;
     }
 

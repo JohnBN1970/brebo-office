@@ -49,8 +49,67 @@ final class OfficeCl204DraftInput
         $data = $existing;
         $data['controls'] = $controls;
         $data['disciplines'] = $disciplines;
+
+        require_once __DIR__
+            . '/OfficeCl204KozijnSubmission.php';
+
+        require_once __DIR__
+            . '/OfficeCl204KozijnTransport.php';
+
+        $post = OfficeCl204KozijnTransport::decode(
+            $post
+        );
+
+        OfficeCl204KozijnSubmission::validate($post);
+
+        if (array_key_exists('kozijnopname', $post)) {
+            if (array_key_exists('kozijnopname_position_count', $post)) {
+                $count = filter_var(
+                    $post['kozijnopname_position_count'],
+                    FILTER_VALIDATE_INT
+                );
+                $rows = $post['kozijnopname']['kozijnen'] ?? [];
+                if (
+                    ($post['kozijnopname_complete'] ?? '') !== '1'
+                    || $count === false
+                    || !is_array($rows)
+                    || count($rows) !== $count
+                ) {
+                    throw new InvalidArgumentException(
+                        'Onvolledige kozijnopname. Opnieuw opslaan.'
+                    );
+                }
+            } elseif (
+                isset($post['kozijnopname_complete'])
+            ) {
+                throw new InvalidArgumentException(
+                    'Onvolledige kozijnopname'
+                );
+            }
+            require_once __DIR__.'/OfficeCl204KozijnInput.php';
+            if (!is_array($post['kozijnopname'])) {
+                throw new InvalidArgumentException(
+                    'Ongeldige kozijnopname'
+                );
+            }
+            $data['kozijnopname'] =
+                OfficeCl204KozijnInput::parse(
+                    $post['kozijnopname']
+                );
+        }
         $errors = OfficeCl204Projectopname::validateDraft($data);
         if ($errors !== []) throw new InvalidArgumentException('Ongeldige opname: '.implode(', ',array_keys($errors)));
+        require_once __DIR__ . '/OfficeCl204KozijnEvidenceGuard.php';
+        $data = OfficeCl204KozijnEvidenceGuard::protect($existing, $data);
+
+        require_once __DIR__
+            . '/OfficeCl204KozijnSignature.php';
+
+        $data = OfficeCl204KozijnSignature::protect(
+            $existing,
+            $data
+        );
+
         return $data;
     }
 }
