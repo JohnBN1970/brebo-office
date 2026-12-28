@@ -17,8 +17,26 @@ final class Report {
     $q=$this->db->prepare("SELECT id,invoice_date,total FROM office_finance_invoices WHERE status='draft' AND created_by=? ORDER BY id");$q->execute([$this->actor]);$ownDrafts=$q->fetchAll(PDO::FETCH_ASSOC);$basis['own_drafts']=$ownDrafts;
     $hash=Amounts::hash($basis);$pendingPurchases=array_filter($purchase,static fn($r)=>empty($r['invoice_date'])||(substr($r['invoice_date'],0,4)===$year&&$r['invoice_date']<=$today));$pendingHours=array_filter($hours,static function($r)use($year,$today){$d=(new \DateTimeImmutable($r['worked_at'],new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('Europe/Amsterdam'))->format('Y-m-d');return substr($d,0,4)===$year&&$d<=$today;});
     $result=['as_of'=>$today,'source_hash'=>$hash,'revenue_cents'=>0,'direct_cents'=>0,'labor_cents'=>0,'overhead_cents'=>0,'gross_margin_cents'=>null,'operating_result_cents'=>null,'cost_review_ready'=>false,'pending_purchase_count'=>count(array_filter($ownDrafts,static fn($v)=>empty($v['invoice_date'])||(substr($v['invoice_date'],0,4)===$year&&$v['invoice_date']<=$today)))+count(array_filter($pendingPurchases,static fn($v)=>!in_array($v['id'],array_column($ownDrafts,'id')))),'unpriced_hours_count'=>count($pendingHours),'postings'=>$postings,'sales'=>$sales,'purchase_choices'=>$purchase,'hours'=>$hours,'plans'=>$plans,'forecast'=>null,'forecast_reasons'=>[]];
-    foreach($sales as $i)if(($i['invoice_number']??'')!==''&&in_array($i['status'],['sent','reminder_sending','reconciliation_required'],true)&&substr($i['invoice_date'],0,4)===$year&&$i['invoice_date']<=$today)$result['revenue_cents']+=(int)$i['net_cents'];
-    foreach($postings as $p)if($p['status']==='booked'&&substr($p['booking_date'],0,4)===$year&&$p['booking_date']<=$today)foreach($p['lines'] as $line)$result[$line['category'].'_cents']+=(int)$line['net_cents'];
+    // The chart and result share invoice dates, signed booking lines and approved work dates.
+    $months=[];
+    for ($m=1;$m<=(int)substr($today,5,2);++$m) {
+      $months[sprintf('%s-%02d',$year,$m)]=['revenue'=>0,'costs'=>0];
+    }
+    foreach ($sales as $i) {
+      $month=substr($i['invoice_date'],0,7);
+      if (!isset($months[$month]) || $i['invoice_date']>$today || ($i['invoice_number']??'')===''
+          || !in_array($i['status'],['sent','reminder_sending','reconciliation_required'],true)) continue;
+      $result['revenue_cents']+=(int)$i['net_cents'];
+      $months[$month]['revenue']+=(int)$i['net_cents'];
+    }
+    foreach ($postings as $p) {
+      $month=substr($p['booking_date'],0,7);
+      if ($p['status']!=='booked' || !isset($months[$month]) || $p['booking_date']>$today) continue;
+      foreach ($p['lines'] as $line) {
+        $result[$line['category'].'_cents']+=(int)$line['net_cents'];
+        $months[$month]['costs']+=(int)$line['net_cents'];
+      }
+    }
     // Approved labour is valued once in Inzet and read here, never booked a second time.
     $result['valuation_stale']=false;$seenApprovals=[];
     foreach($actualLabour as $cost){
@@ -31,6 +49,7 @@ final class Report {
       $amount=filter_var($cost['amount_cents'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
       if(!is_int($amount)||$amount>PHP_INT_MAX-$result['labor_cents']){$result['valuation_stale']=true;continue;}
       $result['labor_cents']+=$amount;
+      $months[substr($cost['work_date'],0,7)]['costs']+=$amount;
     }
     // Legacy Finance hours postings cannot be validated against the canonical approval chain.
     // Flag them for reconciliation rather than querying the removed reviews table.
@@ -40,6 +59,7 @@ final class Report {
       }
     }
     if($result['valuation_stale'])$result['labor_cents']=null;
+    $result['monthly']=$result['valuation_stale'] ? null : $months;
     $q=$this->db->prepare('SELECT * FROM office_finance_period_reviews WHERE operator_id=? AND through_date=? ORDER BY id DESC LIMIT 1');$q->execute([$this->actor,$today]);$review=$q->fetch(PDO::FETCH_ASSOC);
     $valid=$review&&hash_equals($review['source_hash'],$hash);$result['review']=$review?:null;
     if(!$result['valuation_stale']&&$valid&&(int)$review['costs_complete']===1&&(int)$review['hours_complete']===1&&(int)$review['overhead_complete']===1&&$result['pending_purchase_count']===0&&count($pendingHours)===0){$result['cost_review_ready']=true;$result['gross_margin_cents']=$result['revenue_cents']-$result['direct_cents']-$result['labor_cents'];$result['operating_result_cents']=$result['gross_margin_cents']-$result['overhead_cents'];}

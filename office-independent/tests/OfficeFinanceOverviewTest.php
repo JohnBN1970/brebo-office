@@ -13,9 +13,10 @@ $data['counts']['to_approve'] = 2;
 $data['counts']['ready_to_pay'] = 3;
 $data['amounts_inc_vat']['ready_to_pay'] = '1234.56';
 $html = OfficeFinanceView::render($data, 'dashboard');
-foreach (['Omzet YTD', 'Brutomarge', 'Bedrijfsresultaat YTD', 'Te factureren', 'Vervallen verkoopfacturen', '30 dagen', '60 dagen', '90 dagen', 'Niet beschikbaar', 'Goedgekeurde vrijgave', '1.234,56', 'queue=ready_to_pay', 'Geen bewijs van bankbetaling.'] as $expected) {
+foreach (['Omzet YTD', 'Brutomarge', 'Bedrijfsresultaat YTD', 'Resterende contractwaarde', 'Conceptfacturen', 'Vervallen verkoopfacturen', '30 dagen', '60 dagen', '90 dagen', 'Niet beschikbaar', 'Goedgekeurde vrijgave', '1.234,56', 'queue=ready_to_pay', 'Geen bewijs van bankbetaling.'] as $expected) {
   if (!str_contains($html, $expected)) throw new RuntimeException('Missing overview evidence: '.$expected);
 }
+if (str_contains($html,'<span>Te factureren</span>')) throw new RuntimeException('Contract balance is not immediately invoiceable');
 if (str_contains($html, '<span>Bankpositie</span>')) throw new RuntimeException('Bank KPI without permission');
 foreach ([false, 1, 'true', null] as $grant) {
   $data['bank_read_allowed'] = $grant;
