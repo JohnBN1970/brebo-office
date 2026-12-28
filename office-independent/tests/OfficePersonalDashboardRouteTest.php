@@ -120,7 +120,8 @@ try{
   }
   [$status,$html]=$request('view=wallboard',$token);
   $must(str_contains($html,'data-boards="main,second"'),'Wallboard lost its saved dashboard identifiers');
-  $must(!str_contains($html,'Mijn privé-indeling')&&!str_contains($html,'Fictief dashboardproject'),'Wallboard leaked private dashboard or project names');
+  $must(str_contains($html,'Fictief dashboardproject'),'Authorized project title not visible');
+  $must(!str_contains($html,'Privéproject van een ander')&&!str_contains($html,'Mijn privé-indeling'),'Wallboard leaked private data');
   [$status,$body]=$request('view=wallboard&format=json',$token);
   $payload=json_decode($body,true,512,JSON_THROW_ON_ERROR);
   $must($status===200&&array_column($payload['widgets'],'id')===['projects'],'Monitor exposed private planned-hours widget');

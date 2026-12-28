@@ -294,3 +294,29 @@ foreach (['pb25-v25','PB25-V25'] as $reservedKey) {
 $insert->execute([8,'memo','pb25-v25',null,json_encode($sourceMemo)]);
 checkGantt(Snapshot::read($db,[$sourceProject])===[],'ambiguous active memo fails closed');
 echo "PLANBOARD_V25_SOURCE_VIEW_TEST_OK\n";
+
+// Wallboard regression: authorized titles and real rendering, not only legend entries.
+$wallWindow=OfficeProjectPortfolioGantt::window(['from'=>'2026-12-28','range'=>'4','mode'=>'planning','scope'=>'all'],new DateTimeImmutable('2026-12-30',new DateTimeZone('Europe/Amsterdam')));
+$wallBase=['id'=>901,'title'=>'Wallboard <fictief>','status'=>'active','planned_start'=>'2026-12-28','planned_end'=>'2027-01-15','critical_note'=>'PRIVATE-RISK'];
+foreach (['green','darkgreen','red','purple','gray'] as $expectedColor) {
+  $fixture=$wallBase;
+  [$actual,$planned,$delay]=match($expectedColor) {'green'=>[50.0,50.0,0.0],'darkgreen'=>[70.0,50.0,-3.0],'red'=>[30.0,50.0,3.0],'purple'=>[0.0,80.0,12.0],default=>[0.0,0.0,0.0]};
+  $fixture['progress_summary']=$expectedColor==='gray'
+    ? ['available'=>false,'color'=>'gray','reason'=>'Voortgangsbewijs ontbreekt']
+    : ['available'=>true,'fresh'=>true,'actual_percent'=>$actual,'planned_percent'=>$planned,'delta_percent_points'=>$actual-$planned,'delay_days'=>$delay,
+      'observed_at'=>'2026-12-30 10:00:00','all_done'=>false,'overdue'=>false,'color'=>$expectedColor];
+  $wall=OfficeProjectPortfolioGantt::renderCompact([$fixture],'/office-test',$wallWindow,null,false,null,false,[],true);
+  $overall=OfficeProjectPortfolioGantt::renderCompact([$fixture],'/office-test',$wallWindow);
+  checkGantt(str_contains($wall,'Wallboard &lt;fictief&gt;')&&!str_contains($wall,'Wallboard <fictief>'),'authorized title visible and escaped');
+  checkGantt(str_contains($wall,'<g class="overall-bar overall-'.$expectedColor.'">'),'wallboard SVG bar uses actual color '.$expectedColor);
+  checkGantt(str_contains($overall,'<a class="overall-bar overall-'.$expectedColor.'"'),'overallplanning matches wallboard '.$expectedColor);
+  checkGantt(!str_contains($wall,'/projecten/detail?id=901')&&!str_contains($wall,'PRIVATE-RISK'),'wallboard remains read-only without private risk details');
+  checkGantt(str_contains($wall,'class="overall-standline"'),'wallboard retains the standline');
+}
+$draftWall=array_replace($wallBase,['planning_source'=>'wbs','planning_draft_count'=>1,'planning_missing_dates'=>0,
+  'plan_items'=>[['status'=>'draft','planned_minutes'=>480,'starts_at'=>'2026-12-28 08:00:00','ends_at'=>'2026-12-28 16:00:00']],
+  'progress_summary'=>['available'=>false,'color'=>'gray','reason'=>'WBS bevat conceptactiviteiten']]);
+$draftHtml=OfficeProjectPortfolioGantt::renderCompact([$draftWall],'/office-test',$wallWindow,null,false,null,false,[],true);
+checkGantt(str_contains($draftHtml,'<g class="overall-bar overall-gray">')&&!str_contains($draftHtml,'<g class="overall-bar overall-preview">'),'unknown concept is gray on wallboard, not a progress claim');
+checkGantt(str_contains($draftHtml,'Conceptplanning'),'explicit explanation for draft planning');
+echo "WALLBOARD_NAMES_AND_BAR_COLORS=PASS\n";
