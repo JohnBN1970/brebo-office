@@ -48,6 +48,36 @@ $reject(fn()=>$save($bad,$token));
 $bad=$doc;$bad['packet']['rows'][0]['q']=9;
 $reject(fn()=>$save($bad,$token));
 $expect(!$db->inTransaction() && $service->index(1,7,$rights)===[], 'rollback');
+// The old single-price format remains readable. In v2 the four prices are unit
+// costs in material, equipment, subcontract and other order, in addition to labor.
+$mixed=$doc;
+$mixed['schema']=2;
+$mixed['packet']['rows'][0]=array_replace($doc['packet']['rows'][0],['p'=>0,'costs'=>[21.2,5,10,2]]);
+$mixed['c']=array_replace($doc['c'],['Directe_kosten'=>500.75,'Verkoopprijs'=>500.75,
+    'BTW_bedrag'=>105.16,'Inclusief_BTW'=>605.91]);
+foreach (['Stelpost','Verdisconteren'] as $flag) {
+    $mixed['packet']['rows'][0]['flag']=$flag;
+    $valid=OfficeCalcWorksheet::validate($mixed,11,1);
+    $expect($valid['schema']===2 && $valid['c']['Directe_kosten']===500.75, 'single inclusion '.$flag);
+}
+$mixed['packet']['rows'][]=array_replace($mixed['packet']['rows'][0],['id'=>2,'flag'=>'Notitie']);
+$valid=OfficeCalcWorksheet::validate($mixed,11,1);
+$expect($valid['c']['Arbeidsuren']===2.5 && $valid['c']['Inclusief_BTW']===605.91, 'note zero cost and hours');
+foreach (['flag'=>'Onbekend','p'=>1,'costs'=>[21.2,-5,10,2]] as $field=>$value) {
+    $bad=$mixed;$bad['packet']['rows'][0][$field]=$value;
+    $reject(fn()=>OfficeCalcWorksheet::validate($bad,11,1));
+}
+$bad=$mixed;$bad['packet']['rows'][0]['costs'][2]=11;
+$reject(fn()=>OfficeCalcWorksheet::validate($bad,11,1));
+$bad=$mixed;$bad['packet']['rows'][0]['costs']=[21.2,5,10];
+$reject(fn()=>OfficeCalcWorksheet::validate($bad,11,1));
+$bad=$mixed;$bad['schema']=1;
+$reject(fn()=>OfficeCalcWorksheet::validate($bad,11,1));
+$bad=$mixed;$bad['packet']['rows'][1]['flag']='Stelpost';
+$reject(fn()=>OfficeCalcWorksheet::validate($bad,11,1));
+$expect($service->index(1,7,$rights)===[], 'validation leaves revisions unchanged');
+echo "OFFICE_CALC_WORKSHEET_MIXED=PASS\n";
+
 $first=$save($doc,$token);
 $expect($first['token']!==$token && (float)$first['data']['c']['Verkoopprijs']===330.75, 'first revision');
 $reject(fn()=>$save($doc,$token));
@@ -82,4 +112,6 @@ foreach (['office-theme.css','office-navigation.css','office-app-controls','calc
 }
 $expect(!str_contains($decorated,'<!--calc-standalone-controls-->'), 'standalone controls');
 $expect(str_contains(file_get_contents(__DIR__.'/../src/Calculation/OfficeCalcWorksheetHttp.php'),'office-forms.css'), 'shared form styles');
+$expect(!str_contains($frame,'Kostensoort') && str_contains($frame,'Verdisconteren')
+    && str_contains($frame,'Stelpost') && str_contains($frame,'Notitie'), 'worksheet line controls');
 echo "OFFICE_CALC_WORKSHEET_THEME=PASS\n";

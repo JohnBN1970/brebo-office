@@ -33,7 +33,7 @@
 <section id="sheet" class="worksheet-panel">
   <div class="tools" id="tools">
     <button id="addLine" class="green">+ Regel</button><button id="addChapter" class="calc-secondary-button">+ Hoofdstuk</button><button id="addGroup" class="calc-secondary-button">+ Paragraaf</button>
-    <select id="extra" aria-label="Invoegen"><option value="">+ Invoegen</option><option>Subparagraaf</option><option>Stelpost</option><option>Meerwerk</option><option>Tekst</option><option>Notitie</option><option>Verdisconteerd</option><option>Subtotaal</option><option>Minderwerk</option></select>
+    <select id="extra" aria-label="Invoegen"><option value="">+ Invoegen</option><option>Subparagraaf</option><option>Meerwerk</option><option>Tekst</option><option>Subtotaal</option><option>Minderwerk</option></select>
     <button id="copy" class="calc-secondary-button" title="Geselecteerde regel dupliceren">Kopieer</button>
     <button id="remove" class="calc-danger-button" title="Geselecteerde regel uit dit concept halen">Verwijder</button>
     <button id="undo" class="calc-secondary-button" aria-label="Ongedaan maken" title="Ongedaan maken" disabled>↶</button>
@@ -46,12 +46,23 @@
     <input class="calc-inline-input" id="find" type="search" placeholder="Zoek regel…" aria-label="Zoek regel">
   </div>
   <div id="grid" class="scroll"><table id="work">
-  <colgroup><col><col><col><col><col><col><col><col><col><col><col><col></colgroup>
-  <thead><tr><th>Nr.</th><th>Omschrijving</th><th>Aantal</th><th>Eenh.</th><th title="Uren per eenheid">Norm</th><th>Code</th><th>€/uur</th><th>Kostensoort</th><th>€/eenh.</th><th>Uren</th><th>Direct €</th><th>Btw</th></tr></thead>
+  <colgroup><col><col><col><col><col><col><col><col><col><col><col><col><col><col><col><col><col></colgroup>
+  <thead><tr>
+    <th>Nr.</th><th>Omschrijving</th><th>Aantal</th><th>Eenh.</th>
+    <th title="Arbeidsuren per eenheid">Norm<small>u/eenh.</small></th><th title="Arbeidstarief">Code</th><th>€/uur</th><th>Uren</th>
+    <th title="Materiaal per eenheid">Materiaal<small>€/eenh.</small></th>
+    <th title="Materieel per eenheid">Materieel<small>€/eenh.</small></th>
+    <th title="Onderaanneming per eenheid">Onderaann.<small>€/eenh.</small></th>
+    <th title="Overige kosten per eenheid">Overig<small>€/eenh.</small></th>
+    <th>Direct €</th><th>Btw</th>
+    <th class="flag" title="Verdisconteren" aria-label="Verdisconteren">Verdis-<br>conteren</th>
+    <th class="flag" title="Stelpost" aria-label="Stelpost">Stel-<br>post</th>
+    <th class="flag">Notitie</th>
+  </tr></thead>
   <tbody id="lines"></tbody></table>
   <div id="append"><button id="appendBtn" class="calc-secondary-button">＋ Kostenregel toevoegen</button></div></div>
   <div id="detail"></div>
-  <div id="hint"><span id="hintText">Norm in uren per eenheid · Prijs exclusief arbeid · Enter naar de volgende regel</span><span id="state">Werkblad laden…</span></div>
+  <div id="hint"><span id="hintText">Norm in uren per eenheid · Overige prijzen in € per eenheid · Enter naar de volgende regel</span><span id="state">Werkblad laden…</span></div>
 </section>
 <section class="worksheet-panel scroll" id="rates" hidden></section>
 <section class="worksheet-panel scroll" id="tail" hidden></section>

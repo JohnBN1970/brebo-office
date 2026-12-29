@@ -126,7 +126,7 @@ final class OfficeCalcWorksheet
     {
         $c = $data['c']??null;
         $d = $data['packet']??null;
-        if ($deal<1 || ($data['schema']??null)!==1 || ($c['Deal_ID']??null)!==(string)$deal
+        if ($deal<1 || !in_array($data['schema']??null,[1,2],true) || ($c['Deal_ID']??null)!==(string)$deal
             || ($c['Revisie']??null)!==$revision || ($d['v']??null)!==29 || !is_array($d['rows']??null)
             || !array_is_list($d['rows']) || !count($d['rows']) || count($d['rows'])>250
             || !is_array($d['tail']??null) || !array_is_list($d['tail']) || count($d['tail'])>250
@@ -148,7 +148,7 @@ final class OfficeCalcWorksheet
             }
             self::number($rate);
         }
-        $sums = [0.0,0.0,0.0,0.0,0.0];
+        $sums = [0.0,0.0,0.0,0.0,0.0,0.0];
         $hours = 0.0;
         $net = [0=>0.0,9=>0.0,21=>0.0];
         $ids = $codes = [];
@@ -170,8 +170,16 @@ final class OfficeCalcWorksheet
                 if (isset($codes[$key])) throw new DomainException('Dubbele classificatie.');
                 $codes[$key] = true;
             }
-            if (!in_array($kind,['Normaal','Stelpost','Minderwerk','Meerwerk'],true)) continue;
-            $priced++;
+            $isCost = in_array($kind,['Normaal','Stelpost','Minderwerk','Meerwerk'],true);
+            $mixed = array_key_exists('costs',$r);
+            $hasFlag = array_key_exists('flag',$r);
+            if (($mixed || $hasFlag) && (!$isCost || $data['schema']!==2)) {
+                throw new DomainException('Onjuiste versie of kostenregel.');
+            }
+            if ($hasFlag && !in_array($r['flag'],['Verdisconteren','Stelpost','Notitie'],true)) {
+                throw new DomainException('Onbekend regelkenmerk.');
+            }
+            if (!$isCost) continue;
             $factor = $wp?1:self::number($r['f']??1,0.01);
             $q = self::number($r['q']??null,-1e8)*$factor;
             $n = self::number($r['n']??null);
@@ -179,22 +187,43 @@ final class OfficeCalcWorksheet
             $p = self::number($r['p']??null);
             $k = $r['c']??null;
             $v = $r['vat']??21;
-            if (trim($s)==='' || ($kind==='Minderwerk'?$q>=0:$q<=0) || ($n>0 && $t<=0)
-                || !in_array($k,[1,2,3,4],true) || !in_array($v,[0,9,21],true) || ($wp && ($v!==21 || $kind==='Meerwerk'))) {
+            if (!in_array($k,[1,2,3,4],true) || !in_array($v,[0,9,21],true) || ($wp && ($v!==21 || $kind==='Meerwerk'))) {
+                throw new DomainException('Ongeldige kostensoort of btw.');
+            }
+            // WpCalc uses a separate surcharge basis for the original allowance unit price.
+            if ($mixed) {
+                if ($p!==0.0 || !is_array($r['costs']) || !array_is_list($r['costs']) || count($r['costs'])!==4) {
+                    throw new DomainException('Ongeldige eenheidsprijzen.');
+                }
+                $prices = array_map(static fn($price)=>self::number($price),$r['costs']);
+            } else {
+                $prices = [0.0,0.0,0.0,0.0];
+                $prices[$k===4?0:$k-1] = $p;
+            }
+            // Notes keep the input for later editing. All other flags count exactly once.
+            if (($r['flag']??'')==='Notitie') continue;
+            $priced++;
+            if (trim($s)==='' || ($kind==='Minderwerk'?$q>=0:$q<=0) || ($n>0 && $t<=0)) {
                 throw new DomainException('Onvolledige kostenregel.');
             }
             $amount = $q;
-            if (!$wp && ($k===1 || $k===4)) {
+            if (!$wp) {
                 $amount *= self::number($r['mult']??1)*(1+self::number($r['waste']??0)/100);
                 $pack = self::number($r['pack']??0);
                 if ($pack>0) $amount = ($amount<0?-1:1)*ceil(abs($amount)/$pack)*$pack;
             }
             $hours += $wp?$q*$n:round($q*$n,4);
             $labor = $wp?$q*$n*$t:self::money($q*$n*$t);
-            $price = $wp?$amount*$p:self::money($amount*$p);
+            $line = $labor;
             $sums[0] += $labor;
-            $sums[$k] += $price;
-            $net[$v] += self::money($labor+$price);
+            $buckets = [$k===4?4:1,2,3,5];
+            foreach ($prices as $i=>$unitPrice) {
+                $value = ($i===0?$amount:$q)*$unitPrice;
+                $price = $wp?$value:self::money($value);
+                $line += $price;
+                $sums[$buckets[$i]] += $price;
+            }
+            $net[$v] += self::money($line);
         }
         $direct = self::money(array_sum($sums));
         $total = $wp?array_sum($sums):$direct;
@@ -206,7 +235,7 @@ final class OfficeCalcWorksheet
             self::text($post['s']??null,300);
             $base = 0.0;
             foreach ($keys as $key) {
-                if (!is_int($key) || !isset($sums[$key])) throw new DomainException('Ongeldige grondslag.');
+                if (!is_int($key) || $key>4 || !isset($sums[$key])) throw new DomainException('Ongeldige grondslag.');
                 $base += $sums[$key];
             }
             if (!$wp || $post['type']!==1) $base = $total;
@@ -229,6 +258,6 @@ final class OfficeCalcWorksheet
             }
             $summary[$key] = $value;
         }
-        return ['schema'=>1,'c'=>$summary,'packet'=>$d];
+        return ['schema'=>$data['schema'],'c'=>$summary,'packet'=>$d];
     }
 }
