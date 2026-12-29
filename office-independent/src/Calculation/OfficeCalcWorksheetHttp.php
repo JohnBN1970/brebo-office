@@ -100,7 +100,10 @@ final class OfficeCalcWorksheetHttp
         header('Cache-Control: private, no-store');
         header('X-Content-Type-Options: nosniff');
         header('Referrer-Policy: same-origin');
-        $head = '<link rel="stylesheet" href="/office-test/assets/office-calculation.css">'.
+        // OfficeNavigation decorates the standalone Calc marker with the shared
+        // navigation, theme picker, account menu and theme styles exactly once.
+        $head = '<link rel="stylesheet" href="/office-test/assets/office-forms.css">'.
+            '<link rel="stylesheet" href="/office-test/assets/office-calculation.css">'.
             '<script type="application/json" id="cc-context" nonce="'.$nonce.'">'.
             json_encode($cfg, JSON_THROW_ON_ERROR|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT).'</script>'.
             '<script defer src="?draft_id='.$draft.'&amp;bouwcalc=reader"></script>'.

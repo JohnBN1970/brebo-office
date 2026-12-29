@@ -247,92 +247,98 @@ body.calc-standalone .calc-document-header{padding:7px 12px;margin-bottom:6px}bo
 #panel-data .calc-inline-row.calc-heading-folded,#panel-data .calc-inline-row.calc-recipe-folded{display:table-row!important}
 @media print{#panel-data .calc-inline-row.calc-heading-folded,#panel-data .calc-inline-row.calc-recipe-folded{display:none!important}}
 
-/* BouwCalc werkblad. De regels blijven beperkt tot de schermvullende rekenweergave. */
-@scope (html.cc-bouwcalc) {
-*{box-sizing:border-box}
-:scope{--ink:var(--office-text,#172e43);--nav:#102d45;--green:#00695e;--pale:#eaf7f4;--line:#dce4e9;--muted:#52697d;--soft:#f2f6f9;--red:#a12e21}
+/* BouwCalc. Werkbladindeling binnen de centrale Calc-werkbank. */
 [hidden]{display:none!important}
-:scope,body{height:100%;margin:0;color:var(--ink);font:13px/1.35 "Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums;background:white}
-main{position:relative;display:flex;flex-flow:column;height:100%;min-height:475px;overflow:hidden;border:1px solid var(--line);border-radius:8px}
-button,input,select,textarea{font:inherit;color:inherit;min-width:0;background:#fff;border:1px solid #cdd9e0;border-radius:5px;padding:6px 9px}
-button,select{cursor:pointer}button{font-weight:550;white-space:nowrap;line-height:1.3}
-button:disabled,select:disabled{opacity:.45;cursor:default}
-button:not(:disabled):hover{background:#e5f1f3;border-color:#96bcb8;color:var(--green)}
-:focus-visible{outline:2px solid #008b7b;outline-offset:-1px}
-input::placeholder,textarea::placeholder{color:#7a8a99}
-input[aria-invalid=true]{background:#ffe5df!important;outline:1px solid #cc4939}
-a{color:var(--green);font-weight:600;text-decoration:none}a:hover{text-decoration:underline}
-header,.brand,nav,.tools,.meta,#hint,footer,.listTop,#external,#alert{display:flex;align-items:center;gap:7px;flex-shrink:0}
-header{background:var(--nav);color:white;padding:10px 15px;gap:8px}
-.brand{gap:9px;padding-right:20px;margin-right:8px;border-right:1px solid #ffffff44;line-height:1.04}
+html.cc-bouwcalc,html.cc-bouwcalc body{height:100%}
+@scope (html.cc-bouwcalc) {
+#root{font-size:13px;line-height:1.35;font-variant-numeric:tabular-nums;background:var(--office-surface,Canvas);color:var(--office-ink)}
+#root .office-app-bar{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:8px;align-items:center;margin:0}
+#root .office-app-controls{margin-inline-start:auto;max-width:100%;flex-wrap:wrap;row-gap:4px}
+#root header>button,#root #import{white-space:nowrap;line-height:1.3}
+#root .office-app-controls .office-env-badge{white-space:nowrap}
+#root #import{color:var(--office-blue);background:var(--office-raised,Canvas);border:1px solid var(--office-line)}
+#root .meta,#root #alert,#root #external{margin:0;border-radius:0}
+#root .meta label,#detail label,#external label{font-size:11.5px;line-height:1.3;font-weight:600;min-width:0;color:var(--office-muted)}
+#root .meta :is(input,select),#detail :is(input,select),#external input{display:block;width:100%;max-width:100%;margin-top:4px;height:32px;min-width:0}
+#root .sheet-tabs{margin:0;align-items:stretch}
+#root .sheet-tabs button{font-size:12px;line-height:1.3;padding:8px;flex-shrink:0}
+#root .sheet-tabs .on{box-shadow:inset 0 -3px var(--office-blue)}
+#root .sheet-tabs .ccMode,#root #origin{align-self:center}
+#root .brand small{color:var(--office-muted)}
+#root .brand svg{stroke:var(--office-blue)}
+#root .brand svg path:last-child{stroke:var(--office-ink)}
+#root .worksheet-panel :is(th,td){vertical-align:middle}
+#work td.out,#work th:not(:first-child,:nth-child(2),:nth-child(8)),.block td:not(:first-child){text-align:right}
+#root .tools select,#root .tools input{width:auto;min-width:0;max-width:170px}
+#root :disabled{opacity:.52;cursor:default}
+#root input[aria-invalid=true]{outline:2px solid var(--calc-danger-ink,#9c2537)}
+#root .green{background:var(--calc-success-surface,#00695e);color:var(--calc-success-ink,white)}
+#root footer div:last-child{background:var(--calc-selected,#102d45);color:var(--calc-success-ink,white)}
+#work .selected td:first-child{background:var(--calc-success-surface,#00695e);color:var(--calc-success-ink,white)}
+#work .selected td:first-child,#work .foldRow,.kind{font-weight:600}
+#work .foldRow{color:var(--office-blue)}
+#work .foldRow:hover{background:var(--office-raised,Canvas)}
+#work .foldRow[aria-expanded=false]::before{transform:rotate(225deg)}
+#root .tools .calc-secondary-button{border:1px solid var(--office-line)}
+#root .calc-inline-input{font-family:inherit}
+#root{position:relative;display:flex;flex-direction:column;height:100dvh;min-height:475px;overflow:hidden;padding:0}
+.brand,#views,.tools,.meta,#hint,footer,.listTop,#external,#alert{display:flex;align-items:center;gap:7px;flex-shrink:0}
+.brand{gap:9px;padding-right:20px;margin-right:8px;border-right:1px solid var(--office-surface,Canvas);line-height:1.04}
 .brand b{font-size:18px;letter-spacing:-.4px}
-.brand small{display:block;color:#9bdacb;letter-spacing:2.4px;font-size:9px;margin-top:3px;font-weight:700}
-header button{background:transparent;color:#f5fbff;border-color:#547084;padding:7px 12px}
-header .primary{background:#64dfc1;border-color:#64dfc1;color:#0c3440;font-weight:700}
-header .primary:disabled{opacity:.65}
 #docLabel{flex:1;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .meta{gap:13px;padding:11px 15px 9px;display:grid;grid-template-columns:1.05fr 2fr 1.25fr 1.32fr auto}
-label{display:block;font-size:11.5px;font-weight:600;color:var(--muted);min-width:0}
-label input,label select{display:block;width:100%;color:var(--ink);margin-top:4px;font-size:13px;font-weight:400;height:32px;text-overflow:ellipsis}
-.revision{align-self:end;color:var(--green);font-size:12px;padding:8px 9px;background:var(--pale);font-weight:700;border-radius:5px}
-#external{padding:0 15px 10px}#external label{width:53%}#external span{font-size:12px;color:var(--muted)}
-#alert{padding:7px 15px;background:#fff5da;color:#80560b;border-top:1px solid #eedcaa;font-size:12px;gap:10px;overflow-wrap:anywhere;max-height:70px;overflow:auto}
-#alert.ok{background:#e8f7f0;color:#155e48;border-color:#b8e4d4}#alert.err{background:#fff0eb;color:#9d3120;border-color:#f6cbba}
+.revision{align-self:end;color:var(--office-blue);font-size:12px;padding:8px 9px;background:var(--calc-success-surface,#e8f7f0);font-weight:700;border-radius:5px}
+#external{padding:0 15px 10px}#external label{width:53%}#external span{font-size:12px;color:var(--office-muted)}
+#alert{padding:7px 15px;background:var(--calc-warning-surface,#fff5da);color:var(--calc-warning-ink,#80560b);border-top:1px solid var(--office-line);font-size:12px;gap:10px;overflow-wrap:anywhere;max-height:70px;overflow:auto}
+#alert.ok{background:var(--calc-success-surface,#e8f7f0);color:var(--calc-success-ink,#155e48);border-color:var(--office-line)}#alert.err{background:var(--calc-warning-surface,#fff5da);color:var(--calc-danger-ink,#9c2537);border-color:var(--office-line)}
 #alert button{font-size:11px;padding:3px 8px}#alert a{white-space:nowrap}
-nav{border-bottom:1px solid #cdd9e0;background:white;gap:9px;padding:0 13px;overflow-x:auto}
-nav button{color:var(--muted);border:0;border-bottom:3px solid transparent;border-radius:0;padding:10px 7px 9px}
-nav .on{color:var(--green);border-bottom-color:#008b78}
-#count{color:var(--green);background:var(--pale);border-radius:6px;padding:1px 5px;font-size:11px}
+#views{gap:7px;padding:0 12px;overflow-x:auto}
+#count{color:var(--office-blue);background:var(--calc-success-surface,#e8f7f0);border-radius:6px;padding:1px 5px;font-size:11px}
 #collapse,#origin{font-size:11.5px;white-space:nowrap}
 .spacer{flex:1}
 .body{display:flex;flex:1;min-height:0}
-.panel{width:100%;min-width:0;display:flex;flex-direction:column;min-height:0}
-.tools{flex-wrap:wrap;background:var(--soft);border-bottom:1px solid var(--line);padding:8px 12px;gap:5px}
+.worksheet-panel{width:100%;min-width:0;display:flex;flex-direction:column;min-height:0}
+.tools{flex-wrap:wrap;background:var(--office-raised,#f7f9fc);border-bottom:1px solid var(--office-line);padding:8px 12px;gap:5px}
 .tools>*{font-size:12px;padding:5px 8px;height:29px}
 .tools>.spacer{padding:0}
-.green{color:white;background:var(--green);border-color:var(--green)}
 #undo{font-size:19px;padding:0 9px}#jump{max-width:155px}#find{width:127px}
-.scroll{overflow:auto;min-height:0;scrollbar-color:#b9c9d2 #f6f9fa;scrollbar-width:thin}
-#grid{flex:1;background:repeating-linear-gradient(#fff 0 34px,#eff3f5 34px 35px);scroll-padding-top:32px}
-table{width:100%;border-spacing:0;border-collapse:separate;text-align:right;font-size:12.5px}
-#work{min-width:950px;table-layout:fixed;background:white}
-th,td{font-weight:400;border-bottom:1px solid var(--line);padding:8px 9px;vertical-align:middle}
-th{position:sticky;z-index:3;top:0;background:#f3f6f8;font-weight:600;font-size:11.5px;color:#496073;line-height:1.2;white-space:nowrap;box-shadow:0 1px #cad6df}
-td:first-child,th:first-child{text-align:left}
-#work td,#work th{border-right:1px solid #e6ecf0}
+.scroll{overflow:auto;min-height:0;scrollbar-color:var(--office-line) var(--office-raised,#f7f9fc);scrollbar-width:thin}
+#grid{flex:1;background:repeating-linear-gradient(var(--office-surface,Canvas) 0 34px,var(--office-line) 34px 35px);scroll-padding-top:32px}
+.worksheet-panel table{font-size:12.5px}
+#work{min-width:950px;table-layout:fixed;background:var(--office-surface,Canvas)}
+.worksheet-panel th{position:sticky;z-index:3;top:0}
 #work td{padding:0;height:35px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #work td:nth-child(2),#work th:nth-child(2),#work th:nth-child(8){text-align:left}
-#work td:first-child,#work th:first-child{text-align:center;background:#f2f6f9;color:#65798b;font-size:11px;font-weight:600}
+#work td:first-child,#work th:first-child{text-align:center;background:var(--office-line);color:var(--office-muted);font-size:11px;font-weight:600}
 #work td:first-child{cursor:pointer}
 #work input,#work textarea,#work select{width:100%;border:none;border-radius:0;background:transparent;padding:7px 6px;min-height:33px;display:block;font-size:12.5px;color:inherit;text-overflow:ellipsis}
 #work textarea{resize:vertical;min-height:35px;line-height:1.5}
 #work select{padding:5px 2px;font-size:12px}
 #work input.num,#rates input{text-align:right}
-#work input:focus,#work select:focus,#work textarea:focus{outline:2px solid #008676;outline-offset:-2px;background:#fff}
-#work td.out{padding:0 7px;background:#f6f9fb;font-weight:600}
-#work .selected td{background:#f1fbf9}
-#work .selected td:first-child{background:var(--green);color:white;box-shadow:inset 3px 0 #48d7b4}
-#work .chapter td,#work .group td,#work .subtotal td{background:#e2edf4;color:#163d57;font-weight:650}
-#work .group td{background:#eff4f7;color:#335269}
-#work .subtotal td{background:#f4f8fa;font-weight:600}
-#work .memo td{color:#556976;background:#fbfaf6}
-#work .credit td{color:#93442b}
-#work .selected td{border-bottom-color:#8ecac0}
+#work input:focus,#work select:focus,#work textarea:focus{outline:2px solid var(--office-blue);outline-offset:-2px;background:var(--office-surface,Canvas)}
+#work td.out{padding:0 7px;background:var(--office-raised,#f7f9fc);font-weight:600}
+#work .selected td{background:var(--calc-hover,#d6f1ec)}
+#work .chapter td,#work .group td,#work .subtotal td{background:var(--calc-selected,#dcecff);color:var(--office-ink);font-weight:650}
+#work .group td{background:var(--office-raised,#f7f9fc);color:var(--office-ink)}
+#work .subtotal td{background:var(--office-raised,#f7f9fc);font-weight:600}
+#work .memo td{color:var(--office-muted);background:var(--office-raised,#f7f9fc)}
+#work .credit td{color:var(--calc-danger-ink,#9c2537)}
+#work .selected td{border-bottom-color:var(--office-blue)}
 #work .chapter td:first-child,#work .group td:first-child{font-weight:700}
 #work .flex{display:flex;align-items:center;padding-left:9px;gap:6px}
-.kind{font-size:11px;letter-spacing:.1px;font-weight:600;color:#436375}
-#work .memo .kind{color:#8e611b}#work .flex input{font-weight:inherit}
+.kind{font-size:11px;letter-spacing:.1px;font-weight:600;color:var(--office-ink)}
+#work .memo .kind{color:var(--calc-warning-ink,#80560b)}#work .flex input{font-weight:inherit}
 #work .chapter .flex{padding-left:4px}
 #work .group .flex{padding-left:22px}
 #work .kind{flex:none}
 .foldRow,#foldTools button{display:inline-flex;align-items:center;justify-content:center;gap:8px}
 .foldRow{height:29px;padding:0 6px;border:1px solid transparent;background:transparent;flex:none}
-.foldRow::before,#foldTools button::before{content:"";width:6px;height:6px;display:inline-block;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);margin:0 3px 0 0;color:var(--green)}
+.foldRow::before,#foldTools button::before{content:"";width:6px;height:6px;display:inline-block;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg);margin:0 3px 0 0;color:var(--office-blue)}
 .foldRow[aria-expanded=true]::before,#foldTools #unfoldAll::before{transform:rotate(45deg);margin:0 1px 3px 2px}
 #foldTools #foldAll::before{transform:rotate(225deg);margin:3px 1px 0 2px}
-#work .foldRow[aria-expanded=false]{background:#ffffffb8;border-color:#accbc9;color:var(--green)}
+#work .foldRow[aria-expanded=false]{background:var(--office-surface,Canvas);border-color:var(--office-line);color:var(--office-blue)}
 #work .emptyGroup{padding-left:26px}
-.foldCount{font-size:11px;padding:2px 7px;margin-right:8px;color:#37596e;background:#ffffffa8;border-radius:4px;flex:none}
+.foldCount{font-size:11px;padding:2px 7px;margin-right:8px;color:var(--office-ink);background:var(--office-surface,Canvas);border-radius:4px;flex:none}
 #foldTools{display:flex;padding:0;height:29px;align-items:stretch}
 #foldTools button{padding:0 6px;font-size:11.5px;gap:6px;border-radius:5px 0 0 5px}
 #foldTools #unfoldAll{border-radius:0 5px 5px 0;margin-left:-1px}
@@ -342,41 +348,37 @@ td:first-child,th:first-child{text-align:left}
 #overview .groupLink:hover{text-decoration:underline}
 #overview .subLink{margin-left:46px;max-width:calc(100% - 46px);font-weight:500}
 #overview .foldRow{width:29px;vertical-align:middle}
-#append{padding:6px 10px;background:white;border-bottom:1px solid var(--line)}
-#append button{font-size:12px;border:0;color:var(--green)}
-#hint{justify-content:space-between;color:var(--muted);font-size:11.5px;border-top:1px solid var(--line);background:#f7fafb;padding:7px 13px}
-#state{font-weight:600;text-align:right;color:var(--green)}
-#state.bad{color:var(--red)}
-#detail{padding:7px 12px;border-top:1px solid var(--line);display:flex;gap:8px;align-items:center;font-size:12px;flex-wrap:wrap;color:var(--muted)}
-#detail:empty{display:none}#detail button{padding:3px 7px}#detail strong{color:var(--ink)}#detail label{display:flex;align-items:center;gap:4px}
+#append{padding:6px 10px;background:var(--office-surface,Canvas);border-bottom:1px solid var(--office-line)}
+#append button{font-size:12px;border:0;color:var(--office-blue)}
+#hint{justify-content:space-between;color:var(--office-muted);font-size:11.5px;border-top:1px solid var(--office-line);background:var(--office-raised,#f7f9fc);padding:7px 13px}
+#state{font-weight:600;text-align:right;color:var(--office-blue)}
+#state.bad{color:var(--calc-danger-ink,#9c2537)}
+#detail{padding:7px 12px;border-top:1px solid var(--office-line);display:flex;gap:8px;align-items:center;font-size:12px;flex-wrap:wrap;color:var(--office-muted)}
+#detail:empty{display:none}#detail button{padding:3px 7px}#detail strong{color:var(--office-ink)}#detail label{display:flex;align-items:center;gap:4px}
 #detail input{width:74px;height:26px;margin:0;font-size:12px;padding:3px 6px}
-footer{gap:0;box-shadow:0 -1px 0 #d9e3ea;align-items:stretch}
-footer div{flex:1;min-width:0;padding:10px 13px 12px;border-right:1px solid var(--line)}
-footer div:nth-last-child(3){background:var(--pale);color:var(--green)}
-footer div:last-child{background:var(--nav);color:white;border:none}
+footer{gap:0;box-shadow:0 -1px 0 var(--office-line);align-items:stretch}
+footer div{flex:1;min-width:0;padding:10px 13px 12px;border-right:1px solid var(--office-line)}
+footer div:nth-last-child(3){background:var(--calc-success-surface,#e8f7f0);color:var(--office-blue)}
 footer small{display:block;font-weight:500;opacity:.85;font-size:12px;margin-bottom:3px}
 footer b{display:block;font-size:clamp(14px,1.48vw,20px);letter-spacing:-.4px;line-height:1.2;overflow-wrap:anywhere}
-#tail,#rates,#list,#overview{padding:13px 20px 20px;background:#fafcfd}
-h2{font-size:16px;margin:4px 0 10px}p{margin:2px 0 11px;color:var(--muted);font-size:12px}
+#tail,#rates,#list,#overview{padding:13px 20px 20px;background:var(--office-surface,Canvas)}
+.worksheet-panel h2{margin-block:4px 10px}.block p{margin-block:2px 11px;color:var(--office-muted);font-size:12px}
 .block{max-width:1000px;margin:0 auto;width:100%}
-.block table,#list table{background:white;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.block table,#list table{background:var(--office-surface,Canvas);border:1px solid var(--office-line);border-radius:6px;overflow:hidden}
 .block td,.block th{padding:7px 11px}
 .block td:first-child{width:38%}.block input{width:110px;padding:4px 6px}
 #rates .block+ .block{margin-top:18px}
-.strong td{font-weight:650;background:#e8f3f3;color:#125751}
-#list{gap:12px}#list td{padding:8px 10px}#list tbody tr:hover{background:#f1faf9}
+.strong td{font-weight:650;background:var(--calc-hover,#d6f1ec);color:var(--office-ink)}
+#list{gap:12px}#list td{padding:8px 10px}#list tbody tr:hover{background:var(--calc-hover,#d6f1ec)}
 #list td:nth-child(2),#list th:nth-child(2){text-align:left;max-width:360px;overflow-wrap:anywhere}
-#list small{display:block;font-size:11px;color:var(--muted);margin-top:2px}
-#list button.row{max-width:200px;white-space:normal;overflow-wrap:anywhere;text-align:left;border:none;color:var(--green);background:transparent;padding-left:0}
+#list small{display:block;font-size:11px;color:var(--office-muted);margin-top:2px}
+#list button.row{max-width:200px;white-space:normal;overflow-wrap:anywhere;text-align:left;border:none;color:var(--office-blue);background:transparent;padding-left:0}
 .listTop{flex-wrap:wrap}.listTop h2{margin:0 auto 0 0}.listTop input{width:32%}
-#drop{position:absolute;inset:8px;background:#f2fffcf5;color:#056557;font-size:20px;font-weight:650;border:3px dashed #209982;border-radius:8px;display:grid;place-items:center;z-index:9;pointer-events:none}
-@media(max-width:980px){header button{padding:6px 9px}.meta{gap:8px;padding:8px 10px}.brand{margin:0;padding-right:10px}#docLabel{font-size:13px}.tools{gap:4px;padding:6px}.tools>*{padding:5px 6px}#jump{max-width:125px}#find{width:107px}#detail{gap:5px}#hint{font-size:11px}footer div{padding:10px 8px}nav{gap:4px;padding:0 6px}}
-@media(max-width:760px){header{flex-wrap:wrap;padding:6px;gap:5px}.brand b{font-size:15px}.brand small,#docLabel{display:none}.brand{margin-right:auto}.meta{grid-template-columns:1fr 1.5fr;gap:5px}.meta input,.meta select{height:28px}.revision{display:none}#hintText{display:none}nav button{font-size:12px;padding:9px 5px}#hint{justify-content:flex-end}footer{display:grid;grid-template-columns:repeat(3,1fr)}footer div{padding:5px 8px}footer small{font-size:10px}#detail{display:none}#work td:nth-child(2),#work th:nth-child(2){position:sticky;left:0;z-index:2;background:#f4fafb}#work th:nth-child(2){z-index:4}#tail,#rates,#list,#overview{padding:8px}.tools>*{height:26px}.tools .spacer{display:none}}
-@media(max-width:500px){.brand{display:none}header button{padding:5px;font-size:11px}.tools>*{font-size:11px}main{min-height:590px}}
-
-
-#import{display:block;position:relative;overflow:hidden;color:#f5fbff;border:1px solid #547084;border-radius:5px;font-size:13px;font-weight:550;line-height:1.3;white-space:nowrap;cursor:pointer;padding:7px 12px}
-#import:hover,#import:focus-within{background:#e5f1f3;border-color:#96bcb8;color:var(--green)}
+#drop{position:absolute;inset:8px;background:var(--office-surface,Canvas);color:var(--office-blue);font-size:20px;font-weight:650;border:3px dashed var(--office-blue);border-radius:8px;display:grid;place-items:center;z-index:9;pointer-events:none}
+@media(max-width:980px){header>button{padding:6px 9px}.meta{gap:8px;padding:8px 10px}.brand{margin:0;padding-right:10px}#docLabel{font-size:13px}.tools{gap:4px;padding:6px}.tools>*{padding:5px 6px}#jump{max-width:125px}#find{width:107px}#detail{gap:5px}#hint{font-size:11px}footer div{padding:10px 8px}nav{gap:4px;padding:0 6px}}
+@media(max-width:760px){header{flex-wrap:wrap;padding:6px;gap:5px}.brand b{font-size:15px}.brand small,#docLabel{display:none}.brand{margin-right:auto}.meta{grid-template-columns:1fr 1.5fr;gap:5px}.meta input,.meta select{height:28px}.revision{display:none}#hintText{display:none}nav button{font-size:12px;padding:9px 5px}#hint{justify-content:flex-end}footer{display:grid;grid-template-columns:repeat(3,1fr)}footer div{padding:5px 8px}footer small{font-size:10px}#detail{display:none}#work td:nth-child(2),#work th:nth-child(2){position:sticky;left:0;z-index:2;background:var(--office-raised,#f7f9fc)}#work th:nth-child(2){z-index:4}#tail,#rates,#list,#overview{padding:8px}.tools>*{height:26px}.tools .spacer{display:none}}
+@media(max-width:500px){.brand{display:none}header>button{padding:5px;font-size:11px}.tools>*{font-size:11px}main{min-height:590px}}
+#import{position:relative;overflow:hidden;cursor:pointer;padding:7px 12px;border-radius:4px;font-size:13px;font-weight:550}
 #import input{position:absolute;inset:0;display:block;margin:0;padding:0;opacity:0;width:100%;height:100%;cursor:pointer;font-size:16px}
 #work textarea{field-sizing:content;max-height:112px}
 #work td:first-child{user-select:none}
@@ -399,8 +401,6 @@ h2{font-size:16px;margin:4px 0 10px}p{margin:2px 0 11px;color:var(--muted);font-
 #work col:nth-child(10){width:73px}
 #work col:nth-child(11){width:98px}
 #work col:nth-child(12){width:59px}
-#root {max-width:none; margin:0; padding:0}
-#root button, #root input, #root textarea, #root select {box-shadow:none}
 #work .foldRow {min-width:28px;gap:6px}
 #work .kind {flex:none;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
 #work .indent {padding-left:22px}
@@ -409,12 +409,35 @@ h2{font-size:16px;margin:4px 0 10px}p{margin:2px 0 11px;color:var(--muted);font-
 #work .indent4 {padding-left:88px}
 #detail .classify {min-width:100px}
 #detail .headingCode {width:118px}
-#views .ccMode {font-size:11px;color:var(--muted);white-space:nowrap}
-.readback {position:relative;cursor:pointer;border:1px solid #cdd9e0;border-radius:5px;padding:7px;overflow:hidden}
-.readback:focus-within {outline:2px solid #008b7b}
+#views .ccMode {font-size:11px;color:var(--office-muted);white-space:nowrap}
+.readback {position:relative;cursor:pointer;border:1px solid var(--office-line);border-radius:5px;padding:7px;overflow:hidden}
+.readback:focus-within {outline:2px solid var(--office-blue)}
 .readback input {opacity:0;position:absolute;inset:0;cursor:pointer}
 #root #origin {margin:0 10px 0 0}
 #root .revision {white-space:nowrap}
 @media(max-width:980px){#views .ccMode {display:none}#archive {padding-inline:6px}}
 @media(max-width:760px){#views{overflow-x:auto;white-space:nowrap}#views button{flex:none}.listTop{flex-wrap:wrap}}
+
+#root .brand small{display:block;letter-spacing:1.6px;font-size:9px;line-height:1.25}
+#root .brand{gap:7px;padding-right:6px;margin-right:0}
+#root #docLabel{min-width:118px}
+#root header>button{padding:7px 10px}
+#root .meta :is(input,select),#root #detail :is(input,select){padding:4px 8px;line-height:1.25}
+#root #detail button{padding:4px 7px}
+#root #work :is(input,textarea,select){padding:5px 6px;min-height:32px;line-height:1.4}
+#root #work select{padding:3px 1px}
+#root #work .foldRow,#root #overview .foldRow{background:transparent;color:var(--office-blue);box-shadow:none;padding:2px 6px}
+#root #work .foldRow:hover,#root #overview .foldRow:hover{background:var(--office-surface,Canvas)}
+#root .tools>button,#root .tools>select,#root .tools>input{padding:3px 8px;height:30px;line-height:1.25}
+#root .tools #foldTools button{padding:0 7px}
+#root #views .ccMode{align-self:center}
+#root #views button{white-space:nowrap;line-height:1.25}
+#root #rates input{padding:4px 6px}
+#root #detail .headingCode{max-width:118px}
+#root #detail .classify{max-width:156px}
+#root .worksheet-panel[hidden],#root [hidden]{display:none!important}
+@media(max-width:1360px){#root .brand small{display:none}#root #docLabel{font-size:13px}}
+@media(max-width:1200px){#root #docLabel{display:none}#root header>button{padding:6px 8px}}
+@media(max-width:1020px){#root .office-app-controls{gap:6px}#root .office-app-bar{row-gap:4px}}
+@media(max-width:720px){#root .office-app-controls{margin-inline-start:0}#root .office-app-bar{padding:5px}#root .brand{display:none}}
 }

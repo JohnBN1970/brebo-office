@@ -70,3 +70,16 @@ $reject(fn()=>$service->index(1,7,$rights));
 putenv('OFFICE_BASE_PATH=/office');
 $reject(fn()=>$service->index(1,7,$rights));
 echo "OFFICE_CALC_WORKSHEET=PASS\n";
+
+// Shared CC frame and theme controls must appear once without a second navigation sidebar.
+require_once __DIR__.'/../src/Intake/OfficeNavigation.php';
+$frame = file_get_contents(__DIR__.'/../src/Calculation/BouwCalc/sheet.html');
+$decorated = \Brebo\Office\Intake\OfficeNavigation::decorate(
+    $frame, '/office-test/calculatie/samenwerken', ['bouwcalc'=>'1','draft_id'=>1], 200, 'text/html'
+);
+foreach (['office-theme.css','office-navigation.css','office-app-controls','calc-standalone office-ui'] as $required) {
+    $expect(substr_count($decorated,$required)===1, 'shared frame '.$required);
+}
+$expect(!str_contains($decorated,'<!--calc-standalone-controls-->'), 'standalone controls');
+$expect(str_contains(file_get_contents(__DIR__.'/../src/Calculation/OfficeCalcWorksheetHttp.php'),'office-forms.css'), 'shared form styles');
+echo "OFFICE_CALC_WORKSHEET_THEME=PASS\n";

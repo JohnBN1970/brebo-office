@@ -287,7 +287,7 @@ const folded=new Set(),overviewFolded=new Set();
 let tree=[];
 const $=id=>document.getElementById(id);
 function el(p,t,v='',cl=''){let e=document.createElement(t);if(cl)e.className=cl;e.textContent=v;p.append(e);return e}
-function btn(p,v,action,cl=''){const b=el(p,'button',v,cl);b.onclick=action;return b}
+function btn(p,v,action,cl=''){const b=el(p,'button',v,cl||'calc-secondary-button');b.onclick=action;return b}
 function opt(p,key,text){const o=el(p,'option',text);o.value=key;return o}
 function choose(p,label,choices,val,fn){let s=el(p,'select');s.setAttribute('aria-label',label);for(const [k,v] of choices)opt(s,k,v);s.value=val;s.onchange=()=>{remember();fn(s.value);dirty=true;update()};return s}
 const opts=vals=>vals.map(v=>[v,v]);
@@ -308,7 +308,7 @@ function remember(){
  history.push({rows:structuredClone(d.rows),tail:structuredClone(d.tail),sel,rates:{...rates}});if(history.length>35)history.shift();$('undo').disabled=false
 }
 function input(p,label,r,key,{number=false,step=4,min=0,max=1e8,limit=200,placeholder='',after,area=false,special}={}){
- let e=el(p,area?'textarea':'input','',''+(number?'num':''));e.autocomplete='off';e.setAttribute('aria-label',label);e.placeholder=placeholder;e.maxLength=limit;
+ let e=el(p,area?'textarea':'input','',''+(number?'calc-inline-input num':'calc-inline-input'));e.autocomplete='off';e.setAttribute('aria-label',label);e.placeholder=placeholder;e.maxLength=limit;
  if(area)e.rows=1;
  const val=()=>special?special():r[key];
  e.value=number?textVal(val()):val()??'';if(number)e.inputMode='decimal';e.title=number?label:e.value;
@@ -630,7 +630,7 @@ function overview(){
 function view(id){
  if(bad.size){notice('Corrigeer eerst de rood gemarkeerde waarden.','err');return}
  for(const s of ['sheet','rates','tail','overview','list'])$(s).hidden=id!==s;
- section=id;document.querySelectorAll('[data-panel]').forEach(x=>{x.classList.toggle('on',x.dataset.panel===id);x.setAttribute('aria-pressed',String(x.dataset.panel===id))});
+ section=id;document.querySelectorAll('[data-panel]').forEach(x=>{x.classList.toggle('on',x.dataset.panel===id);x.setAttribute('aria-pressed',String(x.dataset.panel===id));x.setAttribute('aria-selected',String(x.dataset.panel===id))});
  $('open').classList.toggle('green',id==='list');$('stats').hidden=id==='list';$('save').hidden=id==='list';
  if(id==='rates')ratePanel();if(id==='tail')tailPanel();if(id==='overview')overview();if(id==='list')options();
  $('meta').hidden=broad||id==='list';$('external').hidden=broad||id==='list'||$('deal').value!=='link';$('collapse').hidden=id==='list'
