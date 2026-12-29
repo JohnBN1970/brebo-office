@@ -1,0 +1,752 @@
+(function(){
+"use strict";
+// new
+const manualRates={A:47.50,B:53,C:78};
+function manualLine(id,g,b,k){
+ return {id,g,b,k,s:k==='Hoofdstuk'?'Nieuw hoofdstuk':k==='Paragraaf'?'Nieuwe paragraaf':'',u:k==='Normaal'?'st':'',q:k==='Normaal'?1:0,n:0,t:0,p:0,c:1,code:'A',type:k==='Hoofdstuk'?8:k==='Paragraaf'?4:0};
+}
+function blank(){
+ return {v:29,herkomst:'Handmatig',doc:0,docs:[],heads:0,rows:[manualLine(1,'01','','Hoofdstuk'),manualLine(2,'01','1','Normaal')],tail:[
+ {type:1,s:'Bouwplaatskosten',keys:[0,1,2,3,4],p:0},
+ {type:8,s:'Algemene kosten',keys:[],p:0},
+ {type:8,s:'Risico',keys:[],p:0},
+ {type:8,s:'Winst',keys:[],p:0}
+ ],direct:0,h:0,e:0,i:0}
+}
+
+// outline
+// Only the view uses these indices. Keep them out of the document and its revisions.
+function outline(rows){
+ const nodes=rows.map(r=>({key:r.k+':'+r.id,parents:[],size:0}));
+ let stack=[];
+ for(const [i,r] of rows.entries()){
+  if(r.k==='Hoofdstuk')stack=[];
+  else if(r.k==='Paragraaf'){
+   const level=String(r.b).split('.').length;
+   stack=stack.filter(j=>rows[j].k==='Hoofdstuk'||String(rows[j].b).split('.').length<level)
+  }
+  nodes[i].parents=stack.filter(j=>rows[j].g===r.g&&(rows[j].k==='Hoofdstuk'||
+    (r.b&&(r.b===rows[j].b||r.b.startsWith(rows[j].b+'.')))));
+  for(const p of nodes[i].parents)nodes[p].size++;
+  if(r.k==='Hoofdstuk'||r.k==='Paragraaf')stack.push(i)
+ }
+ return nodes
+}
+
+function shownRows(rows,nodes,folded,query){
+ const q=query.toLowerCase().trim();
+ if(!q)return nodes.map(n=>!n.parents.some(p=>folded.has(nodes[p].key)));
+ // Search temporarily reveals matching lines together with their heading path.
+ const shown=rows.map(()=>false);
+ rows.forEach((r,i)=>{
+  if(![r.s,r.g,r.k,r.b,r.b?r.g+'.'+r.b:'',r.classCode,r.system,r.STABU,r.NL_SfB,r.Merk,r.Blok,r.Vrije_code].join(' ').toLowerCase().includes(q))return;
+  shown[i]=true;
+  for(const p of nodes[i].parents)shown[p]=true
+ });
+ return shown
+}
+
+// wpmodel
+const round=n=>Math.sign(n)*Math.round((Math.abs(n)+1e-9)*100)/100;
+function calc(d){
+ let sums=[0,0,0,0,0],h=0,groups=new Map(),seq=[],total=0;
+ for(let r of d.rows){
+ let v=[0,0,0,0,0],u=0;
+ if(r.k==='Normaal'||r.k==='Stelpost'||r.k==='Minderwerk'){
+ u=r.q*r.n;v[0]=u*r.t;v[r.c]=r.q*r.p;h+=u;
+ v.forEach((x,i)=>sums[i]+=x);
+ for(let key of [r.g,r.g+'/'+r.b]){
+ let a=groups.get(key)||[0,0];a[0]+=u;a[1]+=v.reduce((x,y)=>x+y,0);groups.set(key,a)
+ }
+ }
+ seq.push([u,v.reduce((x,y)=>x+y,0)])
+ }
+ let direct=sums.reduce((a,b)=>a+b,0);total=direct;
+ let tail=d.tail.map(x=>{let base=x.type===1?x.keys.reduce((n,k)=>n+sums[k],0):total;let amount=base*x.p;total+=amount;return {...x,base,amount,total}});
+ d.rows.forEach((r,i)=>{if(['Hoofdstuk','Paragraaf','Subtotaal'].includes(r.k))seq[i]=groups.get(r.k==='Paragraaf'?r.g+'/'+r.b:r.g)||[0,0]});
+ const e=round(total),vat=round(total*.21);return {h:round(h),direct:round(direct),e,vat,i:round(e+vat),seq,sums,tail}
+}
+
+// model
+const cash=n=>Math.sign(n)*Math.round((Math.abs(n)+1e-9)*100)/100;
+const four=n=>Math.sign(n)*Math.round((Math.abs(n)+1e-10)*1e4)/1e4;
+const priced=r=>['Normaal','Stelpost','Minderwerk','Meerwerk'].includes(r.k);
+const heading=r=>['Hoofdstuk','Paragraaf','Subtotaal'].includes(r.k);
+const source=d=>d.herkomst!=='Handmatig';
+const fmt=(n,d=4)=>Number(n).toLocaleString('nl-NL',{maximumFractionDigits:d});
+const euro=new Intl.NumberFormat('nl-NL',{style:'currency',currency:'EUR'}).format;
+const num=n=>Number(String(n??'').replace(',','.'))||0;
+const rid=v=>String(v&&typeof v==='object'?(v.ID||''):v||'');
+const validID=x=>/^[1-9]\d{0,18}$/.test(String(x));
+const visible=x=>String(x??'').trim();
+const groups=['Arbeid','Materiaal','Materieel','Onderaanneming','Stelpost'];
+function newDoc(){let d=blank();d.rows[0].s='Algemeen';return d}
+function line(id,g,b,k){let r=manualLine(id,g,b,k);if(priced(r)){r.u='st';r.q=k==='Minderwerk'?-1:1;r.c=k==='Stelpost'?4:1}
+ if(k==='Subtotaal'){r.type=16;r.b='';r.s='Subtotaal'}return r}
+function nativeParts(r){
+ let q=r.q*(r.f??1),h=q*r.n,v=r.c===1||r.c===4?(r.mult??1):0,amount=q*v*(1+(r.waste||0)/100);
+ if(r.pack>0)amount=Math.sign(amount)*Math.ceil(Math.abs(amount)/r.pack)*r.pack;
+ const values=[cash(h*r.t),cash(r.c===1?amount*r.p:0),cash(q*(r.c===2?r.p:0)),cash(q*(r.c===3?r.p:0)),cash(r.c===4?amount*r.p:0)];
+ return {values,h:four(h),price:cash(values.reduce((a,b)=>a+b,0))}
+}
+function compute(d){
+ if(source(d))return calc(d);
+ let sums=[0,0,0,0,0],h=0,net={0:0,9:0,21:0},seq=[];
+ for(let r of d.rows){
+   if(!priced(r)){seq.push([0,0]);continue}
+   const part=nativeParts(r);h+=part.h;part.values.forEach((v,i)=>sums[i]+=v);
+   seq.push([part.h,part.price]);net[r.vat??21]+=part.price;
+ }
+ const nodes=outline(d.rows);
+ for(const [i,n] of nodes.entries())if(priced(d.rows[i])){
+   for(const p of n.parents){seq[p][0]+=seq[i][0];seq[p][1]+=seq[i][1]}
+ }
+ for(const [i,r] of d.rows.entries())if(heading(r)){
+   if(r.k==='Subtotaal')seq[i]=seq[nodes[i].parents.at(-1)]||[0,0];
+   seq[i]=[four(seq[i][0]),cash(seq[i][1])]
+ }
+ const direct=cash(sums.reduce((a,b)=>a+b,0));let e=direct;
+ const tail=d.tail.map(x=>{let base=e,amount=cash(base*x.p);e=cash(base+amount);return {...x,base,amount,total:e}});
+ const ratio=direct?e/direct:1,vat=cash(cash(net[9]*ratio*.09)+cash(net[21]*ratio*.21));
+ return {h:four(h),sums,direct,e,vat,i:cash(e+vat),seq,tail,net};
+}
+function rateCard(d,defaults){
+ let a={...defaults,...d.tariefkaart};for(const r of d.rows)if(priced(r)&&r.code&&r.t)a[r.code]=r.t;
+ return a
+}
+
+// data
+// An authenticated Office-test workbench never reads the local demonstration store.
+const config=document.getElementById('cc-context');
+const cc=config?JSON.parse(config.textContent):null;
+const report=cc?location.pathname+'?draft_id='+encodeURIComponent(cc.draft):'';
+const localKey='CompanyControl.BouwCalc.v1.';
+const manuals=['Hoofdstuk','Paragraaf','Subtotaal','Tekst','Notitie','Verdisconteerd','Normaal','Stelpost','Meerwerk','Minderwerk'];
+const typeset=['free','stabu','nlsfb'];
+const isNumber=n=>Number.isFinite(n)&&Math.abs(n)<=1e10;
+function checkDoc(d){
+ const codes=new Set();
+ for(const r of d.rows){
+  if(source(d)||!['Hoofdstuk','Paragraaf'].includes(r.k))continue;
+  const code=(r.classCode??(r.g+(r.b?'.'+r.b:''))).trim(),system=r.system||'free';
+  const pattern=system==='free'?/^[\p{L}\p{N}][\p{L}\p{N} ._\/-]{0,39}$/u:/^[0-9]{2}(?:\.[0-9]{1,4}){0,3}$/;
+  if(!typeset.includes(system)||!pattern.test(code))return 'Controleer de classificatiecode van '+(r.s||'de kop')+'.';
+  if(codes.has(system+':'+code))return 'Classificatiecode '+code+' is dubbel.';
+  codes.add(system+':'+code)
+ }
+ return ''
+}
+function workbook(d,m,rates){
+ const packet=structuredClone(d);
+ packet.tariefkaart={...rates};
+ const z=compute(packet);
+ const c={...m,Status:'Concept',Calc_herkomst:source(packet)?'WpCalc 29':'Handmatig',Arbeidsuren:z.h,Directe_kosten:z.direct,Verkoopprijs:z.e,BTW_bedrag:z.vat,Inclusief_BTW:z.i};
+ return {schema:1,c,packet}
+}
+function verify(v,allowBlank=false){
+ const fail=()=>{throw Error('Ongeldig of onvolledig BouwCalc-bestand.')};
+ if(!v||v.schema!==1||!v.c||!v.packet)fail();
+ const {c,packet:d}=v;
+ const safe=(s,n)=>typeof s==='string'&&s.length<=n;
+ if(!Number.isSafeInteger(c.Revisie)||c.Revisie<1||c.Revisie>10000000||
+    !safe(c.Calculatienummer,60)||!safe(c.Projectnaam,240)||!safe(c.Opdrachtgever,240)||
+    typeof c.Deal_ID!=='string'||c.Deal_ID&&!validID(c.Deal_ID)||!allowBlank&&(!visible(c.Projectnaam)||!visible(c.Calculatienummer)))fail();
+ if(d.v!==29||!Array.isArray(d.rows)||!d.rows.length||d.rows.length>250||
+    !Array.isArray(d.tail)||d.tail.length>250||!d.tariefkaart||typeof d.tariefkaart!=='object'||
+    Array.isArray(d.tariefkaart)||Object.keys(d.tariefkaart).length>256)fail();
+ if(source(d)&&(!isNumber(d.doc)||!isNumber(d.e)))fail();
+ for(const [key,val] of Object.entries(d.tariefkaart)){
+  if(!/^[A-Za-z0-9_-]{1,16}$/.test(key)||['constructor','prototype','__proto__'].includes(key)||!isNumber(val)||val<0)fail()
+ }
+ const ids=new Set();
+ for(const r of d.rows){
+  if(!r||!manuals.includes(r.k)||!Number.isSafeInteger(r.id)||ids.has(r.id)||
+     !safe(r.s,4000)||!safe(r.g,80)||!safe(r.b,100)||!safe(r.u,32)||!safe(r.code,32)||
+     !['q','n','t','p'].every(k=>isNumber(r[k]))||![1,2,3,4].includes(r.c)||
+     ![0,9,21].includes(r.vat??21)||!safe(r.classCode??'',40)||!typeset.includes(r.system??'free'))fail();
+  ids.add(r.id);
+  for(const field of ['mult','f','pack','waste'])if(r[field]!=null&&(!isNumber(r[field])||r[field]<0))fail();
+  for(const field of ['Blok','Merk','Bouwtype','Discipline','NL_SfB','STABU','Vrije_code'])if(!safe(r[field]??'',100))fail();
+ }
+ for(const s of d.tail){
+  if(!s||!safe(s.s,300)||!isNumber(s.p)||![1,8].includes(s.type)||!Array.isArray(s.keys)||
+     s.keys.length>5||!s.keys.every(k=>[0,1,2,3,4].includes(k)))fail()
+ }
+ const z=compute(d);
+ for(const [k,n] of Object.entries({h:'Arbeidsuren',direct:'Directe_kosten',e:'Verkoopprijs',vat:'BTW_bedrag',i:'Inclusief_BTW'})){
+  if(!Number.isFinite(z[k])||z[k]!==c[n])throw Error('Verschil bij controle van '+n+'.')
+ }
+ return v
+}
+const cache=new Map();
+async function request(action,extra={}){
+ const post=action==='save';
+ const url=new URL(report,location.origin);url.searchParams.set('bouwcalc',action);
+ if(!post&&extra.id)url.searchParams.set('revision',extra.id);
+ const options={credentials:'same-origin',cache:'no-store',redirect:'error',mode:'same-origin'};
+ if(post){
+  const payload=new FormData();
+  for(const [k,v] of Object.entries({draft_id:cc.draft,csrf:cc.csrf,action:'save_bouwcalc',expected_revision:cc.token,worksheet:JSON.stringify(extra)}))payload.append(k,v);
+  options.method='POST';options.body=payload
+ }
+ let response;
+ try{response=await fetch(url,options)}catch{throw Error('Geen bevestiging van CC. Controleer de revisielijst voordat je opnieuw opslaat.')}
+ if(response.status===409)throw Error('De calculatie is intussen gewijzigd. Bewaar je werk als bestand en open de actuele revisie opnieuw.');
+ if(!response.ok||!response.headers.get('content-type')?.includes('application/json'))throw Error('CC kon de revisie niet bevestigen. Controleer toegang en invoer.');
+ const data=await response.json();
+ if(data.error)throw Error(data.error);
+ return data
+}
+async function connect(){if(!cc){try{void localStorage.length}catch{throw Error('Geen lokale opslag. Bewaar het werkblad via Bestand.')}}}
+async function rateList(){return cc?cc.rates:manualRates}
+async function list(){
+ if(cc)return (await request('list')).records;
+ const results=[];
+ for(let i=0;i<localStorage.length;i++){
+  const k=localStorage.key(i);if(!k?.startsWith(localKey))continue;
+  try{const item=verify(JSON.parse(localStorage.getItem(k)));results.push({...item.c,ID:k})}catch{}
+ }
+ return results.sort((a,b)=>b.created-a.created)
+}
+async function getDoc(id){
+ let v=cc?(cache.get(id)||await request('open',{id})):JSON.parse(localStorage.getItem(id));
+ v=verify(structuredClone(v));
+ if(cc&&v.c.Deal_ID!==String(cc.deal))throw Error('Een ander dealnummer is aangetroffen.');
+ return v
+}
+async function saveDoc(d,z,m,rates){
+ const doc=verify(workbook(d,m,rates));
+ let id;
+ if(cc){
+  const result=await request('save',doc);
+  id=result.id;
+  const saved=verify(result.data);
+  if(saved.c.Deal_ID!==String(cc.deal)||JSON.stringify(saved.packet)!==JSON.stringify(doc.packet))throw Error('CC heeft een afwijkende revisie teruggegeven. Open de revisielijst.');
+  cache.set(id,saved);cc.token=result.token;cc.next=saved.c.Revisie+1
+ }else{
+  doc.c.created=Date.now();id=localKey+crypto.randomUUID();
+  localStorage.setItem(id,JSON.stringify(doc));
+ }
+ const readBack=await getDoc(id);
+ if(readBack.c.Calculatienummer!==m.Calculatienummer||readBack.c.Verkoopprijs!==z.e||readBack.c.Inclusief_BTW!==z.i)throw Error('De opgeslagen revisie wijkt af. Controleer de revisielijst.');
+ return {...readBack.c,ID:id}
+}
+
+// native
+// A native copy is shown only when its reviewed costs can be represented exactly.
+function copyFromCC(ctx){
+ if(!ctx?.lines?.length||ctx.custom)return null;
+ const doc=newDoc(),seen=new Set(),headings=new Map(),linesByHead=new Map();
+ doc.rows=[];let id=0,chapter=0;
+ for(const row of ctx.lines){
+  const key=Number(row.heading_id||0);
+  if(!linesByHead.has(key))linesByHead.set(key,[]);
+  linesByHead.get(key).push(row)
+ }
+ function append(key,g,b){
+  for(const a of linesByHead.get(key)||[]){
+   if(a.rule_type!=='normal'||a.price_source_type!=='manual'||a.building_element_id||
+      a.material_loss_percent||a.extra_labor_hours||String(a.line_id).startsWith('rcp-')||seen.has(a.line_id))return false;
+   seen.add(a.line_id);
+   const costs=a.cost_components;
+   const parts=['material','equipment','subcontract'].map(k=>Number(costs[k]));
+   const q=Number(a.quantity_decimal),n=Number(a.labor_norm),t=Number(a.labor_hourly_rate);
+   if(parts.filter(Boolean).length>1||Number(costs.other)!==0||!(q>0)||
+      Math.abs(n*t-Number(costs.labor))>.0001||![0,9,21].includes(Number(a.vat_percent)))return false;
+   const r=line(++id,g,b,'Normaal');
+   Object.assign(r,{ccLine:a.line_id,s:a.description,u:a.unit||'st',q,n,t,code:a.labor_rate_code||'',
+    p:parts.find(Boolean)||0,c:parts[1]?2:parts[2]?3:1,vat:Number(a.vat_percent)});
+   if(Math.abs(nativeParts(r).price-Number(a.direct_total))>.005)return false;
+   doc.rows.push(r)
+  }
+  return true
+ }
+ for(const h of ctx.headings||[]){
+  const parent=h.parent_heading_id?headings.get(+h.parent_heading_id):null;
+  if(h.parent_heading_id&&!parent)return null;
+  const g=parent?parent.g:String(++chapter).padStart(2,'0');
+  const b=parent?(parent.b?parent.b+'.':'')+(++parent.children):'';
+  headings.set(+h.id,{g,b,children:0});
+  doc.rows.push({...line(++id,g,b,b?'Paragraaf':'Hoofdstuk'),s:h.title,system:h.code_system,classCode:h.heading_code});
+  if(!append(+h.id,g,b))return null
+ }
+ if(linesByHead.has(0)){
+  const g=String(++chapter).padStart(2,'0');
+  doc.rows.push({...line(++id,g,'','Hoofdstuk'),s:'Algemeen'});
+  if(!append(0,g,''))return null
+ }
+ if(seen.size!==ctx.lines.length||doc.rows.length>250)return null;
+ for(const [i,k] of ['ak','risk','profit'].entries())doc.tail[i+1].p=Number(ctx.defaults?.[k]||0)/100;
+ if(compute(doc).direct!==cash(ctx.direct))return null;
+ return doc
+}
+if(cc)cc.native=copyFromCC(cc);
+
+// view
+const folded=new Set(),overviewFolded=new Set();
+let tree=[];
+const $=id=>document.getElementById(id);
+function el(p,t,v='',cl=''){let e=document.createElement(t);if(cl)e.className=cl;e.textContent=v;p.append(e);return e}
+function btn(p,v,action,cl=''){const b=el(p,'button',v,cl);b.onclick=action;return b}
+function opt(p,key,text){const o=el(p,'option',text);o.value=key;return o}
+function choose(p,label,choices,val,fn){let s=el(p,'select');s.setAttribute('aria-label',label);for(const [k,v] of choices)opt(s,k,v);s.value=val;s.onchange=()=>{remember();fn(s.value);dirty=true;update()};return s}
+const opts=vals=>vals.map(v=>[v,v]);
+const textVal=n=>String(n??'').replace('.',',');
+const defaultRate=()=>({...manualRates,...activeRates});
+let activeRates={},records=[],deals=new Map(),d=newDoc(),rates=defaultRate(),sel=1,dirty=false,online=false,busy=false,pending=false,rev=1,base=null,z,history=[],bad=new Set(),drawn=[],section='sheet',broad=false,discard=null,verified='',reason='',extended=false;
+function notice(message='',cl='',url=''){
+ const e=$('alert');e.hidden=!message;e.className=cl;e.replaceChildren();if(!message)return;
+ el(e,'span',message,'spacer');if(url){const a=el(e,'a','Terug naar CC');a.href=url;a.target='_self'}
+ btn(e,'Sluiten',()=>notice())
+}
+function ask(fn){
+ if(busy)return;if(!dirty){fn();return}
+ notice('Dit werkblad bevat nog niet-opgeslagen wijzigingen.');let area=$('alert');area.lastChild.textContent='Terug';
+ let b=btn(area,'Wijzigingen verlaten',()=>{notice();fn()}); area.insertBefore(b,area.children[1])
+}
+function remember(){
+ history.push({rows:structuredClone(d.rows),tail:structuredClone(d.tail),sel,rates:{...rates}});if(history.length>35)history.shift();$('undo').disabled=false
+}
+function input(p,label,r,key,{number=false,step=4,min=0,max=1e8,limit=200,placeholder='',after,area=false,special}={}){
+ let e=el(p,area?'textarea':'input','',''+(number?'num':''));e.autocomplete='off';e.setAttribute('aria-label',label);e.placeholder=placeholder;e.maxLength=limit;
+ if(area)e.rows=1;
+ const val=()=>special?special():r[key];
+ e.value=number?textVal(val()):val()??'';if(number)e.inputMode='decimal';e.title=number?label:e.value;
+ let changed=false;
+ e.onfocus=()=>{changed=false;if(number)e.select()};
+ e.oninput=()=>{
+  if(!changed){remember();changed=true}dirty=true;let v=e.value;
+  if(number){
+   const s=v.trim().replace(',','.'),n=Number(s||0);
+   if(s&&!/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(s)||n<min||n>max||(s.split('.')[1]?.length||0)>step){bad.add(e);e.setAttribute('aria-invalid','true');update();return}
+   bad.delete(e);e.removeAttribute('aria-invalid');v=n
+  }else e.title=v;
+  if(!special)r[key]=v;after?.(v,e);update()
+ };
+ e.onblur=()=>{if(number&&!bad.has(e))e.value=textVal(val())};
+ return e
+}
+function meta(){return {Calculatienummer:$('nr').value.trim(),Projectnaam:$('project').value.trim(),Opdrachtgever:$('client').value.trim(),Deal_ID:dealId(),Revisie:rev}}
+function dealId(){
+ if(cc)return String(cc.deal);
+ let value=$('deal').value;if(value!=='link')return value;
+ const s=$('dealLink').value.trim();if(validID(s))return s;
+ try{const u=new URL(s);const v=u.searchParams.get('id');if(u.pathname==='/office-test/crm/verkoopkansen/fase'&&validID(v))return v}catch{}
+ return ''
+}
+function dealChange(){const id=dealId();$('external').hidden=$('deal').value!=='link'||broad;$('dealInfo').textContent=id?'Deal-ID '+id+' · Controleer de projectnaam.':'Gebruik een deallink uit BREBO CRM of een deal-ID.'}
+function setDeals(id=''){
+ let s=$('deal');s.replaceChildren();deals.clear();opt(s,'','Zonder deal');
+ for(let r of records)if(validID(r.Deal_ID)&&!deals.has(r.Deal_ID))deals.set(r.Deal_ID,r);
+ for(let [key,r] of deals)opt(s,key,(r.Projectnaam||'Deal')+' · '+key);
+ if(cc){s.replaceChildren();opt(s,String(cc.deal),cc.title+' · '+cc.deal);s.disabled=true;dealChange();return}
+ opt(s,'link','Andere CRM-deal…');
+ if(id&&!deals.has(id)){$('dealLink').value=id;s.value='link'}else{s.value=id;$('dealLink').value=''}
+ dealChange()
+}
+$('deal').onchange=()=>{
+ const r=deals.get($('deal').value);if(r){$('project').value=r.Projectnaam||'';$('client').value=r.Opdrachtgever||''}
+ dirty=true;dealChange();update()
+};
+for(let id of ['project','nr','client','dealLink'])$(id).oninput=()=>{dirty=true;dealChange();update()};
+function updateHeader(){
+ $('docLabel').textContent=base?'Revisie van '+base.Calculatienummer:source(d)?'WpCalc 29 · '+d.doc:'Nieuwe calculatie';
+ $('docLabel').title=$('docLabel').textContent;$('rev').textContent='R'+rev;
+ $('origin').hidden=!cc;$('origin').href=report;
+ $('deal').disabled=!!cc||!!base?.Deal_ID;$('dealLink').disabled=$('deal').disabled;
+ $('save').textContent=base?'Revisie opslaan':'Concept opslaan';
+ $('archive').disabled=busy;
+ if(cc){$('docLabel').textContent='CC · '+cc.number+' · '+cc.title;$('docLabel').title=$('docLabel').textContent}
+
+}
+function start(data=newDoc(),parent=null,fields={}){
+ folded.clear();overviewFolded.clear();
+ d=data;base=parent;rates=rateCard(d,defaultRate());if(!parent&&!source(d)&&d.rows[1]&&!fields.restore)d.rows[1].t=rates.A;
+ $('project').value=parent?.Projectnaam||fields.title||cc?.title||'';$('client').value=parent?.Opdrachtgever||fields.client||cc?.client||'';
+ rev=parent?Math.max(1,num(parent.Revisie))+1:1;
+ $('nr').value=parent?nextNr(parent.Calculatienummer):source(d)?'WP-'+d.doc+'-'+String(Date.now()).slice(-5):'';
+ if(!parent&&cc){rev=cc.next;$('nr').value=nextNr(cc.number)}
+ if(parent&&cc){rev=Math.max(cc.next,parent.Revisie+1);$('nr').value=nextNr(cc.number)}
+ setDeals(parent?.Deal_ID||fields.deal||'');sel=Math.max(0,d.rows.findIndex(priced));history=[];bad.clear();pending=false;verified='';dirty=(source(d)&&!parent)||!!fields.restore;extended=false;
+ $('find').value='';$('lines').replaceChildren();notice();updateHeader();draw();view('sheet');$('grid').scrollTop=0;$('grid').scrollLeft=0;
+ if(sel>=5&&drawn[sel])drawn[sel].tr.scrollIntoView({block:'center'});
+ if(parent)notice('Revisie '+rev+' staat klaar. De oorspronkelijke calculatie blijft behouden.','ok');
+}
+function nextNr(n){const name=(n||'CALC').replace(/-R\d+$/i,'').slice(0,51);while(records.some(r=>r.Calculatienummer===name+'-R'+rev))rev++;return name+'-R'+rev}
+const cents=new Intl.NumberFormat('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2}).format;
+function update(){
+ z=compute(d);const m=meta(),wp=source(d);
+ const invalid=d.rows.findIndex(r=>priced(r)?!r.s.trim()||!(r.k==='Minderwerk'?r.q<0:r.q>0)||r.n<0||r.p<0||r.n>0&&!(r.t>0)||!wp&&r.s.length>200||r.f===0:!wp&&!r.s.trim());
+ reason=bad.size?'Controleer de gemarkeerde getallen.':invalid>=0?'Vul regel '+(invalid+1)+' volledig in.':!d.rows.some(priced)?'Voeg een kostenregel toe.':!Number.isFinite(z.i)||z.direct<0||z.e<0?'Controleer het totaal.':!m.Calculatienummer?'Vul het calculatienummer in.':!m.Projectnaam?'Vul de projectnaam in.':($('deal').value==='link')&&!validID(m.Deal_ID)?'Kies een CRM-deal.':records.some(r=>r.Calculatienummer===m.Calculatienummer)?'Kies een uniek nummer.':'';
+ if(!reason)reason=checkDoc(d);
+ const disabled=busy||!online||pending||!!reason||!!base&&!dirty;
+ $('archive').disabled=busy||!!bad.size; $('save').disabled=disabled;$('save').title=reason;
+ $('undo').disabled=!history.length;
+ selectionActions();
+ for(let id of ['addLine','addChapter','addGroup','extra','appendBtn'])$(id).disabled=d.rows.length>=250;
+ for(let i=0;i<drawn.length;i++){
+  const w=drawn[i];if(!w.h)continue;const [hrs,val]=z.seq[i];
+  if(w.h.tagName==='INPUT'){if(document.activeElement!==w.h&&!bad.has(w.h))w.h.value=textVal(+hrs.toFixed(4))}else w.h.textContent=fmt(hrs);
+  w.v.textContent=cents(val);w.v.title=euro(val);
+  if(w.rate&&document.activeElement!==w.rate&&!bad.has(w.rate))w.rate.value=textVal(d.rows[i].t);
+  if(w.norm&&document.activeElement!==w.norm&&!bad.has(w.norm))w.norm.value=textVal(d.rows[i].n);
+ }
+ const stats=[['Arbeidsuren',fmt(z.h)+' u'],['Directe kosten',euro(z.direct)],['Staartkosten',euro(cash(z.e-z.direct))],['Excl. btw',euro(z.e)],['Btw',euro(z.vat)],['Incl. btw',euro(z.i)]];
+ if(!$('stats').children.length)for(const [label] of stats){let a=el($('stats'),'div');el(a,'small',label);el(a,'b')}
+ stats.forEach(([,value],i)=>$('stats').children[i].lastChild.textContent=bad.size?'—':value);
+ let state=$('state');state.className=bad.size||pending?'bad':'';
+ state.textContent=busy?'Bezig…':pending?'Controleer de revisie in CC':!online?'Nog niet verbonden':reason||(!dirty&&verified?'Opgeslagen · '+verified:dirty?'Niet opgeslagen':base?'Concept · ongewijzigd':'Klaar');
+ $('hintText').textContent=wp?'WpCalc '+d.doc+' · bron '+euro(d.e)+' excl. · verschil '+euro(z.e-d.e)+' · 21% btw':'Norm in uren per eenheid · Prijs exclusief arbeid · Enter naar de volgende regel';
+ $('hintText').title=$('hintText').textContent;
+}
+function selectionActions(){
+ const r=d.rows[sel],inactive=!r||drawn[sel]?.tr.hidden;
+ $('remove').disabled=inactive||d.rows.length===1||!!tree[sel]?.size||source(d)&&heading(r);
+ $('copy').disabled=inactive||heading(r)||d.rows.length>=250;
+}
+function select(i){
+ if(sel===i||Array.from(bad).some(e=>$('detail').contains(e)))return;
+ drawn[sel]?.tr.classList.remove('selected');sel=i;drawn[i]?.tr.classList.add('selected');extended=false;details();update()
+}
+function details(){
+ const e=$('detail');e.replaceChildren();const r=d.rows[sel];if(!r)return;
+ el(e,'strong','Regel '+(sel+1));el(e,'span',r.k+' · '+(r.g||'–')+(r.b?'.'+r.b:''));
+ if(!source(d)&&['Hoofdstuk','Paragraaf'].includes(r.k)){
+  if(!r.system)r.system='free';
+  if(!r.classCode)r.classCode=r.g+(r.b?'.'+r.b:'');
+  choose(e,'Classificatie',[['free','Eigen code'],['stabu','STABU'],['nlsfb','NL-SfB']],r.system,v=>{r.system=v}).className='classify';
+  input(e,'Classificatiecode',r,'classCode',{limit:40,after:v=>{
+    const b=drawn[sel].tr.querySelector('.kind');b.textContent=v;
+    if(r.k==='Hoofdstuk')$('jump').querySelector('option[value="'+sel+'"]').textContent=v+' · '+r.s;
+    filterRules()
+  }}).className='headingCode';
+  if(r.k==='Paragraaf'&&r.b.split('.').length<8)btn(e,'+ Subparagraaf',()=>add('Subparagraaf'));
+ }
+ if(!source(d)&&priced(r)){
+  btn(e,extended?'Minder velden':'Meer velden',()=>{if(bad.size)return;extended=!extended;details()});
+  if(extended)for(const [label,k] of [['Factor','f'],['Blok','Blok'],['Type','Bouwtype'],['Merk','Merk'],['NL-SfB','NL_SfB'],['STABU','STABU'],['Vrije code','Vrije_code']]){
+   const l=el(e,'label',label);if(k==='f'&&r.f==null)r.f=1;
+   input(l,label,r,k,k==='f'?{number:true,step:2,min:.01}:{limit:65})
+  }
+  if((r.pack||r.waste||r.mult>1)&&!extended)el(e,'span','Verbruik '+(r.mult||1)+' · Handelsmaat '+(r.pack||0)+' · Verlies '+(r.waste||0)+'%');
+ }
+ el(e,'span','','spacer');
+ if(!heading(r)){
+  const move=s=>{if(bad.size)return;const j=sel+s;if(!d.rows[j]||heading(d.rows[j])||r.g!==d.rows[j].g||r.b!==d.rows[j].b)return;remember();[d.rows[j],d.rows[sel]]=[r,d.rows[j]];sel=j;dirty=true;draw(sel)};
+  for(let s of [-1,1]){const n=d.rows[sel+s],b=btn(e,s>0?'↓':'↑',()=>move(s));b.title=s>0?'Regel omlaag':'Regel omhoog';b.disabled=!n||heading(n)||r.g!==n.g||r.b!==n.b}
+ }
+}
+function draw(focusIndex=-1){
+ $('lines').replaceChildren();drawn=[];bad.clear();
+ tree=outline(d.rows);
+ const keys=new Set(tree.filter(n=>n.size).map(n=>n.key));
+ for(const saved of [folded,overviewFolded])for(const key of saved)if(!keys.has(key))saved.delete(key);
+ if(focusIndex>=0)reveal(focusIndex);
+ const wp=source(d),frag=document.createDocumentFragment(),jump=$('jump');jump.replaceChildren();opt(jump,'','Naar hoofdstuk…');
+ for(const [i,r] of d.rows.entries()){
+  const idx=i+1,pr=priced(r),hd=heading(r),tr=el(frag,'tr','',r.k==='Hoofdstuk'?'chapter':r.k==='Paragraaf'?'group':hd?'subtotal':r.k==='Minderwerk'?'credit':pr?'':'memo'),w={tr};drawn.push(w);
+  if(r.k==='Hoofdstuk')opt(jump,i,(r.classCode||r.g)+' · '+r.s);
+  tr.classList.toggle('selected',sel===i);tr.onfocusin=tr.onclick=e=>{if(!e.target.closest('.foldRow'))select(i)};
+  const cell=(s='',cl='')=>el(tr,'td',s,cl);
+  cell(idx).title='Selecteer regel '+idx;
+  const name=cell();
+  if(!pr){
+   name.colSpan=hd?8:11;const wrap=el(name,'div','','flex');
+   const label=hd?(r.k==='Subtotaal'?r.k:r.classCode||r.g+(r.b?'.'+r.b:'')):r.k;
+   if(tree[i].parents.length)wrap.classList.add(['','indent','indent2','indent3','indent4'][Math.min(4,tree[i].parents.length)]);
+   if(tree[i].size){
+    w.toggle=btn(wrap,label,()=>toggleRow(i),'kind foldRow');w.toggle.type='button';
+   }else el(wrap,'span',label,hd&&r.k!=='Subtotaal'?'kind emptyGroup':'kind');
+   w.name=input(wrap,r.k+' '+idx,r,'s',{area:!hd,limit:wp||!hd?4000:200,placeholder:r.k,after:v=>{if(r.k==='Hoofdstuk')jump.querySelector('option[value="'+i+'"]').textContent=(r.classCode||r.g)+' · '+v}});
+   if(w.toggle)w.badge=el(wrap,'span',tree[i].size+(tree[i].size===1?' regel':' regels'),'foldCount');
+   if(hd){w.h=cell('','out');w.v=cell('','out');cell()}
+   continue
+  }
+  w.name=input(name,'Omschrijving '+idx,r,'s',{limit:wp?1500:200,placeholder:'Werkzaamheid of materiaal'});
+  w.q=input(cell(),'Aantal '+idx,r,'q',{number:true,min:r.k==='Minderwerk'?-1e8:0,max:r.k==='Minderwerk'?0:1e8,step:wp?14:4});
+  input(cell(),'Eenheid '+idx,r,'u',{limit:20});
+  w.norm=input(cell(),'Norm '+idx,r,'n',{number:true,step:wp?12:4,after:v=>{if(v&&!r.t)r.t=rates[r.code]||0}});
+  const codes=[...new Set(['',...Object.keys(rates),r.code])];
+  w.code=choose(cell(),'Tariefcode '+idx,codes.map(k=>[k,k||'–']),r.code,v=>{r.code=v;if(v)r.t=rates[v]||0});
+  w.rate=input(cell(),'Uurtarief '+idx,r,'t',{number:true,step:2,after:v=>{if(v!==rates[r.code]){r.code='';w.code.value=''}}});
+  const kinds=groups.slice(1).map((v,j)=>[j+1,v]);if(r.k==='Minderwerk')kinds.pop();
+  choose(cell(),'Kostensoort '+idx,kinds,r.c,v=>{r.c=+v;if(!['Minderwerk','Meerwerk'].includes(r.k))r.k=r.c===4?'Stelpost':'Normaal';details()});
+  w.p=input(cell(),'Prijs '+idx,r,'p',{number:true,step:wp?8:2});
+  w.h=input(cell(),'Uren '+idx,r,'',{number:true,min:r.k==='Minderwerk'?-1e8:0,max:r.k==='Minderwerk'?0:1e8,step:4,special:()=>+(r.n*r.q*(r.f??1)).toFixed(4),after:v=>{if(r.q)r.n=Number((v/(r.q*(r.f??1))).toFixed(wp?10:4));if(r.n&&!r.t)r.t=rates[r.code]||0}});
+  w.v=cell('','out');
+  choose(cell(),'Btw '+idx,[21,9,0].map(x=>[x,x+'%']),r.vat??21,v=>r.vat=+v).disabled=wp;
+  if(r.k==='Minderwerk'&&wp)w.h.disabled=w.norm.disabled=true;
+ }
+ $('lines').append(frag);jump.hidden=jump.options.length<3;details();update();filterRules();
+ if(focusIndex>=0)focusRow(focusIndex)
+}
+function reveal(i){
+ for(const j of [...tree[i].parents,i])folded.delete(tree[j].key)
+}
+function focusRow(i){
+ const w=drawn[i];if(!w)return;
+ $('find').value='';reveal(i);filterRules();select(i);
+ w.tr.scrollIntoView({block:'nearest'});w.name.focus({preventScroll:true});w.name.select()
+}
+function foldLabel(button,label,closed){
+ button.setAttribute('aria-expanded',String(!closed));
+ button.title=label+(closed?' uitklappen':' inklappen');
+ button.setAttribute('aria-label',button.title)
+}
+function canFold(){
+ if(!bad.size)return true;
+ const e=bad.values().next().value;
+ $('find').value='';filterRules();e.focus();return false
+}
+function toggleRow(i){
+ if(!canFold())return;
+ const key=tree[i].key;
+ if(folded.has(key))folded.delete(key);else folded.add(key);
+ filterRules()
+}
+$('foldAll').onclick=()=>{
+ if(!canFold())return;
+ for(const n of tree)if(n.size&&!n.parents.length)folded.add(n.key);
+ filterRules();$('grid').scrollTop=0
+};
+$('unfoldAll').onclick=()=>{
+ const anchor=drawn.find(w=>!w.tr.hidden&&w.tr.getBoundingClientRect().bottom>$('grid').getBoundingClientRect().top+32);
+ folded.clear();filterRules();anchor?.tr.scrollIntoView({block:'start'})
+};
+function filterRules(){
+ const q=$('find').value.trim(),shown=shownRows(d.rows,tree,folded,q);
+ let count=0,canClose=false;
+ drawn.forEach(({tr,toggle,badge},i)=>{
+  tr.hidden=!shown[i];if(shown[i])count++;
+  if(!toggle)return;
+  const node=tree[i],closed=!q&&folded.has(node.key);
+  foldLabel(toggle,toggle.textContent,closed);badge.hidden=!closed;
+  toggle.disabled=!!q;
+  if(q)toggle.title='Wis de zoekopdracht om in of uit te klappen';
+  if(!node.parents.length&&!closed)canClose=true;
+ });
+ $('count').textContent=count===drawn.length?count:count+' / '+drawn.length;
+ $('count').title=count+' van '+drawn.length+' regels zichtbaar';
+ $('foldTools').hidden=!tree.some(n=>n.size);
+ $('foldAll').disabled=!!q||!canClose;
+ $('unfoldAll').disabled=!!q||!folded.size;
+ if(!q&&!shown[sel]){
+  const parent=tree[sel]?.parents.findLast(i=>shown[i]);
+  if(parent!=null)select(parent)
+ }
+ selectionActions()
+}
+function add(k,duplicate=false,append=false){
+ if(bad.size||d.rows.length>=250)return;
+ if(source(d)&&['Subparagraaf','Meerwerk'].includes(k)){notice('Deze uitbreiding is alleen beschikbaar op een handmatig werkblad.');return}
+ if(k==='Subparagraaf'&&(!d.rows[sel]?.b||d.rows[sel].b.split('.').length>=8)){
+  notice('Selecteer een paragraaf met minder dan acht niveaus.');return
+ }
+ remember();let i=append?d.rows.length-1:sel,r=d.rows[i],g=r?.g||'01',b=r?.b??'1',pos=i+1;
+ if(k==='Hoofdstuk'){g=String(Math.max(0,...d.rows.map(x=>+x.g||0))+1).padStart(2,'0');b='';pos=d.rows.length}
+ else if(k==='Subparagraaf'){
+  const prefix=b+'.';
+  b=prefix+String(Math.max(0,...d.rows.filter(x=>x.g===g&&x.b.startsWith(prefix)).map(x=>Number(x.b.slice(prefix.length).split('.')[0])||0))+1);
+  while(pos<d.rows.length&&d.rows[pos].g===g&&(d.rows[pos].b===r.b||d.rows[pos].b.startsWith(prefix)))pos++;
+  k='Paragraaf'
+ }
+ else if(k==='Paragraaf'){b=String(Math.max(0,...d.rows.filter(x=>x.g===g).map(x=>parseInt(x.b,10)||0))+1);while(pos<d.rows.length&&d.rows[pos].g===g&&d.rows[pos].k!=='Subtotaal')pos++}
+ else if(r?.k==='Subtotaal'){pos=i;b=d.rows[i-1]?.b||'1'}
+ let id=Math.max(0,...d.rows.map(x=>+x.id||0))+1;
+ const x=duplicate?{...r,id}:line(id,g,b,k);
+ if(duplicate){delete x.ccLine}
+ if(!duplicate&&(k==='Hoofdstuk'||k==='Paragraaf')){x.system='free';x.classCode=g+(b?'.'+b:'')}if(!duplicate){x.code=rates.A?'A':Object.keys(rates)[0]||'';if(priced(x))x.t=rates[x.code]||0}
+ d.rows.splice(pos,0,x);sel=pos;dirty=true;$('find').value='';draw(pos);update()
+}
+$('addLine').onclick=()=>add('Normaal');$('appendBtn').onclick=()=>add('Normaal',false,true);
+$('addChapter').onclick=()=>add('Hoofdstuk');$('addGroup').onclick=()=>add('Paragraaf');
+$('extra').onchange=e=>{if(e.target.value)add(e.target.value);e.target.value=''};
+$('copy').onclick=()=>add(d.rows[sel].k,true);
+$('remove').onclick=()=>{if(bad.size)return;remember();d.rows.splice(sel,1);sel=Math.min(sel,d.rows.length-1);dirty=true;draw()};
+$('undo').onclick=()=>{let u=history.pop();if(!u)return;Object.assign(d,{rows:u.rows,tail:u.tail});sel=u.sel;rates=u.rates;dirty=true;draw()};
+$('jump').onchange=e=>{if(e.target.value){focusRow(+e.target.value);e.target.value=''}};
+$('find').oninput=filterRules;
+$('grid').onkeydown=ev=>{
+ if(ev.key!=='Enter'||ev.target.tagName!=='INPUT'||ev.isComposing)return;ev.preventDefault();const step=ev.shiftKey?-1:1;
+ const label=ev.target.getAttribute('aria-label')?.replace(/ \d+$/,'');
+ for(let i=sel+step;i>=0&&i<drawn.length;i+=step){const row=drawn[i].tr;if(row.hidden)continue;let e=Array.from(row.querySelectorAll('input:not(:disabled)')).find(a=>a.getAttribute('aria-label')?.replace(/ \d+$/,'')===label);if(e){e.focus();e.select();return}}
+ if(step>0&&sel===d.rows.length-1&&d.rows[sel]?.s)add('Normaal')
+};
+
+function block(id,title,info,columns){
+ const wrap=el($(id),'div','','block');el(wrap,'h2',title);if(info)el(wrap,'p',info);
+ const t=el(wrap,'table'),tr=el(el(t,'thead'),'tr');columns.forEach(x=>el(tr,'th',x));return el(t,'tbody')
+}
+function row(t,items,cl=''){const tr=el(t,'tr','',cl);return items.map(x=>el(tr,'td',x))}
+function ratePanel(){
+ $('rates').replaceChildren();const wp=source(d);
+ const t=block('rates','Arbeidstarieven',wp?'De bronprijzen blijven gelden tot je ze hier wijzigt.':'Een wijziging geldt voor alle regels met deze code in dit concept. De tariefkaart in CC blijft gelijk.',['Code','Herkomst','Tarief per uur (€)']);
+ for(const [code,amt] of Object.entries(rates)){
+  const a=row(t,['Tarief '+code,wp&&d.rows.some(r=>r.code===code&&r.n)?'WpCalc':activeRates[code]===amt?'CC':'Werkblad','']);
+  input(a[2],'Tarief '+code,rates,code,{number:true,min:.01,step:2,after:v=>{for(let r of d.rows)if(r.code===code&&priced(r))r.t=v}})
+ }
+ const b=block('rates','Opslagen',wp?'Grondslag per post uit WpCalc.':'BouwCalc rekent elke volgende opslag over het voorgaande subtotaal.',['Post','Grondslag','Percentage (%)']);
+ d.tail.forEach((s,i)=>{const a=row(b,[s.s,wp&&s.type===1?s.keys.map(j=>groups[j]).join(', '):i?'Vorig subtotaal':'Directe kosten','']);input(a[2],'Opslag '+(i+1),s,'p',{number:true,step:wp?8:2,max:100,special:()=>+(s.p*100).toFixed(8),after:v=>s.p=v/100})})
+}
+function tailPanel(){
+ $('tail').replaceChildren();const wp=source(d);
+ const t=block('tail','Staartblad',wp?'De bron gebruikt ongeronde bedragen tot en met het eindtotaal.':'Bedragen per kostenpost, met de opslagen in de volgorde van het staartblad.',['Kostenpost','Grondslag','Opslag','Bedrag']);
+ groups.forEach((s,i)=>row(t,[s,'','',euro(z.sums[i])]));
+ row(t,['Directe kosten','','',euro(z.direct)],'strong');
+ z.tail.forEach(x=>row(t,[x.s,euro(x.base),fmt(x.p*100,6)+'%',euro(cash(x.amount))]));
+ const diff=cash(z.e-z.direct-z.tail.reduce((a,x)=>a+cash(x.amount),0));
+ if(diff)row(t,['Afronding','','',euro(diff)]);
+ row(t,['Verkoopprijs excl. btw','','',euro(z.e)],'strong');
+ if(wp)row(t,['Btw 21%','','',euro(z.vat)]);
+ else for(let v of [0,9,21])if(z.net[v]){let n=z.net[v]*(z.direct?z.e/z.direct:1);row(t,['Btw '+v+'%',euro(n),'',euro(cash(n*v/100))])}
+ row(t,['Totaal incl. btw','','',euro(z.i)],'strong')
+}
+function overview(){
+ $('overview').replaceChildren();const t=block('overview','Hoofdstukken en paragrafen','Klik op een omschrijving om naar de bijbehorende regels te gaan.',['Omschrijving','Uren','Directe kosten']);
+ const sections=new Map();
+ d.rows.forEach((r,i)=>{if(!['Hoofdstuk','Paragraaf'].includes(r.k))return;const a=row(t,['',fmt(z.seq[i][0]),euro(z.seq[i][1])],r.k==='Hoofdstuk'?'strong':'');
+ if(r.k==='Hoofdstuk')sections.set(i,{cell:a[0],children:[]});
+ else sections.get(tree[i].parents[0])?.children.push(a[0].parentNode);
+ const code=r.classCode||r.g+(r.b?'.'+r.b:''),label=r.s.trimStart();
+ const title=code&&[code+'. ',code+' '].some(prefix=>label.startsWith(prefix))?label:code+'  '+label;
+ btn(a[0],title,()=>{view('sheet');focusRow(i)},r.k==='Hoofdstuk'?'groupLink':'groupLink subLink')});
+ for(const [i,{cell,children}] of sections){
+  if(!children.length)continue;
+  const key=tree[i].key;
+  const toggle=btn(cell,'',()=>{
+   if(overviewFolded.has(key))overviewFolded.delete(key);else overviewFolded.add(key);
+   syncGroup()
+  },'foldRow');
+  cell.prepend(toggle);
+  function syncGroup(){
+   const closed=overviewFolded.has(key);
+   foldLabel(toggle,'Hoofdstuk '+d.rows[i].g,closed);
+   for(const tr of children)tr.hidden=closed
+  }
+  syncGroup()
+ }
+ row(t,['Totaal',fmt(z.h),euro(z.direct)],'strong')
+}
+function view(id){
+ if(bad.size){notice('Corrigeer eerst de rood gemarkeerde waarden.','err');return}
+ for(const s of ['sheet','rates','tail','overview','list'])$(s).hidden=id!==s;
+ section=id;document.querySelectorAll('[data-panel]').forEach(x=>{x.classList.toggle('on',x.dataset.panel===id);x.setAttribute('aria-pressed',String(x.dataset.panel===id))});
+ $('open').classList.toggle('green',id==='list');$('stats').hidden=id==='list';$('save').hidden=id==='list';
+ if(id==='rates')ratePanel();if(id==='tail')tailPanel();if(id==='overview')overview();if(id==='list')options();
+ $('meta').hidden=broad||id==='list';$('external').hidden=broad||id==='list'||$('deal').value!=='link';$('collapse').hidden=id==='list'
+}
+for(let b of document.querySelectorAll('[data-panel]'))b.onclick=()=>view(b.dataset.panel);
+$('collapse').onclick=()=>{broad=!broad;$('collapse').textContent=broad?'Projectvelden ↓':'Meer ruimte ↑';view(section)};
+$('new').onclick=()=>ask(()=>{broad=false;$('collapse').textContent='Meer ruimte ↑';start();$('nr').focus()});
+$('close').onclick=()=>view('sheet');
+function options(){
+ const f=$('filter').value.toLowerCase().trim(),box=$('options');box.replaceChildren();let matches=records.filter(r=>[r.Calculatienummer,r.Projectnaam,r.Opdrachtgever,r.Deal_ID].join(' ').toLowerCase().includes(f));
+ if(!matches.length){el(box,'p',online?'Geen calculaties gevonden.':'CC wordt geladen.');return}
+ const t=el(box,'table'),tr=el(el(t,'thead'),'tr');
+ for(let s of ['Nummer','Project en opdrachtgever','Status','Uren','Excl. btw','Actie'])el(tr,'th',s);
+ const body=el(t,'tbody');
+ for(let r of matches){
+  const a=row(body,['',r.Projectnaam||'—',r.Status,fmt(num(r.Arbeidsuren)),euro(num(r.Verkoopprijs)),'']);
+  const url=report;
+  btn(a[0],r.Calculatienummer,()=>ask(()=>loadDoc(r.ID)),'groupLink');
+  el(a[0],'small','R'+(r.Revisie||1)+' · '+(r.Calc_herkomst||'CC'));el(a[1],'small',r.Opdrachtgever||'');
+  if(r.Status==='Concept'&&!r.Offertenummer&&!r.Ketenstatus)btn(a[5],'Openen',()=>ask(()=>loadDoc(r.ID)));
+  else{let b=el(a[5],'a','Inzien ↗');b.href=url;b.target='_top'}
+ }
+}
+function busyState(on){busy=on;$('root').inert=on;update()}
+async function loadDoc(id){
+ busyState(true);notice('Calculatie en regels ophalen…','ok');
+ try{
+  const {c,packet}=await getDoc(id);start(packet,c)
+ }catch(e){notice(e.message,'err',report)}
+ finally{busyState(false)}
+}
+$('filter').oninput=options;
+async function sync(initial=false){
+ try{
+   await connect();online=true;
+   const [heads,tariffs]=await Promise.all([list(),rateList().catch(()=>({}))]);
+   records=heads;activeRates=tariffs;const current=$('deal').value;
+   if(current!=='link')setDeals(current);
+   if(initial&&!dirty){rates=defaultRate();if(!base&&!source(d)&&d.rows[1])d.rows[1].t=rates.A}
+   if(section==='list')options();
+ }catch(e){notice('CC · '+e.message,'err',report)}finally{update()}
+}
+$('open').onclick=()=>{if(section==='list'){view('sheet');return}$('filter').value='';view('list');sync()};
+$('reload').onclick=()=>{notice();sync()};
+async function importFile(f){
+ if(!f||busy)return;
+ if(!/\.calc$/i.test(f.name)||f.size>16777216||!f.size){notice('Kies één WpCalc 29-bestand van maximaal 16 MB.','err');return}
+ const previous=meta();busyState(true);notice('WpCalc controleren…','ok');
+ try{
+  const {read,original,pack}=CCWpCalc;let b=await f.arrayBuffer(),info={},a=read(b,info),tables=original(b);
+  a.wp=await pack(tables,f.name);a.tariefkaart=Object.create(null);
+  let t=tables.find(x=>x.name==='tarieven'),ix=k=>t.fields.findIndex(col=>col[0]===k);
+  for(let r of t.rows)if(r[ix('uurtarief')]&&r[ix('tarief')]>0&&/^[A-Z0-9_-]{1,16}$/i.test(r[ix('tariefgroep')]))a.tariefkaart[r[ix('tariefgroep')]]=r[ix('tarief')];
+  start(a,null,{...info,deal:previous.Deal_ID});
+  if(previous.Deal_ID){$('project').value=previous.Projectnaam;$('client').value=previous.Opdrachtgever}
+  if(cc){$('project').value=cc.title;$('client').value=cc.client}const precise=a.rows.some(r=>priced(r)&&(cash(r.q)!==r.q||cash(r.n)!==r.n));
+  notice('WpCalc '+a.doc+' · '+a.rows.length+' regels en '+fmt(a.h)+' uur gecontroleerd. '+(precise?'Hoeveelheid en norm worden op vier decimalen getoond. ':'')+'Controleer project en CRM-deal voor opslag.',precise?'':'ok')
+ }catch(e){notice('Import gestopt. '+(/^(Kies|Te veel|Onbekend|Meerdere|Afwijkende|Geen regels|Totaal|Kosten|Verschil|De verkoop)/.test(e.message)?e.message:'Dit bestand is geen ondersteund WpCalc 29-bestand.'),'err')}
+ finally{busyState(false)}
+}
+$('file').onchange=()=>{const f=$('file').files[0];$('file').value='';if(f)ask(()=>importFile(f))};
+document.addEventListener('dragover',e=>{e.preventDefault();$('drop').hidden=false});
+document.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('drop').hidden=true});
+document.addEventListener('drop',e=>{e.preventDefault();$('drop').hidden=true;const f=e.dataTransfer.files;if(f.length===1)ask(()=>importFile(f[0]));else notice('Sleep één .calc-bestand naar het werkblad.')});
+$('save').onclick=async()=>{
+ if(!online||pending||busy||reason||$('save').disabled)return;
+ const m=meta(),z0=compute(d);busyState(true);
+ try{
+  const c=await saveDoc(d,z0,m,rates);
+  pending=false;dirty=false;records.unshift(c);verified=c.Calculatienummer;base=c;rev=m.Revisie+1;$('nr').value=nextNr(verified);updateHeader();
+  notice(verified+' opgeslagen en gecontroleerd · '+d.rows.length+' regels · '+fmt(z0.h)+' uur · '+euro(z0.e)+' excl. btw. '+(cc?'Werkbladrevisie in CC. Offerte en bronregels zijn ongewijzigd.':'Op deze computer. Bewaar ook een bestand voor een andere browser.'),'ok',report)
+ }catch(e){notice(e.message,'err')}
+ finally{busyState(false)}
+};
+window.addEventListener('beforeunload',event=>{if(dirty||busy){event.preventDefault();event.returnValue=true}});
+
+$('archive').onclick=()=>{
+ if(busy||bad.size)return;
+ const m=meta(),packet=workbook(d,m,rates);
+ const blob=new Blob([JSON.stringify(packet)],{type:'application/json'});
+ const a=el(document.body,'a');a.download=(m.Calculatienummer||'BouwCalc').replace(/[^a-zA-Z0-9._-]/g,'-')+'.cccalc';
+ a.href=URL.createObjectURL(blob);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+};
+$('restore').onchange=()=>{
+ const f=$('restore').files[0];$('restore').value='';if(!f)return;
+ ask(async()=>{
+  busyState(true);
+  try{
+   if(f.size>1500000||!f.name.toLowerCase().endsWith('.cccalc'))throw Error('Kies een .cccalc-bestand van maximaal 1,5 MB.');
+   const v=verify(JSON.parse(await f.text()),true);
+   if(cc&&v.c.Deal_ID&&v.c.Deal_ID!==String(cc.deal))throw Error('Het bestand hoort bij een andere deal.');
+   start(v.packet,null,{restore:true,title:v.c.Projectnaam,client:v.c.Opdrachtgever,deal:v.c.Deal_ID});
+   if(!cc){rev=v.c.Revisie;$('nr').value=nextNr(v.c.Calculatienummer)}
+   rates={...rates,...v.packet.tariefkaart};dirty=true;updateHeader();update();notice('Bestand ingelezen. Controleer het werkblad voor opslag.','ok')
+  }catch(e){notice('Openen mislukt. '+e.message,'err')}finally{busyState(false)}
+ })
+};
+start();
+async function boot(){
+ const status=el($('views'),'span',cc?'CC · Werkblad':'Lokale proef','ccMode');
+ $('views').insertBefore(status,$('origin'));
+ await sync(true);
+ if(!online||dirty||busy||base||section!=='sheet')return;
+ if(cc){
+  if(records.length)await loadDoc(records[0].ID);
+  else if(cc.existing){
+   if(cc.native){start(cc.native,null,{title:cc.title,client:cc.client,restore:true});notice('Kopie van de CC-regels. Een werkbladrevisie laat de bron intact.','ok')}
+   else notice('Dit concept gebruikt speciale CC-regels. Open de bron in CC. Een nieuw werkblad blijft apart beschikbaar.','',report)
+  }
+  if(cc.stale)notice('De CC-bron is gewijzigd. Controleer de oorspronkelijke calculatie voor verdere verwerking.','',report)
+ }else if(!records.length){
+  $('nr').value='CC-001';$('project').value='Proefcalculatie';
+  Object.assign(d.rows[0],{s:'Kozijnen',system:'free',classCode:'01'});
+  Object.assign(d.rows[1],{s:'Kozijn herstellen',q:10,n:.25,t:47.50,p:21.20});
+  draw();update()
+ }
+}
+boot();
+})();
