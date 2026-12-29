@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 /** Real login and workbench requests against an empty, disposable MariaDB fixture. */
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit(1); }
+require_once __DIR__.'/lib/calc_http_diagnostics.php';
 $root = dirname(__DIR__, 2);
 $office = $root.'/office-independent';
 $dsn = getenv('OFFICE_CALC_CI_DSN') ?: 'mysql:host=127.0.0.1;port=3306;dbname=calc_workbench_ci;charset=utf8mb4';
@@ -218,13 +219,27 @@ if (!$serverReady) {
 }
 calcCheck(true, 'http_server_ready');
 $cookies = [];
-$send = static function(string $role,string $path,?array $form=null,array $extraHeaders=[]) use ($address,&$cookies): array {
+$send = static function(string $role,string $path,?array $form=null,array $extraHeaders=[]) use ($address,&$cookies,$process,$temp): array {
+    static $request = 0;
+    ++$request;
     $header = ['Content-Type: application/x-www-form-urlencoded','Origin: https://'.$address];
     if (!empty($cookies[$role])) $header[]='Cookie: '.implode('; ',array_map(static fn($key,$value)=>$key.'='.$value,array_keys($cookies[$role]),array_values($cookies[$role])));
     $context = stream_context_create(['http'=>['method'=>$form===null?'GET':'POST','follow_location'=>0,'ignore_errors'=>true,'timeout'=>10,
         'header'=>implode("\r\n",array_merge($header,$extraHeaders))."\r\n",'content'=>$form===null?'':http_build_query($form)]]);
-    $response = file_get_contents('http://'.$address.$path,false,$context);
-    if (!is_string($response)) throw new RuntimeException('CALC_HTTP_TRANSPORT');
+    clearstatcache(true, $temp.'/http.log');
+    $logOffset = (int)filesize($temp.'/http.log');
+    $started = microtime(true);
+    error_clear_last();
+    $response = @file_get_contents('http://'.$address.$path,false,$context);
+    if (!is_string($response)) {
+        $warning = (string)(error_get_last()['message'] ?? '');
+        $state = proc_get_status($process);
+        clearstatcache(true, $temp.'/http.log');
+        // Inspect only this request's bounded log tail before finally removes it.
+        $offset = max($logOffset, (int)filesize($temp.'/http.log') - 16384);
+        $log = (string)file_get_contents($temp.'/http.log', false, null, $offset, 16384);
+        throw new RuntimeException(calcHttpTransportDiagnostic($state, $log, $warning, microtime(true)-$started, $request));
+    }
     foreach ($http_response_header as $line) if (preg_match('/^Set-Cookie:\s*([^=]+)=([^;]*)/i',$line,$m)) $cookies[$role][$m[1]]=$m[2];
     preg_match('/^HTTP\/\S+ ([0-9]{3})/',$http_response_header[0],$status);
     return [(int)$status[1],$response,implode("\n",$http_response_header)];
