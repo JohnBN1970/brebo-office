@@ -92,3 +92,8 @@ $reject(fn()=>$collab->read(1,8,$rights,$repo));
 $db->exec("UPDATE office_crm_opportunities SET status='closed' WHERE id=11");
 $reject(fn()=>$collab->read(1,7,$rights,$repo));
 echo "OFFICE_CALC_DEAL_REVISION_ACCESS=PASS\n";
+
+// The same central collaboration check covers worksheet revision conflicts.
+(static function (): void {
+    require __DIR__.'/OfficeCalcWorksheetTest.php';
+})();

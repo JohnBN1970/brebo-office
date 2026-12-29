@@ -1,0 +1,77 @@
+<!doctype html>
+<html class="cc-bouwcalc" lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BouwCalc · CompanyControl</title>
+<!--CC_HEAD--></head><body class="calc-standalone">
+<main id="root">
+<header class="office-app-bar calc-standalone-bar">
+  <div class="brand"><svg width="29" height="31" viewBox="0 0 32 32" fill="none" stroke="#70e0c3" stroke-width="2.25" stroke-linejoin="round"><path d="M3 28V12L16 4l13 8v16H3Zm7 0V15l6-4 6 4"/><path d="M22 28v-7h7" stroke="white"/></svg><div><b>BouwCalc</b><small>COMPANYCONTROL</small></div></div>
+  <span id="docLabel">Nieuwe calculatie</span>
+  <button id="new" class="calc-secondary-button" title="Start een lege calculatie">+ Nieuw</button>
+  <button id="open" class="calc-secondary-button">Openen</button>
+  <label id="import" title="Kies een WpCalc 29-bestand of sleep het naar de werkbank">Importeer .calc<input id="file" type="file" accept=".calc" aria-label="Importeer .calc"></label>
+  <button id="archive" class="calc-secondary-button" title="Bewaar een volledig werkblad als bestand op deze computer" aria-label="Werkblad downloaden">↓ Bestand</button>
+  <button id="save" class="primary" disabled>Concept opslaan</button>
+  <!--calc-standalone-controls-->
+</header>
+<section class="meta office-record-form" id="meta">
+  <label>Calculatienummer<input class="calc-inline-input" id="nr" maxlength="60" autocomplete="off"></label>
+  <label>Projectnaam<input class="calc-inline-input" id="project" placeholder="Naam van het werk" maxlength="240" autocomplete="off"></label>
+  <label>Opdrachtgever<input class="calc-inline-input" id="client" placeholder="Naam opdrachtgever" maxlength="240" autocomplete="off"></label>
+  <label>CRM-deal<select id="deal"><option value="">Zonder deal</option></select></label>
+  <span class="revision" id="rev">R1</span>
+</section>
+<div id="external" hidden><label>CRM-deal <input class="calc-inline-input" id="dealLink" placeholder="CC-dealnummer of deallink" autocomplete="off"></label><span id="dealInfo"></span></div>
+<section id="alert" role="status" hidden></section>
+<nav class="sheet-tabs" id="views" aria-label="Onderdelen">
+<button data-panel="sheet" class="on">Calculatieregels <span id="count"></span></button>
+<button data-panel="rates">Tarieven en opslagen</button>
+<button data-panel="tail">Staartblad</button>
+<button data-panel="overview">Opbouw</button>
+<span class="spacer"></span><a class="calc-return" id="origin" hidden >Terug naar CC</a><button id="collapse" title="Projectvelden in- of uitklappen">Meer ruimte ↑</button>
+</nav>
+<div class="body">
+<section id="sheet" class="worksheet-panel">
+  <div class="tools" id="tools">
+    <button id="addLine" class="green">+ Regel</button><button id="addChapter" class="calc-secondary-button">+ Hoofdstuk</button><button id="addGroup" class="calc-secondary-button">+ Paragraaf</button>
+    <select id="extra" aria-label="Invoegen"><option value="">+ Invoegen</option><option>Subparagraaf</option><option>Meerwerk</option><option>Tekst</option><option>Subtotaal</option><option>Minderwerk</option></select>
+    <button id="copy" class="calc-secondary-button" title="Geselecteerde regel dupliceren">Kopieer</button>
+    <button id="remove" class="calc-danger-button" title="Geselecteerde regel uit dit concept halen">Verwijder</button>
+    <button id="undo" class="calc-secondary-button" aria-label="Ongedaan maken" title="Ongedaan maken" disabled>↶</button>
+    <span class="spacer"></span>
+    <div id="foldTools" role="group" aria-label="Hoofdstukken en paragrafen">
+      <button type="button" id="foldAll" class="calc-secondary-button" aria-label="Alles inklappen" title="Alles inklappen"></button>
+      <button type="button" id="unfoldAll" class="calc-secondary-button" aria-label="Alles uitklappen" title="Alles uitklappen"></button>
+    </div>
+    <select id="jump" aria-label="Naar hoofdstuk"><option value="">Naar hoofdstuk…</option></select>
+    <input class="calc-inline-input" id="find" type="search" placeholder="Zoek regel…" aria-label="Zoek regel">
+  </div>
+  <div id="grid" class="scroll"><table id="work">
+  <colgroup><col><col><col><col><col><col><col><col><col><col><col><col><col><col><col><col><col></colgroup>
+  <thead><tr>
+    <th>Nr.</th><th>Omschrijving</th><th>Aantal</th><th>Eenh.</th>
+    <th title="Arbeidsuren per eenheid">Norm<small>u/eenh.</small></th><th title="Arbeidstarief">Code</th><th>€/uur</th><th>Uren</th>
+    <th title="Materiaal per eenheid">Materiaal<small>€/eenh.</small></th>
+    <th title="Materieel per eenheid">Materieel<small>€/eenh.</small></th>
+    <th title="Onderaanneming per eenheid">Onderaann.<small>€/eenh.</small></th>
+    <th title="Overige kosten per eenheid">Overig<small>€/eenh.</small></th>
+    <th>Direct €</th><th>Btw</th>
+    <th class="flag" title="Verdisconteren" aria-label="Verdisconteren">Verdis-<br>conteren</th>
+    <th class="flag" title="Stelpost" aria-label="Stelpost">Stel-<br>post</th>
+    <th class="flag">Notitie</th>
+  </tr></thead>
+  <tbody id="lines"></tbody></table>
+  <div id="append"><button id="appendBtn" class="calc-secondary-button">＋ Kostenregel toevoegen</button></div></div>
+  <div id="detail"></div>
+  <div id="hint"><span id="hintText">Norm in uren per eenheid · Overige prijzen in € per eenheid · Enter naar de volgende regel</span><span id="state">Werkblad laden…</span></div>
+</section>
+<section class="worksheet-panel scroll" id="rates" hidden></section>
+<section class="worksheet-panel scroll" id="tail" hidden></section>
+<section class="worksheet-panel scroll" id="overview" hidden></section>
+<section class="worksheet-panel scroll" id="list" hidden>
+ <div class="listTop"><h2>Calculaties openen</h2><input class="calc-inline-input" id="filter" type="search" placeholder="Zoek nummer, project of klant" aria-label="Zoek calculatie"><label class="readback">Bestand openen<input id="restore" type="file" accept=".cccalc" aria-label="Werkblad uit bestand openen"></label><button id="reload" class="calc-secondary-button">Vernieuwen</button><button id="close" class="calc-secondary-button">Terug naar werkblad</button></div>
+ <div id="options"></div>
+</section>
+</div>
+<footer id="stats" aria-live="polite"></footer>
+<div id="drop" hidden>Laat hier één WpCalc 29-bestand los</div>
+</main></body></html>

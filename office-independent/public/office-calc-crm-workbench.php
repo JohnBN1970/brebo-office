@@ -44,7 +44,8 @@ if ($method==='POST') {
         // Privacy browsers can omit all origin signals; CSRF still verified below.
         $deny(403,'ORIGIN_NO_CSRF');
     }
-    if ((int)($_SERVER['CONTENT_LENGTH']??0)>65536) $deny(413,'BODY_SIZE');
+    $worksheetPost=$collaborationEnabled && ($_GET['bouwcalc']??null)==='save' && ($_POST['action']??null)==='save_bouwcalc';
+    if ((int)($_SERVER['CONTENT_LENGTH']??0)>($worksheetPost?1500000:65536)) $deny(413,'BODY_SIZE');
 }
 $draft=filter_var(($method==='POST'?($_POST['draft_id']??null):($_GET['draft_id']??null)),FILTER_VALIDATE_INT);
 $showList=$collaborationEnabled&&$method==='GET'&&!array_key_exists('draft_id',$_GET);
@@ -82,7 +83,7 @@ try {
         $escape=static fn(mixed $value):string=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         header('Content-Type: text/html; charset=utf-8');header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
         echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gezamenlijke calculaties · BREBO Office</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body class="calc-list-view"><main><h1>Gezamenlijke calculaties</h1><p>Je eigen concepten en calculaties waarvoor je expliciet bewerkrecht hebt gekregen.</p><p><a href="/office-test/crm/verkoopkansen">Deals</a> · <a href="/office-test/materialen">Materialenprijslijst</a></p><table><thead><tr><th>Calculatie</th><th>Deal</th><th>Maker</th></tr></thead><tbody>';
-        foreach($drafts as$item)echo '<tr><td><a href="'.$workbenchUrl.'?draft_id='.(int)$item['id'].'">Calculatie #'.(int)$item['id'].'</a></td><td>#'.(int)$item['opportunity_id'].'</td><td>'.$escape($item['username']).'</td></tr>';
+        foreach($drafts as$item)echo '<tr><td><a href="'.$workbenchUrl.'?draft_id='.(int)$item['id'].'">Calculatie #'.(int)$item['id'].'</a> · <a href="'.$workbenchUrl.'?draft_id='.(int)$item['id'].'&amp;bouwcalc=1">BouwCalc</a></td><td>#'.(int)$item['opportunity_id'].'</td><td>'.$escape($item['username']).'</td></tr>';
         if($drafts===[])echo '<tr><td colspan="3">Geen toegankelijke conceptcalculaties. Een calculatie start vanuit de deal in CRM.</td></tr>';
         echo '</tbody></table></main></body></html>';exit;
     }
@@ -124,7 +125,12 @@ try {
         $deny(403,'DRAFT_SCOPE');
     }
 
-    if($collaborationEnabled&&getenv('OFFICE_CALC_DRAFT_MATERIALS_ENABLED')==='enabled'){
+    $worksheetMode=$collaborationEnabled&&is_string($_GET['bouwcalc']??null)?$_GET['bouwcalc']:'';
+if($method==='GET'&&in_array($worksheetMode,['app','reader'],true)){
+    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcWorksheetHttp.php';
+    \Brebo\Office\Calculation\OfficeCalcWorksheetHttp::asset($worksheetMode);
+}
+if($collaborationEnabled&&getenv('OFFICE_CALC_DRAFT_MATERIALS_ENABLED')==='enabled'){
         foreach(['MaterialCatalogConnection','MaterialCatalogReadModel','OfficeMaterialAccess']as$class)require_once dirname(__DIR__).'/src/Materials/'.$class.'.php';
         require_once dirname(__DIR__).'/src/Calculation/OfficeCalcDraftMaterialSource.php';
         $materialAccess=new \Brebo\Office\Materials\OfficeMaterialAccess($db);
@@ -245,7 +251,11 @@ try {
     }
     $lines=$repo->list($draft,$actor,$rights);
     $writeAuthorized=true;
-    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProfileRepository.php';
+    if($method==='GET'&&in_array($worksheetMode,['list','open'],true)){
+    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcWorksheetHttp.php';
+    \Brebo\Office\Calculation\OfficeCalcWorksheetHttp::api($db,$draft,$actor,$rights,$worksheetMode);
+}
+require_once dirname(__DIR__).'/src/Calculation/OfficeCalcPrintProfileRepository.php';
     $printProfileRepository=new \Brebo\Office\Calculation\OfficeCalcPrintProfileRepository($db);
     require_once dirname(__DIR__).'/src/Calculation/OfficeCalcUnitCatalog.php';
     $unitCatalog=new \Brebo\Office\Calculation\OfficeCalcUnitCatalog($db);
@@ -261,7 +271,12 @@ try {
         $submitted=$_POST['csrf']??null;
         if (!is_string($submitted)||!hash_equals($csrf,$submitted)) $deny(403,'CSRF_MISMATCH');
         $action=(string)($_POST['action']??'save_line');
-        if($action==='promote_external_revision'){
+        if($action==='save_bouwcalc'){
+        if(!$collaborationEnabled||$collaboration===null||$worksheetMode!=='save')$deny(403,'WORKSHEET_ACCESS');
+        require_once dirname(__DIR__).'/src/Calculation/OfficeCalcWorksheetHttp.php';
+        \Brebo\Office\Calculation\OfficeCalcWorksheetHttp::api($db,$draft,$actor,$rights,$worksheetMode);
+    }
+    if($action==='promote_external_revision'){
             if(!$collaborationEnabled||$collaboration===null)$deny(403,'COLLABORATION_REQUIRED');
             $selectedVersion=filter_var($_POST['source_version_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
             $expected=$_POST['expected_revision']??null;
@@ -934,9 +949,17 @@ if($method==='GET'&&array_key_exists('print_profile',$_GET)){
     require __DIR__.'/office-calc-print-preview.php';
     exit;
 }
+if($method==='GET'&&$worksheetMode==='1'&&$collaboration!==null){
+    require_once dirname(__DIR__).'/src/Calculation/OfficeCalcWorksheetHttp.php';
+    try{
+        \Brebo\Office\Calculation\OfficeCalcWorksheetHttp::render($db,$draft,(int)$draftOpportunity,$actor,$rights,
+            (string)($calculationNumber??('CC-'.$draft)),$expectedRevision,$csrf,$scriptNonce,$laborRates,$lines,$calcHeadings,$commercial);
+    }catch(DomainException){$deny(403,'WORKSHEET_SCOPE');}catch(Throwable){$deny(503,'WORKSHEET_UNAVAILABLE');}
+}
+$worksheetLink=$collaborationEnabled?'<a class="calc-return" href="'.$workbenchUrl.'?draft_id='.$draft.'&amp;bouwcalc=1">BouwCalc</a>':'';
 $returnDealId=(int)($dealRevisionState['opportunity_id']??0);
 $calcReturnUrl=$returnDealId>0?'/office-test/crm/verkoopkansen/fase?id='.$returnDealId:$workbenchUrl;
-echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculatie '.($calculationNumber??('concept #'.$draft)).' | CompanyControl Calc</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body class="calc-standalone"><main><header class="office-app-bar calc-standalone-bar"><div class="calc-brand-links"><a class="calc-return" href="'.$h($calcReturnUrl).'">← Terug naar CompanyControl</a><strong>Calc</strong><a class="calc-return" href="'.$workbenchUrl.'">Calculatieoverzicht</a></div><!--calc-standalone-controls--></header><header class="calc-document-header"><div><h1>Calculatie '.($calculationNumber??('concept #'.$draft)).'</h1><p class="muted">Concept · Zonder project · Bedragen exclusief btw</p></div></header>';
+echo '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculatie '.($calculationNumber??('concept #'.$draft)).' | CompanyControl Calc</title><link rel="stylesheet" href="/office-test/assets/office-calculation.css"></head><body class="calc-standalone"><main><header class="office-app-bar calc-standalone-bar"><div class="calc-brand-links"><a class="calc-return" href="'.$h($calcReturnUrl).'">← Terug naar CompanyControl</a><strong>Calc</strong><a class="calc-return" href="'.$workbenchUrl.'">Calculatieoverzicht</a>'.$worksheetLink.'</div><!--calc-standalone-controls--></header><header class="calc-document-header"><div><h1>Calculatie '.($calculationNumber??('concept #'.$draft)).'</h1><p class="muted">Concept · Zonder project · Bedragen exclusief btw</p></div></header>';
 if(($_GET['source_promoted']??null)==='1')echo '<p class="calc-alert" role="status">Bronrevisie omgezet naar een nieuwe bewerkbare native revisie. De oorspronkelijke bron en bestaande offerte zijn behouden; controleer de commerciële opbouw opnieuw.</p>';
 if($actionError!=='')echo '<p class="calc-alert" role="alert">'.$h($actionError).'</p>';
 if($collaborationEnabled&&getenv('OFFICE_CALC_EXTERNAL_HISTORY_SCHEMA_VERIFIED')==='enabled'){
