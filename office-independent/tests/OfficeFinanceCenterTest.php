@@ -67,13 +67,17 @@ $r=$report->read($today);ok($r['gross_margin_cents']===null&&$r['forecast']===nu
 $planning->opening('2026-11-01','Bank closing',['a'=>['reference'=>'Ordinary bank','bucket'=>'regular','balance'=>'1000'],'b'=>['reference'=>'Blocked account','bucket'=>'g','balance'=>'100']],$today);
 $r=$report->read($today);$report->confirm(['source_hash'=>$r['source_hash'],'costs_complete'=>'yes','hours_complete'=>'yes','overhead_complete'=>'yes','cash_complete'=>'yes','reference'=>'Checked all native records'],$today);
 $r=$report->read($today);ok($r['gross_margin_cents']===-6000&&$r['operating_result_cents']===-7000,'Canonical labour costs included once in margin and operating result');
+ok($r['monthly']['2026-11']===['revenue'=>10000,'costs'=>17000] && count($r['monthly'])===11,
+    'Issued revenue, exact signed purchase lines, overhead and approved labour share a month, reversal excluded');
+ok(array_sum(array_column($r['monthly'],'costs'))===$r['direct_cents']+$r['labor_cents']+$r['overhead_cents'],
+    'All months reconcile to the same YTD result');
 // Both the company result and the work-budget reader reject the same stale evidence.
 require_once dirname(__DIR__).'/src/Inzet/OfficeActualLabourCostProjectReader.php';
 $reader=new \Brebo\Office\Inzet\OfficeActualLabourCostProjectReader($db);
 $verified=$r;
 $assertStale=static function(string $why)use($report,$reader,$today,$verified,$db):void{
     $stale=$report->read($today);
-    ok($stale['valuation_stale']&&$stale['labor_cents']===null&&$stale['gross_margin_cents']===null
+    ok($stale['valuation_stale']&&$stale['monthly']===null&&$stale['labor_cents']===null&&$stale['gross_margin_cents']===null
         &&$stale['operating_result_cents']===null&&!$stale['cost_review_ready']
         &&$stale['source_hash']!==$verified['source_hash'],$why);
     rejects(fn()=>$reader->forProject(10,$today));
@@ -345,6 +349,14 @@ ok($evidence->choices($invoice)===[],'Missing attribution schema fails closed');
 rejects(fn()=>$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',['1:'.str_repeat('f',64)]));
 ok($budgetLabour->forProject(10,$day)['actual_cost_cents']===14000,'Missing proof never suppresses mixed crew costs');
 $db->exec(\Brebo\Office\Finance\Center\PurchaseHourEvidence::attributionSchema(!$mysql));
+if ($mysql) {
+    // The isolated MariaDB fixture also needs the migration record for the two real DDL statements above.
+    $schema=\Brebo\Office\Finance\Center\PurchaseHourEvidenceSchema::class;
+    ok(!$schema::registered($db),'A table without migration evidence must not activate hour links');
+    $db->exec('CREATE TABLE office_development_migrations (migration_id VARCHAR(190) PRIMARY KEY,checksum CHAR(64) NOT NULL)');
+    $db->prepare('INSERT INTO office_development_migrations VALUES(?,?)')->execute([$schema::ID,$schema::checksum()]);
+    ok($schema::registered($db),'Registered MariaDB fixture for mixed-crew regression');
+}
 ok($evidence->choices($invoice)===[],'Missing document registry fails closed');
 $db->exec("CREATE TABLE office_document_originals(id INTEGER PRIMARY KEY,storage_key VARCHAR(255),sha256 VARCHAR(64),byte_size BIGINT,storage_provider VARCHAR(40));
 CREATE TABLE office_documents(id INTEGER PRIMARY KEY,original_id INTEGER,original_filename VARCHAR(255),lifecycle_status VARCHAR(24));
@@ -457,6 +469,9 @@ $l->reverse($withoutEvidence,1,'Synthetic no-evidence correction');
 $amountBefore=$report->read($day);$hoursBefore=$sources->approvedHours(10,$day);
 $linked=$l->bookPurchase(91,Amounts::hash($invoice),$day,'0',[$token]);
 $after=$report->read($day);
+ok($after['monthly']['2026-11']['costs']===$amountBefore['monthly']['2026-11']['costs']
+    && array_sum(array_column($after['monthly'],'costs'))===$after['direct_cents']+$after['labor_cents']+$after['overhead_cents'],
+    'Posted supplier evidence replaces the matching approved labour once in the monthly chart');
 ok((int)$l->get($linked)['gross_cents']===7260,'Link cannot change the supplier amount');
 ok($after['direct_cents']===$amountBefore['direct_cents']+6000
     &&$after['labor_cents']===$amountBefore['labor_cents']-6000,'Booked invoice replaces only verified supplier A labour valuation');

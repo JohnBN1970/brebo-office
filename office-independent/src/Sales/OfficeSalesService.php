@@ -101,12 +101,36 @@ final class OfficeSalesService {
   }
 
   public function termChoices(?int $projectId=null): array {
+    return $this->termQuery($projectId, false)?->fetchAll(PDO::FETCH_ASSOC) ?? [];
+  }
+
+  /** Same selection as the invoice editor, without its UI limit. A due date is not a release. */
+  public function selectableTermAmounts(?int $projectId=null): ?array {
+    $q=$this->termQuery($projectId, true);
+    if (!$q) return null;
+    $totals=[];
+    while ($term=$q->fetch(PDO::FETCH_ASSOC)) {
+      $id=(int)$term['contract_id'];
+      if (array_key_exists($id,$totals) && $totals[$id]===null) continue;
+      try {
+        $net=OfficeSalesBilling::termAmount($term,(string)($term['percentage']??''))['net_cents'];
+        $totals[$id]=($totals[$id]??0)+$net;
+      } catch (\InvalidArgumentException|\DomainException) {
+        $totals[$id]=null;
+      }
+    }
+    return $totals;
+  }
+
+  private function termQuery(?int $projectId, bool $amounts): ?\PDOStatement {
     $this->authorize();
     $this->project($projectId);
-    if(!$this->termsAvailable())return [];
+    if(!$this->termsAvailable())return null;
     require_once dirname(__DIR__).'/Project/OfficeProjectContractRepository.php';
     $billable = \Brebo\Office\Project\OfficeProjectContractRepository::billableStatusesSql();
-    $sql="SELECT t.id,t.term_number,t.description,t.percentage,t.amount,t.due_date,c.contract_number,c.office_project_id,p.title AS project_title
+    $fields=$amounts ? 't.contract_id,t.percentage,t.amount,c.contract_amount'
+      : 't.id,t.term_number,t.description,t.percentage,t.amount,t.due_date,c.contract_number,c.office_project_id,p.title AS project_title';
+    $sql="SELECT $fields
       FROM office_project_terms t JOIN office_project_contracts c ON c.id=t.contract_id JOIN office_projects p ON p.id=c.office_project_id
       LEFT JOIN office_finance_sales_context x ON x.source_term_id=t.id
       WHERE x.invoice_id IS NULL AND t.amount>0 AND c.contract_amount>0 AND c.currency='EUR'
@@ -117,9 +141,9 @@ final class OfficeSalesService {
       $sql.=' AND p.id=?';
       $params[]=$projectId;
     }
-    $q=$this->db->prepare($sql.' ORDER BY p.title,t.term_number,t.id LIMIT 300');
+    $q=$this->db->prepare($sql.($amounts?'':' ORDER BY p.title,t.term_number,t.id LIMIT 300'));
     $q->execute($params);
-    return $q->fetchAll(PDO::FETCH_ASSOC);
+    return $q;
   }
 
   public function sourceTerm(int $id,bool $lock=false): array {
