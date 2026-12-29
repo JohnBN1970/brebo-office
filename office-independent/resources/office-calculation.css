@@ -493,6 +493,7 @@ footer b{display:block;font-size:clamp(14px,1.48vw,20px);letter-spacing:-.4px;li
 #root #printSheet :is(th,td){position:static;background:transparent;box-shadow:none;border:0;border-bottom:1px solid #d5dfe6;color:inherit;padding:6px 4px;text-align:right;font-size:11px;line-height:1.35;white-space:nowrap;vertical-align:top}
 #root #printSheet :is(th,td):first-child{width:100%;min-width:115px;white-space:pre-wrap;text-align:left}
 #root #printSheet th{background:#16354c;color:white}
+#printSheet tbody tr{background:#fff;color:#152e43}
 #printSheet .printGroup{background:#eff4f7;font-weight:600}
 #printSheet .printChapter,#printSheet .printTotal{background:#deedea;font-weight:700}
 #printSheet .printText{font-style:italic}
