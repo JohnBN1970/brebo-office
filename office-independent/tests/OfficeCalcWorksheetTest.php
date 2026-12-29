@@ -78,7 +78,14 @@ $reject(fn()=>OfficeCalcWorksheet::validate($bad,11,1));
 $expect($service->index(1,7,$rights)===[], 'validation leaves revisions unchanged');
 echo "OFFICE_CALC_WORKSHEET_MIXED=PASS\n";
 
+$doc['packet']['printCustomer']=['street'=>'Teststraat 1','zip'=>'1000 AA','city'=>'Teststad','logo'=>''];
+foreach (['logo'=>'https://invalid.example/logo.png','city'=>str_repeat('x',129),'extra'=>'bad'] as $key=>$value) {
+    $bad=$doc;$bad['packet']['printCustomer'][$key]=$value;
+    $reject(fn()=>$save($bad,$token));
+}
 $first=$save($doc,$token);
+$expect($first['data']['packet']['printCustomer']===$doc['packet']['printCustomer'],'customer address retained');
+echo "OFFICE_CALC_PRINT_CUSTOMER=PASS\n";
 $expect($first['token']!==$token && (float)$first['data']['c']['Verkoopprijs']===330.75, 'first revision');
 $reject(fn()=>$save($doc,$token));
 $reject(fn()=>$service->open(2,9,fn()=>true,(int)$first['id']));

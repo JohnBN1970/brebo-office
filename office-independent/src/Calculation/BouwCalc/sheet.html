@@ -27,6 +27,7 @@
 <button data-panel="rates">Tarieven en opslagen</button>
 <button data-panel="tail">Staartblad</button>
 <button data-panel="overview">Opbouw</button>
+<button data-panel="printView">Uitdraai</button>
 <span class="spacer"></span><a class="calc-return" id="origin" hidden >Terug naar CC</a><button id="collapse" title="Projectvelden in- of uitklappen">Meer ruimte ↑</button>
 </nav>
 <div class="body">
@@ -67,6 +68,23 @@
 <section class="worksheet-panel scroll" id="rates" hidden></section>
 <section class="worksheet-panel scroll" id="tail" hidden></section>
 <section class="worksheet-panel scroll" id="overview" hidden></section>
+<section class="worksheet-panel panel" id="printView" hidden>
+ <div class="printBar">
+  <strong>Afdrukvoorbeeld</strong>
+  <select id="layoutSelect" aria-label="Afdruksjabloon"></select>
+  <button id="layoutCopy">Als nieuw bewaren</button>
+  <button id="layoutUpdate">Bijwerken</button>
+  <span class="spacer"></span><button class="green" id="printNow">Afdrukken / PDF</button>
+ </div>
+ <div class="printWork">
+  <aside class="scroll"><div id="printControls"></div>
+   <div role="status" id="printStatus"></div>
+   <small>Sjablonen blijven in deze browser. De uitdraai bevat alle paragrafen, ook als je ze hebt ingeklapt of gefilterd.</small>
+  </aside>
+  <div class="scroll printPaper"><article id="printSheet"></article></div>
+ </div>
+</section>
+
 <section class="worksheet-panel scroll" id="list" hidden>
  <div class="listTop"><h2>Calculaties openen</h2><input class="calc-inline-input" id="filter" type="search" placeholder="Zoek nummer, project of klant" aria-label="Zoek calculatie"><label class="readback">Bestand openen<input id="restore" type="file" accept=".cccalc" aria-label="Werkblad uit bestand openen"></label><button id="reload" class="calc-secondary-button">Vernieuwen</button><button id="close" class="calc-secondary-button">Terug naar werkblad</button></div>
  <div id="options"></div>

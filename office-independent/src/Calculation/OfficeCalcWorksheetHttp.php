@@ -66,7 +66,7 @@ final class OfficeCalcWorksheetHttp
     {
         $service = new OfficeCalcWorksheet($db);
         $records = $service->index($draft, $actor, $rights);
-        $q = $db->prepare('SELECT o.title,r.display_name FROM office_crm_opportunities o
+        $q = $db->prepare('SELECT o.title,r.display_name,r.street,r.postal_code,r.city FROM office_crm_opportunities o
             LEFT JOIN office_crm_relations r ON r.id=o.relation_id WHERE o.id=?');
         $q->execute([$deal]);
         $project = $q->fetch(PDO::FETCH_ASSOC);
@@ -76,6 +76,7 @@ final class OfficeCalcWorksheetHttp
             exit('De calculatie is gewijzigd. Open het werkblad opnieuw.');
         }
         $cfg = [
+            'address'=>['street'=>(string)($project['street']??''),'zip'=>(string)($project['postal_code']??''),'city'=>(string)($project['city']??'')],
             'draft'=>$draft, 'deal'=>(string)$deal, 'number'=>$number,
             'title'=>(string)($project['title']??('Deal '.$deal)), 'client'=>(string)($project['display_name']??''),
             'csrf'=>$csrf, 'token'=>$token, 'rates'=>[], 'next'=>1+(int)($records[0]['Revisie']??0),
@@ -108,6 +109,7 @@ final class OfficeCalcWorksheetHttp
             json_encode($cfg, JSON_THROW_ON_ERROR|JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT).'</script>'.
             '<script defer src="?draft_id='.$draft.'&amp;bouwcalc=reader"></script>'.
             '<script defer src="?draft_id='.$draft.'&amp;bouwcalc=app"></script>';
+        header("Content-Security-Policy: default-src 'none'; script-src 'self' 'nonce-{$nonce}'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
         echo str_replace('<!--CC_HEAD-->', $head, file_get_contents(__DIR__.'/BouwCalc/sheet.html'));
         exit;
     }

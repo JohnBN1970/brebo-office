@@ -468,4 +468,87 @@ footer b{display:block;font-size:clamp(14px,1.48vw,20px);letter-spacing:-.4px;li
 @media(max-width:1200px){#root #docLabel{display:none}#root header>button{padding:6px 8px}}
 @media(max-width:1020px){#root .office-app-controls{gap:6px}#root .office-app-bar{row-gap:4px}}
 @media(max-width:720px){#root .office-app-controls{margin-inline-start:0}#root .office-app-bar{padding:5px}#root .brand{display:none}}
+#printView{display:flex;flex-direction:column;min-height:0;width:100%}
+#printView[hidden]{display:none}
+.printBar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 14px;border-bottom:1px solid var(--office-line,var(--line))}
+.printBar select{max-width:230px}
+.printWork{display:grid;grid-template-columns:235px minmax(0,1fr);flex:1;min-height:0}
+.printWork aside{padding:10px 14px}
+#printControls label{display:block;font-size:12px;margin:0 0 7px}
+#printControls label>input:not([type=checkbox]),#printControls select{width:100%;height:30px;font-size:13px;margin:3px 0 0;padding:4px 7px}
+#printControls fieldset{margin:12px 0 4px;border:0;padding:0}
+#printControls legend{font-weight:700;margin-bottom:8px}
+#printControls fieldset label{display:flex;gap:8px;align-items:center;cursor:pointer}
+#root #printControls input[type=checkbox]{appearance:auto;min-height:15px;height:15px;width:15px;margin:0;padding:0;accent-color:var(--office-blue,var(--green))}
+#printControls label:has(:disabled){opacity:.5}
+#printStatus{font-size:12px;font-weight:600;margin:6px 0}
+.printPaper{padding:20px;background:var(--office-line,var(--line))}
+#root #printSheet{background:#fff;color:#152e43;margin:auto;padding:3.3%;font:13px/1.45 'Segoe UI',Arial,sans-serif;min-height:100%;min-width:780px;max-width:1120px;overflow-wrap:anywhere;box-sizing:border-box;color-scheme:light}
+#printSheet .printMast,#printSheet .printTotals>div{display:flex;justify-content:space-between;gap:12px}
+#printSheet .printMast{border-bottom:3px solid #06766a;padding-bottom:10px;color:#075e56}
+#root #printSheet h2{color:inherit;font-size:25px;margin:16px 0 2px}
+#root #printSheet h3{color:inherit;margin:0;font-size:16px}
+#printSheet p{margin:5px 0 18px}
+#root #printSheet table{width:100%;border-collapse:collapse;min-width:0}
+#root #printSheet :is(th,td){position:static;background:transparent;box-shadow:none;border:0;border-bottom:1px solid #d5dfe6;color:inherit;padding:6px 4px;text-align:right;font-size:11px;line-height:1.35;white-space:nowrap;vertical-align:top}
+#root #printSheet :is(th,td):first-child{width:100%;min-width:115px;white-space:pre-wrap;text-align:left}
+#root #printSheet th{background:#16354c;color:white}
+#printSheet .printGroup{background:#eff4f7;font-weight:600}
+#printSheet .printChapter,#printSheet .printTotal{background:#deedea;font-weight:700}
+#printSheet .printText{font-style:italic}
+#printSheet .printTotals{width:340px;max-width:100%;margin:16px 0 0 auto;break-inside:avoid}
+#printSheet .printTotals>div{padding:4px 0}
+#printSheet .printSum,#printSheet .printFoot{border-top:1px solid #729c99;padding-top:8px;font-weight:700}
+#printSheet .printFoot{margin:24px 0 0}
+@media(max-width:750px){.printWork{display:flex;flex-direction:column;overflow:auto}.printWork aside,.printPaper{flex:none}.printBar{gap:4px}.printBar strong{display:none}}
+@media print{
+ html:has(#printView:not([hidden])),html:has(#printView:not([hidden])) body{height:auto;overflow:visible;background:white;margin:0}
+ #root:has(#printView:not([hidden]))>:not(.body),#printView .printBar,#printView aside{display:none!important}
+ #root:has(#printView:not([hidden])),#root:has(#printView:not([hidden])) .body,#root #printView:not([hidden]),#printView .printWork,#printView .printPaper,#root #printSheet{display:block!important;position:static;height:auto;min-height:0;max-height:none;overflow:visible;width:100%;min-width:0;max-width:none;padding:0;margin:0;border:0;box-shadow:none;background:white;print-color-adjust:exact}
+ #root #printSheet :is(th,td){font-size:clamp(8.5pt,1.04vw,12pt);padding:.38em .3em}
+ #root #printSheet thead{display:table-header-group}
+ #root #printSheet tr{break-inside:avoid}
+ #printSheet .printChapter,#printSheet .printGroup{break-after:avoid}
+ #root #printSheet th{color:#152e43;background:#e1ebef}
+}
+
+
+#root #printSheet table.manyColumns th:first-child{width:29%}
+#root #printSheet table.manyColumns td:first-child{width:auto}
+#root #printSheet table:not(.manyColumns) th:first-child{width:52%}
+#root #printSheet table:not(.manyColumns) td:first-child{width:auto}
+#printControls .partyEditor{margin:10px 0;border-top:1px solid var(--office-line,var(--line));padding-top:8px}
+#printControls .partyEditor summary{font-weight:650;font-size:13px;cursor:pointer;margin-bottom:8px}
+#root #printControls .logoEdit{display:flex;align-items:center;gap:8px;margin-bottom:7px}
+#root #printControls .logoEdit label{position:relative;cursor:pointer;font-size:12px;padding:5px 8px;border:1px solid var(--office-line,var(--line));border-radius:5px;margin:0}
+#root #printControls .logoEdit label:focus-within{outline:2px solid currentColor}
+#root #printControls .logoEdit input[type=file]{opacity:0;position:absolute;inset:0;cursor:pointer;width:100%;height:100%;margin:0}
+#root #printControls .partyEditor button{font-size:12px;padding:5px 7px}
+#printSheet .printParties{display:grid;grid-template-columns:1fr 1fr;gap:5%;margin:16px 0;break-inside:avoid}
+#printSheet .printParty{display:flex;align-items:center;gap:1em;min-width:0}
+#printSheet .printParty img{width:26%;height:5.5em;object-fit:contain;object-position:left center;flex:none}
+#printSheet .printParty strong,#printSheet .printParty small{display:block;color:inherit}
+#printSheet .printParty small{font-size:.77em;letter-spacing:.08em;text-transform:uppercase;font-weight:600;opacity:.8}
+#printSheet .printParty strong{font-size:1.13em}
+#printSheet .printMast{align-items:center}
+#printSheet .printMast b{font-size:1.65em}
+
+}
+@page bouwcalcAuto{size:landscape;margin:12mm}
+@page bouwcalcA3{size:A3 landscape;margin:12mm}
+@page bouwcalcA4{size:A4 landscape;margin:12mm}
+@media print{
+ html.cc-bouwcalc:has(#printView:not([hidden])){page:bouwcalcAuto}
+ html.cc-bouwcalc[data-sheet-paper=a3]:has(#printView:not([hidden])){page:bouwcalcA3}
+ html.cc-bouwcalc[data-sheet-paper=a4]:has(#printView:not([hidden])){page:bouwcalcA4}
+ html.cc-bouwcalc:has(#printView:not([hidden])) body{page:inherit;height:auto;overflow:visible}
+ #root #printSheet{font-size:clamp(10pt,1.25vw,14pt)}
+ #root #printSheet h2{font-size:2em;margin:.55em 0 .1em}
+ #root #printSheet h3{font-size:1.28em}
+ #root #printSheet .printTotals{width:36%;min-width:80mm}
+ #root #printSheet :is(th,td){white-space:normal;overflow-wrap:anywhere}
+ html[data-sheet-paper=a3] #root #printSheet{font-size:14pt}
+ html[data-sheet-paper=a3] #root #printSheet :is(th,td){font-size:12pt}
+ html[data-sheet-paper=a4] #root #printSheet{font-size:10pt}
+ html[data-sheet-paper=a4] #root #printSheet :is(th,td){font-size:8.5pt}
 }

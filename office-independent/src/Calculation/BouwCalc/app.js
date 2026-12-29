@@ -163,6 +163,7 @@ function verify(v,allowBlank=false){
  const fail=()=>{throw Error('Ongeldig of onvolledig BouwCalc-bestand.')};
  if(!v||![1,2].includes(v.schema)||!v.c||!v.packet)fail();
  const {c,packet:d}=v;
+ if(d.printCustomer!==undefined&&!customerOK(d.printCustomer))fail();
  const safe=(s,n)=>typeof s==='string'&&s.length<=n;
  if(!Number.isSafeInteger(c.Revisie)||c.Revisie<1||c.Revisie>10000000||
     !safe(c.Calculatienummer,60)||!safe(c.Projectnaam,240)||!safe(c.Opdrachtgever,240)||
@@ -367,6 +368,7 @@ function setDeals(id=''){
  dealChange()
 }
 $('deal').onchange=()=>{
+ if(!cc&&d.printCustomer){delete d.printCustomer;$('client').value=''}
  const r=deals.get($('deal').value);if(r){$('project').value=r.Projectnaam||'';$('client').value=r.Opdrachtgever||''}
  dirty=true;dealChange();update()
 };
@@ -383,7 +385,7 @@ function updateHeader(){
 }
 function start(data=newDoc(),parent=null,fields={}){
  folded.clear();overviewFolded.clear();
- d=data;base=parent;rates=rateCard(d,defaultRate());if(!parent&&!source(d)&&d.rows[1]&&!fields.restore)d.rows[1].t=rates.A;
+ d=data;if(cc?.address&&!d.printCustomer)d.printCustomer={...cc.address};base=parent;rates=rateCard(d,defaultRate());if(!parent&&!source(d)&&d.rows[1]&&!fields.restore)d.rows[1].t=rates.A;
  $('project').value=parent?.Projectnaam||fields.title||cc?.title||'';$('client').value=parent?.Opdrachtgever||fields.client||cc?.client||'';
  rev=parent?Math.max(1,num(parent.Revisie))+1:1;
  $('nr').value=parent?nextNr(parent.Calculatienummer):source(d)?'WP-'+d.doc+'-'+String(Date.now()).slice(-5):'';
@@ -397,6 +399,7 @@ function start(data=newDoc(),parent=null,fields={}){
 function nextNr(n){const name=(n||'CALC').replace(/-R\d+$/i,'').slice(0,51);while(records.some(r=>r.Calculatienummer===name+'-R'+rev))rev++;return name+'-R'+rev}
 const cents=new Intl.NumberFormat('nl-NL',{minimumFractionDigits:2,maximumFractionDigits:2}).format;
 function update(){
+ if(section==='printView')renderPrint();
  z=compute(d);const m=meta(),wp=source(d);
  const invalid=d.rows.findIndex(r=>priced(r)?!r.s.trim()||!(r.k==='Minderwerk'?r.q<0:r.q>0)||r.n<0||units(r).some(x=>x<0)||r.n>0&&!(r.t>0)||!wp&&r.s.length>200||r.f===0:!wp&&!r.s.trim());
  reason=bad.size?'Controleer de gemarkeerde getallen.':invalid>=0?'Vul regel '+(invalid+1)+' volledig in.':!d.rows.some(priced)?'Voeg een kostenregel toe.':!Number.isFinite(z.i)||z.direct<0||z.e<0?'Controleer het totaal.':!m.Calculatienummer?'Vul het calculatienummer in.':!m.Projectnaam?'Vul de projectnaam in.':($('deal').value==='link')&&!validID(m.Deal_ID)?'Kies een CRM-deal.':records.some(r=>r.Calculatienummer===m.Calculatienummer)?'Kies een uniek nummer.':'';
@@ -747,10 +750,10 @@ function overview(){
 }
 function view(id){
  if(bad.size){notice('Corrigeer eerst de rood gemarkeerde waarden.','err');return}
- for(const s of ['sheet','rates','tail','overview','list'])$(s).hidden=id!==s;
+ for(const s of ['sheet','rates','tail','overview','list','printView'])$(s).hidden=id!==s;
  section=id;document.querySelectorAll('[data-panel]').forEach(x=>{x.classList.toggle('on',x.dataset.panel===id);x.setAttribute('aria-pressed',String(x.dataset.panel===id));x.setAttribute('aria-selected',String(x.dataset.panel===id))});
  $('open').classList.toggle('green',id==='list');$('stats').hidden=id==='list';$('save').hidden=id==='list';
- if(id==='rates')ratePanel();if(id==='tail')tailPanel();if(id==='overview')overview();if(id==='list')options();
+ if(id==='printView')renderPrint();if(id==='rates')ratePanel();if(id==='tail')tailPanel();if(id==='overview')overview();if(id==='list')options();
  $('meta').hidden=broad||id==='list';$('external').hidden=broad||id==='list'||$('deal').value!=='link';$('collapse').hidden=id==='list'
 }
 for(let b of document.querySelectorAll('[data-panel]'))b.onclick=()=>view(b.dataset.panel);
@@ -846,6 +849,264 @@ $('restore').onchange=()=>{
   }catch(e){notice('Openen mislukt. '+e.message,'err')}finally{busyState(false)}
  })
 };
+// Layouts contain formatting choices only. Document data always comes from the active sheet.
+const layoutFields=[
+ ['client','Opdrachtgever'],['qty','Aantal en eenheid'],['norm','Norm en uurtarief'],['time','Arbeidsuren'],
+ ['parts','Kosten per soort'],['price','Directe kosten'],['notes','Interne notities'],['text','Tekstregels'],
+ ['fees','Staartkosten'],['vat','Btw en eindbedrag']
+];
+const basicLayout={street:'',zip:'',city:'',logo:'',paper:'auto',brand:'CompanyControl',title:'Calculatie',foot:'',mode:'lines',client:true,qty:true,norm:true,time:true,
+ parts:true,price:true,notes:false,text:true,fees:true,vat:true};
+const presets=[
+ {name:'Volledige calculatie',...basicLayout},
+ {name:'Samenvatting',...basicLayout,title:'Samenvatting',mode:'chapters',qty:false,norm:false,parts:false},
+ {name:'Werkbon zonder prijzen',...basicLayout,title:'Werkbon',norm:false,price:false,parts:false,fees:false,vat:false}
+];
+const layoutKey='BouwCalc.print.v1.'+(cc?'office':'local');
+const printArea=$('printSheet'),controls=$('printControls'),layoutSelect=$('layoutSelect'),printStatus=$('printStatus');
+const fields={};
+// Customer details belong to the worksheet. Only the issuer belongs to the layout.
+const addressKeys={street:255,zip:32,city:128};
+const partyInputs={};
+let orgLogo='',logoJobs=0;
+function logoOK(s){
+ return typeof s==='string'&&(!s||(s.length<=100000&&/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/.test(s)))
+}
+function customerOK(p){
+ return p&&typeof p==='object'&&!Array.isArray(p)&&Object.keys(p).every(k=>
+  k==='logo'?logoOK(p.logo):Object.hasOwn(addressKeys,k)&&typeof p[k]==='string'&&p[k].length<=addressKeys[k])
+}
+function clientInfo(){return d.printCustomer||cc?.address||{}}
+function customerEdit(key,value){
+ d.printCustomer={...clientInfo(),[key]:value};
+ dirty=true;update()
+}
+function partyLogo(org){return org?orgLogo:clientInfo().logo||''}
+function logoChange(org,value){
+ if(org){orgLogo=value;layoutDirty=true;printStatus.textContent='Bewaar het sjabloon om dit logo te behouden.';renderPrint()}
+ else customerEdit('logo',value)
+}
+async function loadLogo(file,org){
+ if(!file)return;
+ const owner=d,index=chosen;
+ logoJobs++;$('printNow').disabled=true;
+ let bitmap;
+ try{
+  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>5242880)throw Error();
+  bitmap=await createImageBitmap(file);
+  if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>32000000)throw Error();
+  const canvas=document.createElement('canvas');
+  let scale=Math.min(1,600/bitmap.width,240/bitmap.height),url;
+  for(let n=0;n<6;n++){
+   canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+   canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+   url=canvas.toDataURL('image/png');if(logoOK(url))break;scale*=.75
+  }
+  if(!logoOK(url))throw Error();
+  if(d===owner&&chosen===index)logoChange(org,url)
+ }catch{printStatus.textContent='Kies een geldig PNG-, JPG- of WebP-logo van maximaal 5 MB.'}
+ finally{bitmap?.close();$('printNow').disabled=--logoJobs>0}
+}
+function partyEditor(org){
+ const group=el(controls,'details','','partyEditor');group.open=true;
+ const title=org?'Organisatie':'Klant';
+ el(group,'summary',title+(org?' · sjabloon':' · calculatie'));
+ const box=el(group,'div','','logoEdit');
+ const pick=el(box,'label','Logo kiezen'),upload=el(pick,'input');
+ upload.type='file';upload.accept='image/png,image/jpeg,image/webp';upload.setAttribute('aria-label','Logo '+title);
+ upload.oninput=e=>e.stopPropagation();
+ upload.onchange=()=>{loadLogo(upload.files[0],org);upload.value=''};
+ const remove=btn(box,'Wissen',()=>logoChange(org,''));remove.id=org?'clearOrg':'clearClient';remove.setAttribute('aria-label','Logo wissen '+title);
+ for(const [key,label,max] of [['name','Naam',org?90:240],['street','Straat en huisnummer',255],['zip','Postcode',32],['city','Plaats',128]]){
+  const field=el(el(group,'label',label),'input');field.maxLength=max;field.setAttribute('aria-label',title+' '+label);
+  if(org)fields[key==='name'?'brand':key]=field;
+  else{
+   partyInputs[key]=field;
+   field.oninput=e=>{
+    e.stopPropagation();
+    if(key==='name'){$('client').value=field.value;dirty=true;update()}
+    else customerEdit(key,field.value)
+   }
+  }
+ }
+ if(!org&&cc)btn(group,'Uit CRM overnemen',()=>{
+  $('client').value=cc.client||'';d.printCustomer={...cc.address,logo:partyLogo(false)};dirty=true;update()
+ })
+}
+function drawParties(cfg,m){
+ const customer=clientInfo();
+ for(const [key,f] of Object.entries(partyInputs))if(document.activeElement!==f)f.value=key==='name'?$('client').value:customer[key]||'';
+ $('clearOrg').disabled=!orgLogo;$('clearClient').disabled=!customer.logo;
+ const wrap=el(printArea,'div','','printParties');
+ for(const [label,name,info,logo] of [['Organisatie',cfg.brand,cfg,orgLogo],['Opdrachtgever',m.Opdrachtgever,customer,customer.logo]]){
+  if(label==='Opdrachtgever'&&!cfg.client)continue;
+  const town=[info.zip,info.city].filter(Boolean).join('  ');
+  if(!name&&!info.street&&!town&&!logo)continue;
+  const card=el(wrap,'div','','printParty');
+  if(logo&&logoOK(logo)){const img=el(card,'img');img.alt='Logo '+label;img.src=logo}
+  const text=el(card,'div');el(text,'small',label);
+  if(name)el(text,'strong',name);if(info.street)el(text,'div',info.street);if(town)el(text,'div',town)
+ }
+}
+
+
+let layouts=[],chosen=0,layoutDirty=false;
+function validLayout(x){
+ return x&&logoOK(x.logo??'')&&Object.keys(addressKeys).every(k=>typeof (x[k]??'')==='string'&&(x[k]??'').length<=addressKeys[k])&&[undefined,'auto','a3','a4'].includes(x.paper)&&['lines','sections','chapters'].includes(x.mode)&&['name','title','foot','brand'].every(k=>typeof x[k]==='string'&&x[k].length<=240)
+  &&layoutFields.every(([key])=>typeof x[key]==='boolean')
+}
+function readLayouts(){
+ const list=JSON.parse(localStorage.getItem(layoutKey)||'[]');
+ if(!Array.isArray(list)||!list.every(validLayout))throw Error();
+ return list
+}
+function layoutValues(){
+ const data={logo:orgLogo};
+ for(const [key,f] of Object.entries(fields))data[key]=f.type==='checkbox'?f.checked:f.value.trim();
+ return data
+}
+function setLayout(index){
+ const all=presets.concat(layouts);
+ orgLogo=all[index].logo||'';chosen=index;layoutSelect.replaceChildren();
+ all.forEach((v,i)=>opt(layoutSelect,i,v.name));layoutSelect.value=String(index);
+ for(const [key,f] of Object.entries(fields)){
+  if(f.type==='checkbox')f.checked=all[index][key];
+  else f.value=key==='name'&&index<presets.length?'':(all[index][key]??basicLayout[key])
+ }
+ $('layoutUpdate').disabled=index<presets.length;
+ layoutDirty=false;printStatus.textContent='';renderPrint()
+}
+function saveLayout(copy){
+ const value=layoutValues(),n=chosen-presets.length;
+ if(!value.name){printStatus.textContent='Geef je sjabloon een naam.';fields.name.focus();return}
+ if(!copy&&n<0)return;
+ if(presets.concat(layouts).some((x,i)=>(copy||i!==chosen)&&x.name.toLowerCase()===value.name.toLowerCase())){
+  printStatus.textContent='Kies een andere naam voor de kopie.';return
+ }
+ try{
+  if(JSON.stringify(readLayouts())!==JSON.stringify(layouts)){
+   printStatus.textContent='Sjablonen zijn elders gewijzigd. Bewaar je calculatie en vernieuw de pagina.';return
+  }
+  const next=layouts.slice(),pos=copy?next.length:n;
+  next[pos]=value;
+  localStorage.setItem(layoutKey,JSON.stringify(next));layouts=next;
+  setLayout(presets.length+pos);printStatus.textContent='Sjabloon bewaard in deze browser.'
+ }catch{printStatus.textContent='Sjabloon opslaan is niet mogelijk in deze browser.'}
+}
+function setupPrint(){
+ for(const [key,label,max] of [['name','Naam van je sjabloon',60],['title','Titel',90],['foot','Voettekst',240]]){
+  const l=el(controls,'label',label);const field=fields[key]=el(l,'input');field.maxLength=max;
+  if(key==='name')field.placeholder='Bijv. Onderhoud per blok'
+ }
+ const paper=fields.paper=el(el(controls,'label','Papierformaat'),'select');
+ for(const [v,s] of [['auto','Printer volgen · liggend'],['a3','A3 liggend'],['a4','A4 liggend']])opt(paper,v,s);
+ const mode=fields.mode=el(el(controls,'label','Regelniveau'),'select');
+ for(const [v,s] of [['lines','Alle regels'],['sections','Hoofdstukken en paragrafen'],['chapters','Alleen hoofdstukken']])opt(mode,v,s);
+ partyEditor(true);partyEditor(false);
+ const list=el(controls,'fieldset');el(list,'legend','Op de uitdraai');
+ for(const [key,label] of layoutFields){
+  const l=el(list,'label'),f=fields[key]=el(l,'input');f.type='checkbox';el(l,'span',label)
+ }
+ controls.oninput=()=>{layoutDirty=true;printStatus.textContent='Aangepast · nog niet bewaard';renderPrint()};
+ layoutSelect.onchange=()=>{
+  if(layoutDirty&&!confirm('Wijzigingen aan dit sjabloon laten vervallen?')){layoutSelect.value=String(chosen);return}
+  setLayout(+layoutSelect.value)
+ };
+ $('layoutCopy').onclick=()=>saveLayout(true);
+ $('layoutUpdate').onclick=()=>saveLayout(false);
+ $('printNow').onclick=async()=>{
+  const button=$('printNow');button.disabled=true;
+  try{
+   const images=Array.from(printArea.querySelectorAll('img'));
+   await Promise.all(images.map(img=>img.decode()));
+   if(section==='printView'&&images.every(img=>img.isConnected))window.print()
+  }catch{printStatus.textContent='Een logo kon niet geladen worden. Kies het opnieuw.'}
+  finally{button.disabled=logoJobs>0}
+ };
+ try{layouts=readLayouts()}catch{printStatus.textContent='Alleen standaardsjablonen beschikbaar.'}
+ setLayout(0)
+}
+function renderPrint(){
+ const cfg=layoutValues(),m=meta(),tot=compute(d);
+ document.documentElement.dataset.sheetPaper=cfg.paper;
+ const detail=cfg.mode==='lines',costs=cfg.parts&&detail;
+ for(const key of ['qty','parts','norm','notes','text'])fields[key].disabled=!detail;
+ printArea.replaceChildren();
+ const mast=el(printArea,'div','','printMast');
+ el(mast,'b',cfg.title||'Calculatie');el(mast,'span',new Date().toLocaleDateString('nl-NL'));
+ drawParties(cfg,m);
+ el(printArea,'h3',m.Projectnaam);
+ el(printArea,'p',[m.Calculatienummer,'R'+m.Revisie].filter(Boolean).join('   ·   '));
+ const table=el(printArea,'table'),head=el(el(table,'thead'),'tr'),body=el(table,'tbody');
+ const labels=['Omschrijving'];
+ if(detail&&cfg.qty)labels.push('Aantal','Eenh.');
+ if(detail&&cfg.norm)labels.push('Norm','€/uur');
+ if(cfg.time)labels.push('Uren');
+ if(costs)labels.push('Arbeid','Materiaal','Materieel','Onderaann.','Overig');
+ if(cfg.price)labels.push('Direct €');
+ table.classList.toggle('manyColumns',labels.length>=8);
+ for(const key of labels)el(head,'th',key);
+ const money=n=>cents(cash(n));
+ const line=(name,values,cl='')=>{
+  const tr=el(body,'tr','',cl);
+  el(tr,'td',name).colSpan=labels.length-values.length;
+  for(const x of values)el(tr,'td',x)
+ };
+ const summary=(name,h,v,cl)=>{
+  const cells=[];
+  if(cfg.time)cells.push(fmt(h));
+  if(costs)cells.push('','','','','');
+  if(cfg.price)cells.push(money(v));
+  line(name,cells,cl)
+ };
+ const wp=source(d);
+ d.rows.forEach((r,i)=>{
+  const [hours,value]=tot.seq[i];
+  if(heading(r)){
+   if(r.k==='Subtotaal'&&!detail||r.k==='Paragraaf'&&cfg.mode==='chapters')return;
+   const code=r.k==='Subtotaal'?'':r.classCode||r.g+(r.b?'.'+r.b:'');
+   summary((code+'  '+r.s).trim(),hours,value,r.k==='Hoofdstuk'?'printChapter':'printGroup');return
+  }
+  if(!detail)return;
+  if(!priced(r)){
+   const note=flagOf(r)==='Notitie';
+   if(note?cfg.notes:cfg.text)line((note?'Notitie · ':r.k==='Verdisconteerd'?'Verdisconteerd · ':'')+r.s,[],'printText');
+   return
+  }
+  const a=[];
+  if(cfg.qty)a.push(fmt(r.q),r.u);
+  if(cfg.norm)a.push(fmt(r.n),money(r.t));
+  if(cfg.time)a.push(fmt(hours));
+  if(costs){
+   const partsByType=wp?parts(r,r.q,r.q,true):nativeParts(r).values;
+   for(const k of [0,1,2,3,5])a.push(partsByType[k]?money(partsByType[k]):'–');
+   if(partsByType[4])a[ a.length-4 ]=money(partsByType[4])
+  }
+  if(cfg.price)a.push(money(value));
+  const tag=flagOf(r)||(r.k==='Normaal'?'':r.k);
+  line((tag?tag+' · ':'')+r.s+(r.f&&r.f!==1?' (× '+fmt(r.f)+')':''),a)
+ });
+ if(cfg.time||cfg.price)summary('Totaal',tot.h,tot.direct,'printTotal');
+ if(cfg.fees||cfg.vat){
+  const totals=el(printArea,'div','','printTotals');
+  const pair=(label,value,cl='')=>{const p=el(totals,'div','',cl);el(p,'span',label);el(p,'b',euro(cash(value)))};
+  if(cfg.fees){
+   pair('Directe kosten',tot.direct);
+   tot.tail.forEach(x=>{if(x.p)pair(x.s+'  '+fmt(100*x.p)+'%',x.amount)});
+   const diff=cash(tot.e-tot.direct-tot.tail.reduce((a,x)=>a+cash(x.amount),0));if(diff)pair('Afronding',diff)
+  }
+  pair('Exclusief btw',tot.e,'printSum');
+  if(cfg.vat){
+   if(wp)pair('Btw 21%',tot.vat);
+   else for(const rate of [9,21])if(tot.net[rate])pair('Btw '+rate+'%',tot.net[rate]*(tot.direct?tot.e/tot.direct:1)*rate/100);
+   pair('Inclusief btw',tot.i,'printSum')
+  }
+ }
+ if(cfg.foot)el(printArea,'p',cfg.foot,'printFoot')
+}
+setupPrint();
+
+
 start();
 async function boot(){
  const status=el($('views'),'span',cc?'CC · Werkblad':'Lokale proef','ccMode');
