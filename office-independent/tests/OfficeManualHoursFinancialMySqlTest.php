@@ -63,4 +63,10 @@ if ($count('office_inzet_manual_hours_decisions')!==1 || $count('office_inzet_ap
 $second=$service->create('creator',23,7,'2026-01-05','16:00','19:00',0,'Overtime');
 $expectDenied(fn()=>$approval->approve($second,'reviewer',1,'Check overtime'),'Overtime without grant');
 if ($count('office_inzet_approved_hours')!==1) throw new RuntimeException('Unexpected overtime posting');
+$db->exec("INSERT INTO office_inzet_overtime_grants VALUES (23,7,'2026-01-05','individual','19:00:00',1,NULL)");
+$approval->approve($second,'reviewer',1,'Authorized overtime');
+$decision=$db->query('SELECT regular_seconds,overtime_seconds FROM office_inzet_manual_hours_decisions WHERE registration_id='.$second)->fetch();
+if ((int)$decision['regular_seconds']!==7200 || (int)$decision['overtime_seconds']!==3600 || $count('office_inzet_actual_labour_costs')!==2) throw new RuntimeException('Incorrect multi-project day allocation');
+$db->exec("INSERT INTO office_onsite_event_inbox VALUES ('event-in',7,23,1,'in','2026-01-06 08:00:00'),('event-out',7,23,1,'out','2026-01-06 10:00:00')");
+$expectDenied(fn()=>$service->create('creator',24,7,'2026-01-06','09:00','12:00',0,'OnSite overlap'),'OnSite overlap');
 echo "MANUAL_HOURS_FOUR_EYES_ACTUAL_COST_ROLLBACK_OK\n";

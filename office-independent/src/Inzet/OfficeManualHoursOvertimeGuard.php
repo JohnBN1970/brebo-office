@@ -31,7 +31,7 @@ final class OfficeManualHoursOvertimeGuard
 
         $q = $this->db->prepare(
             "SELECT scope,
-                    TIME_FORMAT(end_time,'%H:%i') AS end,
+                    TIME_FORMAT(end_time,'%H:%i') AS end_label,
                     revision
              FROM office_inzet_overtime_grants
              WHERE project_id=?
@@ -47,7 +47,9 @@ final class OfficeManualHoursOvertimeGuard
             $registration['work_date']
         ]);
 
-        $grants = $q->fetchAll(PDO::FETCH_ASSOC);
+        $grants = array_map(static fn(array $grant): array => [
+            'scope'=>$grant['scope'],'end'=>$grant['end_label'],'revision'=>(int)$grant['revision']
+        ],$q->fetchAll(PDO::FETCH_ASSOC));
 
         if (!$grants) {
             throw new DomainException(
