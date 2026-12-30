@@ -1,11 +1,13 @@
 <?php
 declare(strict_types=1);
-foreach (['OfficeManualHoursSchema','OfficeManualHoursDecisionSchema','OfficeApprovedHoursSchema','OfficeApprovedLabourCostSchema','OfficeManualHoursService','OfficeManualHoursApprovalService'] as $class) {
+foreach (['OfficeManualHoursSchema','OfficeManualHoursDecisionSchema','OfficeApprovedHoursSchema','OfficeApprovedLabourCostSchema','OfficeManualHoursService','OfficeManualHoursApprovalService','OfficeManualHoursReviewAction','OfficeManualHoursReviewForm'] as $class) {
     require_once dirname(__DIR__).'/src/Inzet/'.$class.'.php';
 }
 use Brebo\Office\Inzet\OfficeManualHoursService;
 use Brebo\Office\Inzet\OfficeManualHoursApprovalService;
 use Brebo\Office\Inzet\OfficeApprovedHoursBooking;
+use Brebo\Office\Inzet\OfficeManualHoursReviewAction;
+use Brebo\Office\Inzet\OfficeManualHoursReviewForm;
 $dsn=getenv('OFFICE_INZET_TEST_DSN');
 if (!$dsn || !str_starts_with($dsn,'mysql:') || !str_contains($dsn,'dbname=office_inzet_manual_ci;')) {
     throw new RuntimeException('Disposable manual hours database required');
@@ -69,4 +71,35 @@ $decision=$db->query('SELECT regular_seconds,overtime_seconds FROM office_inzet_
 if ((int)$decision['regular_seconds']!==7200 || (int)$decision['overtime_seconds']!==3600 || $count('office_inzet_actual_labour_costs')!==2) throw new RuntimeException('Incorrect multi-project day allocation');
 $db->exec("INSERT INTO office_onsite_event_inbox VALUES ('event-in',7,23,1,'in','2026-01-06 08:00:00'),('event-out',7,23,1,'out','2026-01-06 10:00:00')");
 $expectDenied(fn()=>$service->create('creator',24,7,'2026-01-06','09:00','12:00',0,'OnSite overlap'),'OnSite overlap');
-echo "MANUAL_HOURS_FOUR_EYES_ACTUAL_COST_ROLLBACK_OK\n";
+// The HTTP action dispatches authenticated identity, ignores submitted reviewer, and
+// rejects invalid rows without writing approved-hours or cost ledgers.
+$rejected=$service->create('creator',23,7,'2026-01-07','09:00','12:00',0,'Check rejection');
+$db->exec("INSERT INTO office_operator_accounts VALUES ('creator-alias',1)");
+$db->exec("INSERT INTO office_account_personnel_links VALUES ('creator-alias',9)");
+$db->exec("INSERT INTO office_project_memberships VALUES (23,'creator-alias','manage')");
+$input=['registration_id'=>(string)$rejected,'revision'=>'1','decision'=>'reject','reason'=>'Overlap ontdekt','reviewer'=>'reviewer'];
+$expectDenied(fn()=>OfficeManualHoursReviewAction::apply($approval,'creator',$input),'Reject creator');
+$expectDenied(fn()=>OfficeManualHoursReviewAction::apply($approval,'creator-alias',$input),'Reject creator alias');
+$expectDenied(fn()=>OfficeManualHoursReviewAction::apply($approval,'worker',$input),'Reject employee');
+$expectDenied(fn()=>OfficeManualHoursReviewAction::apply($approval,'outsider',$input),'Reject without ACL');
+$expectDenied(fn()=>$approval->reject($rejected,'reviewer',2,'Stale'),'Reject stale revision');
+$expectDenied(fn()=>$approval->reject($rejected,'reviewer',1,' '),'Reject without reason');
+// Simulate new OnSite evidence after manual capture: approve must fail, reject must work.
+$db->exec("INSERT INTO office_onsite_event_inbox VALUES ('event-in-2',7,23,1,'in','2026-01-07 08:00:00'),('event-out-2',7,23,1,'out','2026-01-07 10:00:00')");
+$expectDenied(fn()=>$approval->approve($rejected,'reviewer',1,'Overlap'),'Approval after new OnSite overlap');
+putenv('OFFICE_TEST_ACTUAL_LABOUR_COST_POSTING_ENABLED=disabled');
+if (OfficeManualHoursReviewAction::apply($approval,'reviewer',$input)!=='rejected') throw new RuntimeException('Unexpected decision');
+$row=$db->query('SELECT h.status,h.review_reason,d.decision,d.regular_seconds,d.overtime_seconds,d.reviewer_id,d.evidence_json FROM office_inzet_manual_hours h JOIN office_inzet_manual_hours_decisions d ON d.registration_id=h.id WHERE h.id='.$rejected)->fetch();
+if (!$row || $row['status']!=='rejected' || $row['decision']!=='rejected' || $row['reviewer_id']!=='reviewer'
+    || $row['review_reason']!=='Overlap ontdekt' || (int)$row['regular_seconds']!==0 || (int)$row['overtime_seconds']!==0
+    || json_decode($row['evidence_json'],true,512,JSON_THROW_ON_ERROR)['decision']!=='rejected') throw new RuntimeException('Rejection proof missing');
+$expectDenied(fn()=>$approval->reject($rejected,'reviewer',1,'Duplicate'),'Duplicate rejection');
+putenv('OFFICE_TEST_ACTUAL_LABOUR_COST_POSTING_ENABLED=enabled');
+$expectDenied(fn()=>$approval->approve($rejected,'reviewer',1,'Cannot approve'),'Rejected cannot approve');
+if ($count('office_inzet_manual_hours_decisions')!==3 || $count('office_inzet_approved_hours')!==2 || $count('office_inzet_actual_labour_costs')!==2) throw new RuntimeException('Rejection affected financial ledgers');
+$token=str_repeat('a',64);
+$form=OfficeManualHoursReviewForm::render($rejected,1,'2026-W02',$token,true);
+if (!str_contains($form,'value="approve"') || !str_contains($form,'value="reject"') || !str_contains($form,$token)
+    || str_contains(OfficeManualHoursReviewForm::render($rejected,1,'2026-W02',$token,false),'value="approve"')) throw new RuntimeException('Review screen gating missing');
+try { OfficeManualHoursReviewAction::apply($approval,'reviewer',array_replace($input,['decision'=>'other'])); throw new RuntimeException('Invalid decision accepted'); } catch (InvalidArgumentException $expected) {}
+echo "MANUAL_HOURS_FOUR_EYES_ACTUAL_COST_ROLLBACK_REJECTION_OK\n";

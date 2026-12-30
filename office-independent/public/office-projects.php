@@ -405,10 +405,11 @@ JS;
         if (!$demoMode && $base === '/office-test'
             && getenv('OFFICE_TEST_INZET_MANUAL_HOURS_ENABLED') === 'enabled'
             && getenv('OFFICE_TEST_INZET_MANUAL_HOURS_SCHEMA_VERIFIED') === 'enabled') {
-          echo '<h3>Handmatige uren · geselecteerde week</h3>';
+          echo '<h3 id="manual-hours">Handmatige uren · geselecteerde week</h3>';
           try {
             $manualQuery = $db->prepare("SELECT h.id,h.project_id,h.work_date,h.started_at_utc,
-              h.ended_at_utc,h.pause_minutes,h.net_seconds,h.status,p.display_name
+              h.ended_at_utc,h.pause_minutes,h.net_seconds,h.status,h.person_id,h.created_by,
+              h.revision,h.reason,h.review_reason,h.reviewed_at,p.display_name
               FROM office_inzet_manual_hours h
               JOIN office_inzet_people p ON p.id=h.person_id
               WHERE h.work_date>=? AND h.work_date<?
@@ -425,12 +426,20 @@ JS;
             } elseif (!$manualRows) {
               echo '<p>Geen handmatige uren in deze week.</p>';
             } else {
+              require_once dirname(__DIR__).'/src/Inzet/OfficeManualHoursApprovalService.php';
+              require_once dirname(__DIR__).'/src/Inzet/OfficeManualHoursReviewForm.php';
+              require_once dirname(__DIR__).'/src/Inzet/OfficeInzetSessionCsrf.php';
+              $reviewSecret=getenv('OFFICE_TEST_INZET_CSRF_SECRET');
+              $reviewEnabled=\Brebo\Office\Inzet\OfficeManualHoursApprovalService::reviewEnabled()
+                && is_string($reviewSecret) && strlen($reviewSecret)>=32;
+              $reviewToken=$reviewEnabled?\Brebo\Office\Inzet\OfficeInzetSessionCsrf::token($operator->sessionId,$reviewSecret):'';
+              $approvalEnabled=\Brebo\Office\Inzet\OfficeManualHoursApprovalService::approvalEnabled();
               $labels=['pending'=>'Wacht op goedkeuring','approved'=>'Goedgekeurd',
                 'rejected'=>'Afgekeurd','cancelled'=>'Geannuleerd'];
               $utc=new DateTimeZone('UTC');
               $local=new DateTimeZone('Europe/Brussels');
               echo '<table><thead><tr><th>Datum</th><th>Medewerker</th><th>Project</th>'
-                .'<th>Begin</th><th>Einde</th><th>Pauze</th><th>Netto</th><th>Status</th></tr></thead><tbody>';
+                 .'<th>Begin</th><th>Einde</th><th>Pauze</th><th>Netto</th><th>Toelichting</th><th>Status</th><th>Beoordeling</th></tr></thead><tbody>';
               foreach ($manualRows as $row) {
                 $start=(new DateTimeImmutable($row['started_at_utc'],$utc))->setTimezone($local);
                 $end=(new DateTimeImmutable($row['ended_at_utc'],$utc))->setTimezone($local);
@@ -439,13 +448,26 @@ JS;
                   $projectNames[(int)$row['project_id']] ?? ('Project '.$row['project_id']),
                   $start->format('H:i'),$end->format('H:i'),$row['pause_minutes'].' min',
                   sprintf('%d:%02d',intdiv($seconds,3600),intdiv($seconds%3600,60)),
-                  $labels[$row['status']] ?? 'Onbekend'];
+                  $row['reason'],$labels[$row['status']] ?? 'Onbekend'];
                 echo '<tr>';
                 foreach ($values as $value) echo '<td>'.$escape((string)$value).'</td>';
-                echo '</tr>';
+                echo '<td>';
+                if ($row['status']==='pending' && $reviewEnabled) {
+                  try {
+                    \Brebo\Office\Inzet\OfficeManualHoursReviewGuard::assertIndependent($db,(string)$operator->operatorId,(int)$row['person_id'],(string)$row['created_by']);
+                    echo \Brebo\Office\Inzet\OfficeManualHoursReviewForm::render((int)$row['id'],(int)$row['revision'],$weekKey,$reviewToken,$approvalEnabled);
+                  } catch (DomainException $denied) {
+                    echo 'Onafhankelijke fiatteur vereist.';
+                  }
+                } elseif ($row['status']==='pending') {
+                  echo 'Beoordeling niet vrijgegeven.';
+                } elseif (in_array($row['status'],['approved','rejected'],true)) {
+                  echo $escape((string)$row['review_reason']).'<br>'.$escape((string)$row['reviewed_at']).' UTC';
+                } else echo '—';
+                echo '</td></tr>';
               }
               echo '</tbody></table>';
-              echo '<p>Handmatige uren staan afzonderlijk van OnSite-totalen totdat de goedkeuringsketen is aangesloten.</p>';
+              echo '<p>Handmatige uren staan afzonderlijk van OnSite-aanwezigheid. Alleen goedgekeurde uren worden financieel verwerkt.</p>';
             }
           } catch (Throwable $manualError) {
             error_log('[Office manual hours overview] '.get_class($manualError));

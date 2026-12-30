@@ -16,10 +16,22 @@ final class OfficeManualHoursReviewGuard
 {
     public function __construct(private PDO $db) {}
 
+    public static function assertIndependent(PDO $db,string $reviewer,int $person,string $creator): void
+    {
+        if ($reviewer===$creator) throw new DomainException('Eigen registratie beoordelen niet toegestaan');
+        (new OfficeOnSiteFourEyesGuard($db))->assertIndependent($reviewer,$person);
+        $q=$db->prepare('SELECT 1 FROM office_account_personnel_links r
+            JOIN office_account_personnel_links c ON c.person_id=r.person_id
+            WHERE r.operator_id=? AND c.operator_id=? LIMIT 1');
+        $q->execute([$reviewer,$creator]);
+        if ($q->fetchColumn()) throw new DomainException('Dezelfde persoon kan niet via een ander account beoordelen');
+    }
+
     public function verify(
         int $id,
         string $reviewer,
-        int $revision
+        int $revision,
+        bool $approval = true
     ): array {
         if (!$this->db->inTransaction()) {
             throw new \LogicException(
@@ -46,8 +58,7 @@ final class OfficeManualHoursReviewGuard
         }
 
         $q = $this->db->prepare(
-            'SELECT id FROM office_inzet_people
-             WHERE id=? AND active=1 FOR UPDATE'
+            'SELECT id FROM office_inzet_people WHERE id=?'.($approval?' AND active=1':'').' FOR UPDATE'
         );
 
         $q->execute([$person]);
@@ -79,8 +90,7 @@ final class OfficeManualHoursReviewGuard
             );
         }
 
-        (new OfficeOnSiteFourEyesGuard($this->db))
-            ->assertIndependent($reviewer,$person);
+        self::assertIndependent($this->db,$reviewer,$person,(string)$row['created_by']);
 
         $q = $this->db->prepare(
             "SELECT 1
@@ -100,6 +110,10 @@ final class OfficeManualHoursReviewGuard
                 'Geen goedkeuringsrechten'
             );
         }
+
+        // Rejection must remain possible for an invalid/overlapping registration,
+        // but never bypass the reviewer, pending revision, or project ACL.
+        if (!$approval) return $row;
 
         $q = $this->db->prepare(
             'SELECT 1 FROM office_inzet_project_team

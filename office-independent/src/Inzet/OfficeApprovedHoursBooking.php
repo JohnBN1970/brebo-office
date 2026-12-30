@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace Brebo\Office\Inzet;
 
 use PDO;
-require_once __DIR__.'/OfficeOnSiteFourEyesGuard.php';
+require_once __DIR__.'/OfficeManualHoursReviewGuard.php';
 
 /**
  * Append-only approved hours. The caller must authorize the reviewer and
@@ -52,7 +52,7 @@ final class OfficeApprovedHoursBooking
             || !hash_equals((string)$row['evidence_sha256'],hash('sha256',json_encode($canonical,JSON_THROW_ON_ERROR)))) {
             throw new \DomainException('Manual approval evidence changed');
         }
-        (new OfficeOnSiteFourEyesGuard($this->db))->assertIndependent($reviewer,(int)$row['person_id']);
+        OfficeManualHoursReviewGuard::assertIndependent($this->db,$reviewer,(int)$row['person_id'],(string)$row['created_by']);
         return $this->appendEntry([
             'project_id'=>(int)$row['project_id'],'person_id'=>(int)$row['person_id'],
             'work_date'=>$row['work_date'],'approved_seconds'=>(int)$row['net_seconds'],
