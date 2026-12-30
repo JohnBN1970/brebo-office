@@ -234,3 +234,18 @@ echo "ONSITE_OVERTIME_CLOCK_PROJECTION_PASS\n";
 
 require __DIR__.'/OfficeInzetOvertimeGrantsValidationTest.php';
 require __DIR__.'/OfficeInzetOvertimeWindowTest.php';
+
+require_once __DIR__.'/../src/Inzet/OfficeInzetWeekCalendar.php';
+$calendar = \Brebo\Office\Inzet\OfficeInzetWeekCalendar::class;
+$monday = new DateTimeImmutable('2026-11-16 00:00:00',new DateTimeZone('Europe/Amsterdam'));
+$records = [
+    ['person_id'=>1,'project_id'=>7,'started_at'=>'2026-11-15T22:00:00Z','ended_at'=>'2026-11-16T01:00:00Z'],
+    ['person_id'=>2,'project_id'=>7,'started_at'=>'2026-11-18T07:00:00Z','ended_at'=>'2026-11-18T16:00:00Z'],
+    ['person_id'=>3,'project_id'=>7,'started_at'=>'2026-11-13T07:00:00Z','ended_at'=>'2026-11-13T15:00:00Z'],
+    ['person_id'=>4,'project_id'=>7,'started_at'=>'2026-11-18T07:00:00Z','ended_at'=>null],
+];
+$registrations = $calendar::registrations($records,$monday);
+if (count($registrations)!==2 || $registrations[0]['person_id']!==2 || $registrations[1]['seconds']!==7200) throw new RuntimeException('Tracker week boundaries or ordering incorrect');
+$trackerMarkup = $calendar::renderRegistrations($records,$monday,static fn($v)=>htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'),[7=>'<Test>']);
+if (!str_contains($trackerMarkup,'&lt;Test&gt;') || str_contains($trackerMarkup,'<Test>') || !str_contains($trackerMarkup,'16-11-2026 02:00:00 +01:00') || !str_contains($trackerMarkup,'Bruto deze week') || str_contains($trackerMarkup,'Medewerker #3')) throw new RuntimeException('Tracker details incorrect');
+echo "ONSITE_TRACKER_REGISTRATIONS_PASS\n";
