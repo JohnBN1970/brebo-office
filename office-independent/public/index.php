@@ -183,6 +183,7 @@ $routes = [
   '/office-test/finance/nieuw' => 'office-finance-new.php',
   '/office-test/finance/concept' => 'office-finance-draft.php',
   '/office-test/inzet/dienst/nieuw' => 'office-inzet-shift-create.php',
+  '/office-test/inzet/uren/nieuw' => 'office-inzet-manual-hours-create.php',
   '/office-test/inzet/importcontrole' => 'office-inzet-import-review.php',
   '/office-test/inzet/dienst/annuleren' => 'office-inzet-shift-cancel.php',
   '/office-test/inzet/dienst/verplaatsen' => 'office-inzet-shift-reschedule.php',

@@ -194,6 +194,23 @@ final class OfficeOnSiteApprovalService
         $personLock=$this->db->prepare('SELECT id FROM office_inzet_people WHERE id=? FOR UPDATE');
         $personLock->execute([$personId]);
         if($personLock->fetchColumn()===false)throw new \DomainException('Medewerker ontbreekt');
+        // Preserve the single employee lock shared with manual registrations.
+        // OnSite evidence is still captured; overlapping evidence may not be
+        // approved for payment while a live manual registration exists.
+        if (getenv('OFFICE_TEST_INZET_MANUAL_HOURS_ENABLED') === 'enabled') {
+            if (getenv('OFFICE_TEST_INZET_MANUAL_HOURS_SCHEMA_VERIFIED') !== 'enabled') {
+                throw new \DomainException('Handmatige urenregistratie vereist schemacontrole');
+            }
+            $manual=$this->db->prepare("SELECT id FROM office_inzet_manual_hours
+                WHERE person_id=? AND status IN ('pending','approved')
+                  AND started_at_utc<? AND ended_at_utc>?
+                LIMIT 1 FOR UPDATE");
+            $manual->execute([$personId,$out->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
+                $in->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s')]);
+            if ($manual->fetchColumn()!==false) {
+                throw new \DomainException('OnSite-uren overlappen met handmatige registratie');
+            }
+        }
         $access->execute([$projectId,$reviewer]);
         if(!$access->fetchColumn())throw new \DomainException('Not authorized');
         $existing=$this->db->prepare("SELECT d.decision_reference,d.reviewer_id FROM office_onsite_hours_decisions d WHERE d.in_event_id=? AND d.out_event_id=? LIMIT 1 FOR UPDATE");

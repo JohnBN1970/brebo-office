@@ -51,6 +51,43 @@ final class OfficeInzetWeekCalendar {
     }
     return $out . '</div>';
   }
+  /** Closed clock intervals only; caller supplies project-scoped evidence. No approval inference. */
+  public static function registrations(array $sessions, \DateTimeImmutable $monday): array {
+    $from = $monday->setTime(0, 0);
+    $until = $from->modify('+7 days');
+    $rows = [];
+    foreach ($sessions as $session) {
+      $person = (int)($session['person_id'] ?? 0);
+      $project = (int)($session['project_id'] ?? 0);
+      if ($person <= 0 || $project <= 0 || empty($session['started_at']) || empty($session['ended_at'])) continue;
+      try {
+        $start = (new \DateTimeImmutable((string)$session['started_at'], new \DateTimeZone('UTC')))->setTimezone($from->getTimezone());
+        $end = (new \DateTimeImmutable((string)$session['ended_at'], new \DateTimeZone('UTC')))->setTimezone($from->getTimezone());
+      } catch (\Throwable $error) { continue; }
+      if ($end <= $start || $end <= $from || $start >= $until) continue;
+      $overlap = min($end->getTimestamp(), $until->getTimestamp()) - max($start->getTimestamp(), $from->getTimestamp());
+      $rows[] = ['person_id'=>$person, 'project_id'=>$project, 'started_at'=>$start, 'ended_at'=>$end, 'seconds'=>$overlap];
+    }
+    usort($rows, static fn(array $a, array $b): int => ($b['started_at']->getTimestamp() <=> $a['started_at']->getTimestamp()) ?: ([$a['person_id'], $a['project_id']] <=> [$b['person_id'], $b['project_id']]));
+    return $rows;
+  }
+
+  public static function renderRegistrations(array $sessions, \DateTimeImmutable $monday, callable $escape, array $projectNames = []): string {
+    $rows = self::registrations($sessions, $monday);
+    $html = '<details class="inzet-live-details"><summary>Registraties in deze week (' . count($rows) . ')</summary>'
+      . '<p class="inzet-source-note">Oorspronkelijke kloktijden in lokale tijd. Bruto overlap met deze week; pauzes en fiattering staan in de afzonderlijke urencontrole.</p>'
+      . '<div class="inzet-review-scroll"><table class="inzet-review-table"><thead><tr><th>Medewerker</th><th>Project</th><th>Begintijd</th><th>Eindtijd</th><th>Bruto deze week</th></tr></thead><tbody>';
+    foreach ($rows as $row) {
+      $html .= '<tr><th scope="row">Medewerker #' . $row['person_id'] . '</th><td>'
+        . $escape((string)($projectNames[$row['project_id']] ?? ('Project #' . $row['project_id']))) . '</td><td>'
+        . $escape($row['started_at']->format('d-m-Y H:i:s P')) . '</td><td>'
+        . $escape($row['ended_at']->format('d-m-Y H:i:s P')) . '</td><td>'
+        . $escape(number_format($row['seconds'] / 3600, 2, ',', '.') . ' u') . '</td></tr>';
+    }
+    if ($rows === []) $html .= '<tr><td colspan="5">Geen afgesloten klokregistraties in deze week.</td></tr>';
+    return $html . '</tbody></table></div></details>';
+  }
+
   public static function render(array $sessions, \DateTimeImmutable $monday, callable $escape, array $projectNames = [], ?array $exactNet = null): string {
     $days = [];
     for ($i = 0; $i < 7; $i++) {
@@ -131,6 +168,6 @@ final class OfficeInzetWeekCalendar {
       }
     }
     if ($byPerson === []) $out .= '<tr><td colspan="9">Geen afgeronde OnSite-sessies in deze week.</td></tr>';
-    return $out . '</tbody></table></div><p class="inzet-source-note">Blauw = geregistreerde OnSite-uren (nog niet goedgekeurd); geel = boven de 8-uursreferentie op werkdagen; grijs = resterende referentieruimte. De afzonderlijke netto-urenbalk is groen tot en met 8 uur en donkergroen boven 8 uur; deze kleur geeft geen goedkeuring aan. Dit is geen geverifieerde planning of urenfiattering. Overuren blijven als percentage boven 100% zichtbaar.</p>';
+    return $out . '</tbody></table></div>' . self::renderRegistrations($sessions, $monday, $escape, $projectNames) . '<p class="inzet-source-note">Blauw = geregistreerde OnSite-uren (nog niet goedgekeurd); geel = boven de 8-uursreferentie op werkdagen; grijs = resterende referentieruimte. De afzonderlijke netto-urenbalk is groen tot en met 8 uur en donkergroen boven 8 uur; deze kleur geeft geen goedkeuring aan. Dit is geen geverifieerde planning of urenfiattering. Overuren blijven als percentage boven 100% zichtbaar.</p>';
   }
 }
