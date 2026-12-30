@@ -234,3 +234,34 @@ echo "ONSITE_OVERTIME_CLOCK_PROJECTION_PASS\n";
 
 require __DIR__.'/OfficeInzetOvertimeGrantsValidationTest.php';
 require __DIR__.'/OfficeInzetOvertimeWindowTest.php';
+
+require_once __DIR__.'/../src/Inzet/OfficeInzetWeekCalendar.php';
+$calendar = \Brebo\Office\Inzet\OfficeInzetWeekCalendar::class;
+$monday = new DateTimeImmutable('2026-11-16 00:00:00',new DateTimeZone('Europe/Amsterdam'));
+$records = [
+    ['person_id'=>1,'project_id'=>7,'started_at'=>'2026-11-15T22:00:00Z','ended_at'=>'2026-11-16T01:00:00Z'],
+    ['person_id'=>2,'project_id'=>7,'started_at'=>'2026-11-18T07:00:00Z','ended_at'=>'2026-11-18T16:00:00Z'],
+    ['person_id'=>3,'project_id'=>7,'started_at'=>'2026-11-13T07:00:00Z','ended_at'=>'2026-11-13T15:00:00Z'],
+    ['person_id'=>4,'project_id'=>7,'started_at'=>'2026-11-18T07:00:00Z','ended_at'=>null],
+];
+$registrations = $calendar::registrations($records,$monday);
+if (count($registrations)!==2 || $registrations[0]['person_id']!==2 || $registrations[1]['seconds']!==7200) throw new RuntimeException('Tracker week boundaries or ordering incorrect');
+$trackerMarkup = $calendar::renderRegistrations($records,$monday,static fn($v)=>htmlspecialchars($v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'),[7=>'<Test>']);
+if (!str_contains($trackerMarkup,'&lt;Test&gt;') || str_contains($trackerMarkup,'<Test>') || !str_contains($trackerMarkup,'16-11-2026 02:00:00 +01:00') || !str_contains($trackerMarkup,'Bruto deze week') || str_contains($trackerMarkup,'Medewerker #3')) throw new RuntimeException('Tracker details incorrect');
+echo "ONSITE_TRACKER_REGISTRATIONS_PASS\n";
+
+require_once __DIR__.'/../src/Inzet/OfficeManualHoursPolicy.php';
+require_once __DIR__.'/../src/Inzet/OfficeManualHoursForm.php';
+$policy = \Brebo\Office\Inzet\OfficeManualHoursPolicy::class;
+$worked = $policy::calculate(0,36000,60);
+if ($worked !== ['gross_seconds'=>36000,'pause_seconds'=>3600,'net_seconds'=>32400,'regular_seconds'=>28800,'overtime_seconds'=>3600]) throw new RuntimeException('Manual hours regular and overtime split incorrect');
+$second = $policy::calculate(0,7200,0,25200);
+if ($second['regular_seconds']!==3600 || $second['overtime_seconds']!==3600) throw new RuntimeException('Daily norm must include prior approved time');
+foreach ([[0,0,0],[3600,0,0],[0,3600,60],[0,3600,-1],[0,86401,0],[0,3600,0,-1]] as $invalid) {
+    try {$policy::calculate(...$invalid); throw new RuntimeException('Invalid manual duration accepted');} catch (DomainException $expected) {}
+}
+$manualForm = \Brebo\Office\Inzet\OfficeManualHoursForm::render(
+    [['id'=>7,'title'=>'<Test>']], [['id'=>3,'display_name'=>'<Medewerker>','project_ids'=>[7]]],
+    '/office-test/inzet/uren/nieuw',str_repeat('a',64),'2026-11-18');
+if (!str_contains($manualForm,'&lt;Test&gt;') || !str_contains($manualForm,'&lt;Medewerker&gt;') || str_contains($manualForm,'<Test>') || !str_contains($manualForm,'data-projects="7"')) throw new RuntimeException('Manual hours form identity/escaping incorrect');
+echo "MANUAL_HOURS_POLICY_FORM_PASS\n";
