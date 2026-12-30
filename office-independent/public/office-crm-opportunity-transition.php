@@ -145,7 +145,8 @@ if ($method==='POST') {
             $bytes=\Brebo\Office\Quotation\OfficeIssuedQuotationPdf::previewDraft(
                 $db,$id,$quotationId,$quotationVersion,(int)$operator->operatorId);
             header('Content-Type: application/pdf');
-            header('Content-Disposition: inline; filename="offerte-concept-deal-'.$id.'-v'.$quotationVersion.'.pdf"');
+            $disposition=($_POST['download_preview']??'')==='1'?'attachment':'inline';
+            header('Content-Disposition: '.$disposition.'; filename="offerte-concept-deal-'.$id.'-v'.$quotationVersion.'.pdf"');
             header('Content-Length: '.strlen($bytes));
             header('Cache-Control: no-store, private');
             header('X-Robots-Tag: noindex, nofollow, noarchive');
@@ -1484,10 +1485,20 @@ if ($tab==='offertes') {
                             if (is_string($value)&&trim($value)!=='') echo '<h4>'.$h($labels[$key]).'</h4><p>'.nl2br($h($value)).'</p>';
                         }
                         if ($validCents) echo '<h4>Investering</h4><p><strong>€ '.$h($formatted).' excl. btw</strong></p>';
+                        if ($validCents && isset($priceSnapshot['source'])) {
+                            require_once dirname(__DIR__).'/src/Quotation/OfficeIssuedQuotationPdf.php';
+                            $vatTotals=\Brebo\Office\Quotation\OfficeIssuedQuotationPdf::nativeVat($priceSnapshot);
+                            if ($vatTotals!==null) {
+                                $money=static fn(int $amount):string=>number_format(intdiv($amount,100),0,',','.').','.sprintf('%02d',$amount%100);
+                                echo '<p>Btw: € '.$h($money($vatTotals['vat'])).'</p><p><strong>€ '.$h($money($vatTotals['inclusive'])).' incl. btw</strong></p>';
+                            } elseif (($priceSnapshot['commercial_breakdown']['method']??null)!=='external_confirmed_source') {
+                                echo '<p>Geen eenduidig btw-tarief. Controleer de btw-grondslagen vóór uitgifte.</p>';
+                            }
+                        }
                         if ($termLines) echo '<h4>Betalingstermijnen</h4><p>'.nl2br($h(implode("\n",$termLines))).'</p>';
                         echo '</article>';
                     }
-                    echo '<form class="office-dossier-form" method="post">'.$fields.'<input type="hidden" name="action" value="preview_quotation_pdf"><button type="submit">PDF-preview bekijken</button></form>';
+                    echo '<form class="office-dossier-form" method="post">'.$fields.'<input type="hidden" name="action" value="preview_quotation_pdf"><button type="submit">PDF-preview bekijken</button><button type="submit" name="download_preview" value="1">Concept-PDF downloaden</button></form>';
                     echo '<h3>3. Goedkeuren</h3>';
                     if ($validCents && (int)$priceCents>0 && in_array($item['stage'],['proposal','negotiation'],true)
                         && !in_array((int)$operator->operatorId,[(int)$offer['quotation_creator'],(int)$offer['version_creator']],true)) {

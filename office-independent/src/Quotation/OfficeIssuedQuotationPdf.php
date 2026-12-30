@@ -67,6 +67,30 @@ final class OfficeIssuedQuotationPdf
             'deal_id'=>$deal,'quotation_id'=>$quotation,'quotation_version'=>$version];
     }
 
+    /** A single net sale cannot be allocated across mixed rates without taxable bases.
+     * @return array{vat:int,inclusive:int}|null
+     */
+    public static function nativeVat(array $snapshot): ?array
+    {
+        $net=$snapshot['amount_ex_vat_cents']??null;
+        if (!isset($snapshot['source']) || !is_array($snapshot['lines']??null)
+            || ($snapshot['commercial_breakdown']['method']??null)==='external_confirmed_source'
+            || !is_int($net) || $net<0 || $net>99999999999999) return null;
+        $rate=null;
+        foreach ($snapshot['lines'] as $entry) {
+            if (!is_array($entry)) return null;
+            if (in_array($entry['rule_type']??null,['option','note'],true)) continue;
+            $value=$entry['vat_percent']??null;
+            if (!is_string($value) || !preg_match('/^(?:0|[1-9][0-9]{0,2})(?:\.[0-9]{1,2})?$/D',$value)) return null;
+            $bps=(int)bcmul($value,'100',0);
+            if ($bps>10000 || ($rate!==null && $rate!==$bps)) return null;
+            $rate=$bps;
+        }
+        if ($rate===null) return null;
+        $vat=intdiv($net*$rate+5000,10000);
+        return ['vat'=>$vat,'inclusive'=>$net+$vat];
+    }
+
     private static function render(array $data): string
     {
         $snapshot=$data['snapshot'];
@@ -145,6 +169,7 @@ final class OfficeIssuedQuotationPdf
                     $vatSummary=['vat'=>(int)bcmul($vat,'100',0),'inclusive'=>(int)bcmul($inclusive,'100',0)];
                 }
             }
+            $vatSummary??=self::nativeVat($snapshot);
         } elseif (!is_array($snapshot['sections']??null) || !$snapshot['sections']) {
             throw new DomainException('Volledige vastgelegde klantofferte vereist.');
         }

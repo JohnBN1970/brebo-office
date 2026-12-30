@@ -98,6 +98,20 @@ $document=['snapshot'=>$latest,'deal_id'=>11,'calculation_version'=>1,'quotation
 $pdf=$render->invoke(null,$document);
 $expect(str_starts_with($pdf,'%PDF') && str_contains($pdf,'1.152,04'),'Issued PDF accepts protected commercial snapshot and exact sale');
 $expect(!str_contains($pdf,'Risico') && !str_contains($pdf,'direct_cents'),'Customer PDF does not expose internal costs or margin');
+foreach ([$previewPdf,$pdf] as $output) {
+    $expect(str_contains($output,'241,93') && str_contains($output,'1.393,97')
+        && str_contains($output,'Vervanging van de bestaande kozijnen.'),'Draft and issue include VAT, gross sale and reviewed scope');
+}
+$sample=['source'=>[],'amount_ex_vat_cents'=>50,'lines'=>[['vat_percent'=>'21'],['vat_percent'=>'21.00'],['rule_type'=>'option','vat_percent'=>'9']]];
+$expect(OfficeIssuedQuotationPdf::nativeVat($sample)===['vat'=>11,'inclusive'=>61],'Half cents round up once, options excluded');
+$sample['lines'][]=['vat_percent'=>'9'];
+$expect(OfficeIssuedQuotationPdf::nativeVat($sample)===null,'Mixed rates cannot use one rate');
+$sample['lines']=[['vat_percent'=>'0']];
+$expect(OfficeIssuedQuotationPdf::nativeVat($sample)===['vat'=>0,'inclusive'=>50],'Explicit zero rate');
+$sample['commercial_breakdown']=['method'=>'external_confirmed_source'];
+$expect(OfficeIssuedQuotationPdf::nativeVat($sample)===null,'Preserve external VAT');
+$sample['lines']=[[]];unset($sample['commercial_breakdown']);
+$expect(OfficeIssuedQuotationPdf::nativeVat($sample)===null,'Never assume VAT on legacy lines');
 $wrong=$document;
 $wrong['snapshot']['commercial_breakdown']['amount_ex_vat_cents']++;
 $reject(fn()=>$render->invoke(null,$wrong),'PDF rejects inconsistent commercial snapshot');
