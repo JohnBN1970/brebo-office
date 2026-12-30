@@ -566,3 +566,70 @@ footer b{display:block;font-size:clamp(14px,1.48vw,20px);letter-spacing:-.4px;li
  #root #printSheet .printParty{break-inside:avoid}
  #root #printSheet .manyColumns td:not(:first-child){overflow-wrap:anywhere}
 }
+
+dialog.catalogue{--green:#006e62;--ink:#122a3a;--line:#cbdbe2;color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:0;width:min(820px,96vw);height:min(820px,92vh);max-height:95vh;box-shadow:0 20px 70px #112c4150}
+.catalogue[open]{display:flex;flex-direction:column;overflow:hidden}
+.catalogue::backdrop{background:#0d243a66}
+.catalogue header,.catalogue footer,.catActions,.catTabs,.catRow,.catRow label{display:flex;align-items:center;gap:8px}
+.catalogue header,.catalogue footer{justify-content:space-between;padding:15px 20px;background:#f3f7fa}
+.catalogue header strong{font-size:18px}
+.catalogue small{display:block;color:#546a7a;font-size:12px}
+.catalogue>small{padding:9px 20px}
+.catTabs{padding:14px 20px 10px}
+.catTabs button{flex:1;font-weight:600}
+.catTabs button[aria-pressed=true]{background:#00695e;color:white;border-color:#00695e}
+.catalogue>.catActions{padding:0 20px;flex-wrap:wrap}
+.catActions input{flex:1;min-width:145px}
+.catalogue :is(input:not([type=checkbox]),textarea,select){border:1px solid #b1c5ce;padding:7px 10px;background:white;color:var(--ink);border-radius:6px;min-width:0;font:inherit}
+.catCustom{display:grid;grid-template-columns:1fr 1fr;gap:7px;padding:0 20px 12px}
+.catCustom :is(textarea,small,.catActions){grid-column:1/-1}
+.catCustom textarea{resize:vertical;max-height:18vh}
+.catList{overflow:auto;min-height:90px;flex:1;padding:0 16px}
+.catRow{border-top:1px solid #dfe6ea;min-height:39px;padding:4px 6px}
+.catRow label{cursor:pointer;flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;align-self:stretch}
+.catRow b{min-width:44px;color:#0a665d;max-width:40%}
+.catRow input{accent-color:var(--green);height:16px;width:16px;flex:none}
+.catRow:has(:checked){background:#e7f6f1}
+.catRow:hover{background:#f0f7fa}
+.catRow button{font-size:12px;padding:4px 8px}
+.catSub{padding-left:28px;background:#f6f9fb}
+.catSub b{min-width:75px}
+.catalogue footer span{flex:1;min-width:110px}
+.catalogue footer{flex-wrap:wrap;border-top:1px solid #cedae1}
+@media(max-height:650px),(max-width:580px){.catalogue[open]{overflow:auto;height:94vh}.catList{flex:none;min-height:165px;max-height:43vh}.catalogue header,.catalogue footer{padding:9px 13px}.catTabs{padding:7px 13px}.catCustom textarea{height:65px}.catalogue footer{position:sticky;bottom:0}}
+@media print{dialog.catalogue[open]{display:none}}
+
+#overview .chapterBar{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin:12px 0;color:#446071}
+#overview .chapterBar label{display:flex;gap:6px;align-items:center;cursor:pointer}
+#overview .chapterBar input{width:auto;accent-color:#007668}
+#overview .chapterBar button{margin-left:auto;background:#006e62;color:white}
+#overview .chapterSummary{width:100%;min-width:930px;table-layout:auto;font-variant-numeric:tabular-nums}
+#overview .chapterSummary :is(td,th):not(:first-child){text-align:right;white-space:nowrap}
+#overview .chapterSummary td:first-child{min-width:255px}
+#overview .chapterSummary .groupLink{white-space:normal;text-align:left}
+#overview .chapterSummary tr[hidden]{display:none}
+#overview .chapterSummary tbody tr:hover{background:#e2f5ef}
+#overview .block{overflow-x:auto}
+
+dialog.catalogue [hidden]{display:none!important}
+dialog.catalogue button{cursor:pointer;border:1px solid #bbcdd6;border-radius:6px;padding:7px;background:white;color:#15394a}
+dialog.catalogue button:disabled{opacity:.55;cursor:default}
+dialog.catalogue button.green,dialog.catalogue button[aria-pressed=true]{background:#006e62;color:white}
+#root #overview .chapterSummary td.chapterDepth0{padding-left:8px}
+#root #printSheet td.chapterDepth0{padding-left:1mm}
+#root #overview .chapterSummary td.chapterDepth1{padding-left:24px}
+#root #printSheet td.chapterDepth1{padding-left:3mm}
+#root #overview .chapterSummary td.chapterDepth2{padding-left:40px}
+#root #printSheet td.chapterDepth2{padding-left:5mm}
+#root #overview .chapterSummary td.chapterDepth3{padding-left:56px}
+#root #printSheet td.chapterDepth3{padding-left:7mm}
+#root #overview .chapterSummary td.chapterDepth4{padding-left:72px}
+#root #printSheet td.chapterDepth4{padding-left:9mm}
+#root #overview .chapterSummary td.chapterDepth5{padding-left:88px}
+#root #printSheet td.chapterDepth5{padding-left:11mm}
+#root #overview .chapterSummary td.chapterDepth6{padding-left:104px}
+#root #printSheet td.chapterDepth6{padding-left:13mm}
+#root #overview .chapterSummary td.chapterDepth7{padding-left:120px}
+#root #printSheet td.chapterDepth7{padding-left:15mm}
+#root #overview .chapterSummary td.chapterDepth8{padding-left:136px}
+#root #printSheet td.chapterDepth8{padding-left:17mm}

@@ -442,7 +442,8 @@ function select(i){
 }
 function details(){
  const e=$('detail');e.replaceChildren();const r=d.rows[sel];if(!r)return;
- el(e,'strong','Regel '+(sel+1));el(e,'span',(flagOf(r)||r.k)+' · '+(r.g||'–')+(r.b?'.'+r.b:''));
+ el(e,'strong','Regel '+(sel+1));const owner=tree[sel]?.parents.at(-1),ref=heading(r)&&r.k!=='Subtotaal'?r:d.rows[owner];
+ el(e,'span',(flagOf(r)||r.k)+' · '+(ref?chapterCode(ref):(r.g||'–')+(r.b?'.'+r.b:'')));
  if(costLine(r)||flagOf(r))el(e,'span','','breakdown').id='breakdown';
  if(!source(d)&&['Hoofdstuk','Paragraaf'].includes(r.k)){
   if(!r.system)r.system='free';
@@ -658,6 +659,232 @@ function filterRules(){
  }
  selectionActions()
 }
+// Private worksheet catalogue. Only descriptions and codes, never project or pricing data.
+function readChapterLibrary(data){
+ const library=JSON.parse(data);
+ const codes=new Set();
+ if(!Array.isArray(library.built)||library.built.length>5000)throw Error();
+ for(const entry of library.built){
+  if(!Array.isArray(entry)||entry.length!==2)throw Error();
+  const [code,label]=entry;
+  if(typeof code!=='string'||!/^[0-9]{2}([.][0-9]{2}){2}$/.test(code)||codes.has(code)||typeof label!=='string'||!label.trim()||label.length>200)throw Error();
+  codes.add(code)
+ }
+ const hints=library.hints||{};
+ if(typeof hints!=='object'||Array.isArray(hints)||Object.values(hints).some(v=>typeof v!=='string'))throw Error();
+ return {built:library.built,hints}
+}
+;
+const chapterTitles={
+ nlsfb:'00 Indirecte projectvoorzieningen|01 Inrichting van het werkterrein|02 Materieelvoorzieningen|03 Risico en dekking|04 Projectorganisatie|05 Bedrijfsorganisatie|06 Tijdelijke voorzieningen|07 Sloopkosten|11 Bodemvoorzieningen|13 Vloeren op grondslag|16 Funderingen en keerwanden|17 Fundering op palen|21 Buitenwanden|22 Binnenwanden|23 Vloerconstructies|24 Trappen en hellingbanen|27 Dakconstructies|28 Hoofddraagconstructie|31 Buitenwandopeningen|32 Binnenwandopeningen|33 Openingen in vloeren|34 Leuningen en balustrades|37 Openingen in daken|38 Inbouwpakketten|41 Afwerking van buitenwanden|42 Afwerking van binnenwanden|43 Afwerking van vloeren|44 Afwerking van trappen en hellingen|45 Plafondafwerking|46 Schilderwerk|47 Afwerking van daken|48 Afwerkingspakketten|51 Opwekking van warmte|52 Afvoerinstallaties|53 Watervoorziening|54 Gasvoorziening|55 Opwekking en distributie van koude|56 Warmteverdeling|57 Luchtbehandeling en ventilatie|58 Regeling klimaat en sanitair|61 Centrale elektriciteitsvoorziening|62 Krachtstroom|63 Verlichtingsinstallaties|64 Communicatievoorzieningen|65 Beveiliging|66 Transport in gebouwen|67 Gebouwbeheer en veiligheid|71 Vaste verkeersvoorzieningen|72 Vaste gebruikersvoorzieningen|73 Vaste keukenvoorzieningen|74 Vaste sanitaire voorzieningen|75 Vaste onderhoudsvoorzieningen|76 Vaste opslagvoorzieningen|81 Losse verkeersinventaris|82 Losse gebruikersinventaris|83 Losse keukeninventaris|84 Losse sanitaire inventaris|85 Losse onderhoudsinventaris|86 Losse opslaginventaris|90 Terreinvoorzieningen|99 Diversen en dagelijks onderhoud',
+ stabu:'00 Algemene projectgegevens|01 Contractvoorwaarden en voorschriften|05 Voorzieningen op de bouwplaats|06 Documentatie van de aannemer|10 Sloopwerk en stutten|12 Grondverzet|14 Buitenriolering, afwatering en drainage|15 Verharding van terreinen|16 Groenaanleg en beplanting|17 Inrichting van het terrein|20 Paalfunderingen en damwanden|21 Betonconstructies|22 Metselwerk en metselconstructies|23 Prefab steenachtige bouwdelen|24 Timmerwerk in de ruwbouw|25 Constructies van metaal|26 Bouwkundige kanalen|30 Kozijnen, deuren en ramen|31 Bekleding met systemen|32 Trappen, leuningen en balustrades|33 Bedekking van daken|34 Beglazing en glaswerk|35 Kunststeen en natuursteen|36 Vullen en afdichten van voegen|37 Aanvullende isolatie|38 Afscherming van gevels|40 Stucwerk en pleisterwerk|41 Wand- en vloertegels|42 Vloersystemen en dekvloeren|43 Werk in metaal en kunststof|44 Systeemwanden en plafonds|45 Timmerwerk in de afbouw|46 Schilderen en lakken|47 Inrichting binnen|48 Wandbekleding, stoffering en vloerbedekking|50 Hemelwaterafvoer en goten|51 Binnenriolering en afvoer|52 Watervoorziening|53 Sanitaire voorzieningen|54 Installaties voor brandbestrijding|55 Gasvoorziening|56 Vacuüm en perslucht|57 Technische voorzieningen|60 Installaties voor verwarming|61 Luchtbehandeling en ventilatie|62 Koudevoorziening|68 Meet- en regeltechniek|70 Elektrotechniek|75 Beveiliging en communicatie|78 Gebouwbeheersystemen|80 Liften|81 Rolpaden en roltrappen|82 Hef- en hijswerk|83 Transport en distributie van goederen|84 Installaties voor gevelonderhoud'
+};
+function chapterCode(r){return (r.classCode||r.g+(r.b?'.'+r.b:'')).trim()}
+function chapterKey(r){return (r.system||'free')+':'+chapterCode(r).toLowerCase()}
+function chapterDialog(){
+ if(bad.size||busy||pending){notice('Rond de invoer eerst af.');return}
+ const modal=el(document.body,'dialog','','catalogue'),storage='BouwCalc.chapters.office.v1.'+cc.actor;
+ const libraryKey=storage+'.library';
+ let chapterLibrary={built:[],hints:{}};
+ try{const data=localStorage.getItem(libraryKey);if(data)chapterLibrary=readChapterLibrary(data)}catch{}
+ modal.setAttribute('aria-label','Hoofdstukindeling');
+ const top=el(modal,'header'),title=el(top,'div');
+ el(title,'strong','Hoofdstukindeling');el(title,'small','Kies een indeling en voeg alleen toe wat je nodig hebt.');
+ btn(top,'Sluiten',()=>modal.close());
+ const tabs=el(modal,'div','','catTabs'),buttons={},custom=el(modal,'div','','catCustom');
+ const names=el(custom,'select');names.setAttribute('aria-label','Eigen indelingen');
+ const name=el(custom,'input');name.placeholder='Naam indeling';name.maxLength=60;name.setAttribute('aria-label','Naam indeling');
+ const editor=el(custom,'textarea');editor.rows=5;editor.placeholder='01 Voorbereiding\n> 01.10 Opname\n02 Uitvoering';
+ editor.setAttribute('aria-label','Eigen hoofdstukken en paragrafen');
+ const hint=el(custom,'small','Eén regel per kop. Begin paragrafen met > en subparagrafen met >>. Gebruik een tab tussen code en titel als je code spaties bevat.');
+ const customActions=el(custom,'div','','catActions');
+ const tools=el(modal,'div','','catActions');
+ const query=el(tools,'input');query.type='search';query.placeholder='Zoek op naam of code…';query.setAttribute('aria-label','Zoek hoofdstukken en bouwdelen');
+ const file=el(tools,'input');file.type='file';file.accept='.json';file.hidden=true;
+ const libraryButton=btn(tools,'Bouwdelen laden',()=>file.click());
+ libraryButton.title='Lokale JSON-bibliotheek voor deze gebruiker in deze browser';
+ file.onchange=async()=>{
+  const selected=file.files[0];file.value='';if(!selected)return;
+  try{
+   if(selected.size>1500000)throw Error();
+   const library=readChapterLibrary(await selected.text());
+   if(!modal.open||system!=='nlsfb')return;
+   if(chapterLibrary.built.length&&!confirm('Bouwdelen in deze browser vervangen?'))return;
+   localStorage.setItem(libraryKey,JSON.stringify(library));chapterLibrary=library;refresh()
+  }catch{status.textContent='Controleer het bibliotheekbestand (JSON, maximaal 1,5 MB) en de browseropslag.'}
+ };
+ const info=el(modal,'small'),list=el(modal,'div','','catList'),foot=el(modal,'footer'),status=el(foot,'span');
+ status.setAttribute('role','status');
+ const apply=btn(foot,'Toevoegen',()=>insert(false),'green');
+ const target=tree[sel]?.parents.concat(sel).find(i=>d.rows[i].k==='Hoofdstuk');
+ const assign=btn(foot,'Huidig hoofdstuk wijzigen',()=>insert(true));
+ foot.insertBefore(assign,apply);
+ const empty=!source(d)&&!base&&d.rows.length===2&&d.rows[0].s==='Algemeen'&&chapterCode(d.rows[0])==='01'&&
+  (d.rows[0].system||'free')==='free'&&d.rows[1].k==='Normaal'&&!d.rows[1].s&&!d.rows[1].n&&!d.rows[1].flag&&
+  units(d.rows[1]).every(n=>!n)&&d.rows[1].q===1&&!dirty;
+ let system='nlsfb',items=[],shown=[],picked=new Set(),expanded=new Set(),saved=[],changed=false;
+ const existing=new Map(d.rows.filter(r=>['Hoofdstuk','Paragraaf'].includes(r.k)).map(r=>[chapterKey(r),r]));
+ if(empty)existing.clear();
+ const idx=(v)=>system+':'+v.code.toLowerCase();
+ function ownList(){
+  const nodes=[],path=[],seen=new Set();
+  for(const [i,raw] of editor.value.split(/\r?\n/).entries()){
+   const text=raw.trim();if(!text)continue;
+   const level=text.match(/^>*/)[0].length,body=text.slice(level).trim(),sep=body.includes('\t')?body.indexOf('\t'):body.search(/\s/);
+   const code=body.slice(0,sep).trim(),title=body.slice(sep+1).trim();
+   if(level>8||level>path.length||sep<1||!title||title.length>200||!/^[\p{L}\p{N}][\p{L}\p{N} ._\/-]{0,39}$/u.test(code)||seen.has(code.toLowerCase()))
+    throw Error('Controleer regel '+(i+1)+' op code, dubbele code, titel en niveau.');
+   seen.add(code.toLowerCase());
+   const row={code,title,level,parent:path[level-1]};
+   path.length=level;path.push(row);nodes.push(row)
+  }
+  return nodes
+ }
+ function sourceRows(){
+  if(system==='free')return ownList();
+  const result=[];
+  for(const part of chapterTitles[system].split('|')){
+   const code=part.slice(0,2),parent={code,title:part.slice(3),level:0};
+   result.push(parent);
+   if(system==='nlsfb'){
+    parent.keywords=Object.entries(chapterLibrary.hints).filter(([k])=>k.startsWith(code+'.')).map(([k,v])=>k+' '+v).join(' ');
+    for(const [id,title] of chapterLibrary.built)if(id.startsWith(code+'.'))result.push({code:id,title,level:1,parent})
+   }
+  }
+  return result
+ }
+ function selection(){
+  const set=new Set();
+  for(const r of picked)for(let p=r;p;p=p.parent)if(!existing.has(idx(p)))set.add(p);
+  return items.filter(r=>set.has(r))
+ }
+ function sync(){
+  const chosen=selection(),count=chosen.length,room=250-d.rows.length+2*Number(empty);
+  apply.disabled=!count||count>room;
+  assign.hidden=target===undefined||empty;
+  assign.disabled=count!==1||chosen[0].level!==0;
+  assign.textContent='Vervang kop '+(target===undefined?'':chapterCode(d.rows[target]));
+  assign.title='Wijzig alleen de geselecteerde hoofdstukkop. Onderliggende regels blijven staan.';
+  apply.textContent=count?'Voeg '+count+' toe':'Toevoegen';
+  status.textContent=count>room?'Te veel regels. Nog '+room+' plaatsen vrij.':count+' gekozen · '+room+' plaatsen vrij'+(empty?' · vervangt de standaardkop':'');
+  list.querySelectorAll('input').forEach(e=>{e.checked=e.disabled||setHas(chosen,e.value)})
+ }
+ function setHas(rows,code){return rows.some(r=>r.code===code)}
+ function chooseOne(r,on){
+  if(on)picked.add(r);
+  else for(const child of [...picked])for(let t=child;t;t=t.parent)if(t===r)picked.delete(child);
+  sync()
+ }
+ function paint(){
+  list.replaceChildren();shown=[];
+  const search=query.value.trim().toLowerCase(),terms=search.split(/\s+/);
+  const match=r=>{const s=(r.code+' '+r.code.replaceAll('.','')+' '+r.title+' '+(r.keywords||'')).toLowerCase();return terms.every(q=>s.includes(q))};
+  const found=new Set();
+  if(search)for(const r of items)if(match(r))for(let t=r;t;t=t.parent)found.add(t);
+  const parents=new Set(items.map(x=>x.parent));
+  for(const r of items){
+   if(search?!found.has(r):r.level&&system!=='free'&&!expanded.has(r.parent.code))continue;
+   const row=el(list,'div','','catRow'+(r.level?' catSub':''));
+   const label=el(row,'label'),box=el(label,'input');box.type='checkbox';box.value=r.code;
+   box.disabled=existing.has(idx(r));box.onchange=()=>chooseOne(r,box.checked);
+   el(label,'b',(r.level>1?'↳ '.repeat(r.level-1):'')+r.code);el(label,'span',r.title);
+   if(!box.disabled&&(!search||match(r)))shown.push(r);
+   if(box.disabled)el(row,'small','Aanwezig');
+   if(system==='nlsfb'&&['06','07','46','99'].includes(r.code))el(row,'small','Extra');
+   if(!search&&system==='nlsfb'&&parents.has(r))btn(row,expanded.has(r.code)?'Inklappen':'Bouwdelen ('+items.filter(t=>t.parent===r).length+')',()=>{
+    const y=list.scrollTop;if(expanded.has(r.code))expanded.delete(r.code);else expanded.add(r.code);paint();list.scrollTop=y
+   });
+  }
+  if(!list.children.length)el(list,'p',items.length?'Geen treffers. Probeer een andere code of omschrijving.':'Voer hierboven je eigen indeling in.');
+  const count=items.filter(r=>!r.level).length;
+  info.textContent=system==='nlsfb'?count+' hoofdstukken incl. aanvullingen · '+chapterLibrary.built.length.toLocaleString('nl-NL')+' bouwdeelcodes · lokaal in deze browser':system==='stabu'?count+' hoofdstukken · STABU2, maart 2022 · verkorte werktitels':count+' hoofdstukken · alleen in deze browser';
+  sync()
+ }
+ function refresh(){
+  picked.clear();expanded.clear();query.value='';
+  try{items=sourceRows();paint();list.scrollTop=0;return true}
+  catch(e){items=[];paint();status.textContent=e.message;return false}
+ }
+ function loadNames(pos=-1){
+  names.replaceChildren();opt(names,'-1','Nieuwe indeling');saved.forEach((v,i)=>opt(names,String(i),v.name));names.value=String(pos);names.dataset.previous=names.value
+ }
+ function library(){
+  const a=JSON.parse(localStorage.getItem(storage)||'[]');
+  if(!Array.isArray(a)||!a.every(x=>typeof x.name==='string'&&typeof x.text==='string'))throw Error();
+  return a
+ }
+ try{saved=library()}catch{hint.textContent+=' Opgeslagen lijsten niet leesbaar.'}
+ loadNames();
+ names.onchange=()=>{
+  if(changed&&!confirm('Niet-bewaarde tekst in de editor vervangen?')){names.value=names.dataset.previous||'-1';return}
+  names.dataset.previous=names.value;
+  const entry=saved[+names.value];editor.value=entry?.text||'';name.value=entry?.name||'';changed=false;refresh()
+ };
+ editor.oninput=()=>{changed=true;refresh()};name.oninput=()=>changed=true;
+ btn(customActions,'Uit dit werkblad',()=>{
+  if(editor.value&& !confirm('Vervang de tekst in de editor door de huidige hoofdstukken en paragrafen?'))return;
+  editor.value=d.rows.filter(r=>r.k==='Hoofdstuk'||r.k==='Paragraaf').map(r=>
+   (r.k==='Paragraaf'?'>'.repeat(r.b.split('.').length)+' ':'')+chapterCode(r)+'\t'+(r.s||'Zonder titel').replace(/\s+/g,' ')).join('\n');
+  changed=true;refresh()
+ });
+ btn(customActions,'Indeling bewaren',()=>{
+  if(!items.length)return;
+  if(!name.value.trim()){status.textContent='Geef de indeling een naam.';name.focus();return}
+  try{
+   const a=library(),v={name:name.value.trim(),text:editor.value},i=a.findIndex(x=>x.name.toLowerCase()===v.name.toLowerCase());
+   if(i>=0&&!confirm('Indeling '+a[i].name+' vervangen?'))return;
+   const pos=i<0?a.length:i;a[pos]=v;localStorage.setItem(storage,JSON.stringify(a));saved=a;loadNames(pos);changed=false;status.textContent='Indeling bewaard in deze browser.'
+  }catch{status.textContent='Opslaan mislukt. Controleer de browseropslag.'}
+ });
+ const all=btn(tools,'Alle hoofdstukken',()=>{for(const r of shown)if(system==='free'||!r.level)picked.add(r);sync()});
+ btn(tools,'Selectie wissen',()=>{picked.clear();sync()});
+ query.oninput=()=>{paint();list.scrollTop=0};
+ function setMode(key){
+  system=key;libraryButton.hidden=key!=='nlsfb';all.textContent=key==='free'?'Hele indeling':'Alle hoofdstukken';custom.hidden=key!=='free';
+  for(const [k,b] of Object.entries(buttons))b.setAttribute('aria-pressed',String(k===key));
+  refresh()
+ }
+ for(const [key,label] of [['nlsfb','NL-SfB'],['stabu','STABU'],['free','Eigen']])buttons[key]=btn(tabs,label,()=>setMode(key));
+ function insert(replace){
+  const selected=selection();if(!selected.length)return;
+  const rows=structuredClone(d.rows),original=rows.slice(),links=new Map(),seq=new Set(rows.map(r=>r.g));
+  let id=Math.max(0,...rows.map(r=>r.id))+1,first;
+  if(replace){
+   if(selected.length!==1||selected[0].level||target===undefined)return;
+   first=rows[target];Object.assign(first,{classCode:selected[0].code,s:selected[0].title,system})
+  }else{
+   if(empty){rows.length=0;seq.clear()}
+   for(const node of items){
+    if(existing.has(idx(node))){links.set(node,original[d.rows.indexOf(existing.get(idx(node)))]);continue}
+    if(!selected.includes(node))continue;
+    let g=node.code,b='',pos=rows.length;
+    if(node.parent){
+     const parent=links.get(node.parent);
+     if(!parent||parent.k!==(node.level===1?'Hoofdstuk':'Paragraaf')){status.textContent='Controleer het bovenliggende hoofdstuk van '+node.code;return}
+     g=parent.g;
+     let j=1;do{b=(parent.b?parent.b+'.':'')+j++}while(rows.some(r=>r.g===g&&r.b===b));
+     pos=rows.indexOf(parent)+1;
+     while(pos<rows.length&&rows[pos].g===g&&rows[pos].k!=='Subtotaal'&&(!parent.b||rows[pos].b===parent.b||rows[pos].b.startsWith(parent.b+'.')))pos++;
+    }else{
+     let j=1;if(!/^\d\d$/.test(g)||seq.has(g))do{g=String(j++).padStart(2,'0')}while(seq.has(g));
+     seq.add(g);
+     
+    }
+    const r={...line(id++,g,b,node.level?'Paragraaf':'Hoofdstuk'),s:node.title,system,classCode:node.code};
+    rows.splice(pos,0,r);links.set(node,r);first??=r
+   }
+  }
+  if(!first||rows.length>250||busy||bad.size)return;
+  const error=checkDoc({...d,rows});
+  if(error){status.textContent=error;return}
+  remember();d.rows=rows;sel=rows.indexOf(first);dirty=true;$('find').value='';modal.close();draw(sel);focusRow(sel)
+ }
+ modal.onclose=()=>modal.remove();
+ setMode('nlsfb');modal.showModal();query.focus()
+}
+$('chapterBook').onclick=chapterDialog;
+
+
 function add(k,duplicate=false,append=false){
  if(bad.size||d.rows.length>=250)return;
  if(source(d)&&['Subparagraaf','Meerwerk'].includes(k)){notice('Deze uitbreiding is alleen beschikbaar op een handmatig werkblad.');return}
@@ -677,7 +904,19 @@ function add(k,duplicate=false,append=false){
  let id=Math.max(0,...d.rows.map(x=>+x.id||0))+1;
  const x=duplicate?{...structuredClone(r),id}:line(id,g,b,k);
  if(duplicate){delete x.ccLine}
- if(!duplicate&&(k==='Hoofdstuk'||k==='Paragraaf')){x.system='free';x.classCode=g+(b?'.'+b:'')}if(!duplicate){x.code=rates.A?'A':Object.keys(rates)[0]||'';if(priced(x))x.t=rates[x.code]||0}
+ if(!duplicate&&(k==='Hoofdstuk'||k==='Paragraaf')){
+  x.system='free';x.classCode=g+(b?'.'+b:'');
+  const used=new Set(d.rows.filter(heading).map(chapterKey));
+  const parent=k==='Paragraaf'&&d.rows.slice(0,pos).reverse().find(h=>h.g===g&&(h.k==='Hoofdstuk'||(h.k==='Paragraaf'&&b.startsWith(h.b+'.'))));
+  if(parent){
+   const prefix=chapterCode(parent);
+   x.system=parent.system||'free';
+   if((x.system==='free'&&prefix.length>33)||prefix.split('.').length>3){x.system='free'}
+   else x.classCode=prefix+'.'+b.split('.').at(-1)
+  }
+  let j=0;const key=x.classCode.split('.').slice(0,-1).join('.');
+  while(used.has(chapterKey(x)))x.classCode=(key?key+'.':'')+String(++j).padStart(2,'0')
+ }if(!duplicate){x.code=rates.A?'A':Object.keys(rates)[0]||'';if(priced(x))x.t=rates[x.code]||0}
  d.rows.splice(pos,0,x);sel=pos;dirty=true;$('find').value='';draw(pos);update()
 }
 $('addLine').onclick=()=>add('Normaal');$('appendBtn').onclick=()=>add('Normaal',false,true);
@@ -727,14 +966,39 @@ function tailPanel(){
  else for(let v of [0,9,21])if(z.net[v]){let n=z.net[v]*(z.direct?z.e/z.direct:1);row(t,['Btw '+v+'%',euro(n),'',euro(cash(n*v/100))])}
  row(t,['Totaal incl. btw','','',euro(z.i)],'strong')
 }
+function usedSections(doc,cfg){
+ const used=new Set(),nodes=outline(doc.rows);
+ doc.rows.forEach((r,i)=>{
+  if(heading(r))return;
+  if(!priced(r)&&(!r.s.trim()||!(flagOf(r)==='Notitie'?cfg.notes:cfg.text)))return;
+  for(const p of nodes[i].parents)used.add(p)
+ });
+ return used
+}
+function sectionName(r){
+ const code=r.classCode||r.g+(r.b?'.'+r.b:''),label=r.s.trimStart();
+ return code&&[code+'. ',code+' '].some(prefix=>label.startsWith(prefix))?label:code+'  '+label
+}
+let skipUnused=false;
 function overview(){
- $('overview').replaceChildren();const t=block('overview','Hoofdstukken en paragrafen','Klik op een omschrijving om naar de bijbehorende regels te gaan.',['Omschrijving','Uren','Directe kosten']);
+ $('overview').replaceChildren();const t=block('overview','Hoofdstukken en paragrafen','Klik op een omschrijving om naar de bijbehorende regels te gaan.',['Omschrijving','Uren','Arbeid','Materiaal','Materieel','Onderaann.','Overig','Directe kosten']);
+ const budget=openBudget(d,z),used=usedSections(d,{notes:true,text:true});
+ const split=v=>v.map(n=>n?euro(n/100):'–');
+ const table=t.parentElement;table.classList.add('chapterSummary');
+ const bar=el(table.parentElement,'div','','chapterBar');table.before(bar);
+ const label=el(bar,'label'),toggleEmpty=el(label,'input');toggleEmpty.type='checkbox';toggleEmpty.checked=skipUnused;
+ el(label,'span','Lege koppen verbergen');toggleEmpty.onchange=()=>{skipUnused=toggleEmpty.checked;overview()};
+ const count=d.rows.filter((r,i)=>r.k==='Hoofdstuk'&&used.has(i)).length;
+ el(bar,'span',count+' van '+d.rows.filter(r=>r.k==='Hoofdstuk').length+' hoofdstukken in gebruik');
+ btn(bar,'Hoofdstaat afdrukken',()=>{if(layoutDirty&&!confirm('Niet-bewaarde wijzigingen in het afdruksjabloon verlaten?'))return;view('printView');setLayout(4)});
+ 
  const sections=new Map();
- d.rows.forEach((r,i)=>{if(!['Hoofdstuk','Paragraaf'].includes(r.k))return;const a=row(t,['',fmt(z.seq[i][0]),euro(z.seq[i][1])],r.k==='Hoofdstuk'?'strong':'');
+ d.rows.forEach((r,i)=>{if(!['Hoofdstuk','Paragraaf'].includes(r.k))return;if(skipUnused&&!used.has(i))return;
+ const a=row(t,['',fmt(z.seq[i][0]),...split(budget.values[i]),euro(budget.sum(budget.values[i])/100)],r.k==='Hoofdstuk'?'strong':'');
  if(r.k==='Hoofdstuk')sections.set(i,{cell:a[0],children:[]});
  else sections.get(tree[i].parents[0])?.children.push(a[0].parentNode);
- const code=r.classCode||r.g+(r.b?'.'+r.b:''),label=r.s.trimStart();
- const title=code&&[code+'. ',code+' '].some(prefix=>label.startsWith(prefix))?label:code+'  '+label;
+ const title=sectionName(r);
+ a[0].classList.add('chapterDepth'+tree[i].parents.length);
  btn(a[0],title,()=>{view('sheet');focusRow(i)},r.k==='Hoofdstuk'?'groupLink':'groupLink subLink')});
  for(const [i,{cell,children}] of sections){
   if(!children.length)continue;
@@ -746,12 +1010,13 @@ function overview(){
   cell.prepend(toggle);
   function syncGroup(){
    const closed=overviewFolded.has(key);
-   foldLabel(toggle,'Hoofdstuk '+d.rows[i].g,closed);
+   foldLabel(toggle,'Hoofdstuk '+chapterCode(d.rows[i]),closed);
    for(const tr of children)tr.hidden=closed
   }
   syncGroup()
  }
- row(t,['Totaal',fmt(z.h),euro(z.direct)],'strong');
+ if(budget.rounding)row(t,['Afronding','','','','','','',euro(budget.rounding/100)]);
+ row(t,['Totaal',fmt(z.h),...split(budget.total),euro(z.direct)],'strong');
  distributionTable()
 }
 function view(id){
@@ -861,15 +1126,16 @@ $('restore').onchange=()=>{
 const layoutFields=[
  ['client','Opdrachtgever'],['qty','Aantal en eenheid'],['norm','Norm en uurtarief'],['time','Arbeidsuren'],
  ['parts','Kosten per soort'],['price','Directe kosten'],['notes','Interne notities'],['text','Tekstregels'],
- ['fees','Staartkosten'],['vat','Btw en eindbedrag']
+ ['skipEmpty','Lege koppen verbergen'],['fees','Staartkosten'],['vat','Btw en eindbedrag']
 ];
 const basicLayout={paper:'auto',title:'Calculatie',foot:'',mode:'lines',client:true,qty:true,norm:true,time:true,
- parts:true,price:true,notes:false,text:true,fees:true,vat:true};
+ skipEmpty:false,parts:true,price:true,notes:false,text:true,fees:true,vat:true};
 const presets=[
  {name:'Volledige calculatie',...basicLayout},
  {name:'Samenvatting',...basicLayout,title:'Samenvatting',mode:'chapters',qty:false,norm:false,parts:false},
  {name:'Werkbon zonder prijzen',...basicLayout,title:'Werkbon',norm:false,price:false,parts:false,fees:false,vat:false},
- {name:'Open begroting',...basicLayout,title:'Open begroting',mode:'open',paper:'a3'}
+ {name:'Open begroting',...basicLayout,title:'Open begroting',mode:'open',paper:'a3'},
+ {name:'Hoofdstaat',...basicLayout,title:'Hoofdstaat',mode:'sections',paper:'a4',qty:false,norm:false,text:false,skipEmpty:false}
 ];
 const layoutKey='BouwCalc.print.v1.'+(cc?'office':'local');
 const printArea=$('printSheet'),controls=$('printControls'),layoutSelect=$('layoutSelect'),printStatus=$('printStatus');
@@ -915,6 +1181,7 @@ function validLayout(x){
 }
 function readLayouts(){
  const list=JSON.parse(localStorage.getItem(layoutKey)||'[]');
+ if(Array.isArray(list))for(const item of list)if(item&&item.skipEmpty===undefined)item.skipEmpty=false;
  if(!Array.isArray(list)||!list.every(validLayout))throw Error();
  return list.map(({brand,street,zip,city,logo,...layout})=>layout)
 }
@@ -957,7 +1224,7 @@ function setupPrint(){
   if(key==='name')field.placeholder='Bijv. Onderhoud per blok'
  }
  const paper=fields.paper=el(el(controls,'label','Papierformaat'),'select');
- for(const [v,s] of [['auto','Printer volgen · liggend'],['a3','A3 liggend'],['a4','A4 liggend']])opt(paper,v,s);
+ for(const [v,s] of [['auto','Printer volgen · PDF op A4'],['a3','A3 liggend'],['a4','A4 liggend']])opt(paper,v,s);
  const mode=fields.mode=el(el(controls,'label','Regelniveau'),'select');
  for(const [v,s] of [['lines','Alle regels'],['open','Open begroting'],['sections','Hoofdstukken en paragrafen'],['chapters','Alleen hoofdstukken']])opt(mode,v,s);
  el(controls,'p',cc?'Afzender uit CRM · opdrachtgever via de deal. Bij export gaan de adresgegevens en logo’s mee.':'Bij een CC-export volgen de adresgegevens en logo’s uit de gekoppelde deal op het moment van export.');
@@ -972,6 +1239,19 @@ function setupPrint(){
  };
  $('layoutCopy').onclick=()=>saveLayout(true);
  $('layoutUpdate').onclick=()=>saveLayout(false);
+ $('directPdf').onclick=async()=>{
+  const btn=$('directPdf'),cfg=layoutValues(),size=cfg.paper==='a3'?'A3':'A4';
+  btn.disabled=true;
+  try{
+   renderPrint();
+   const bytes=await worksheetPdf(printArea.cloneNode(true),size);
+   const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+   const a=el(document.body,'a');a.href=url;a.download=(cfg.title||'Calculatie').replace(/[^a-zA-Z0-9_-]+/g,'-')+'-'+size+'.pdf';
+   a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+   printStatus.textContent='PDF gemaakt · '+size+' liggend'
+  }catch(e){printStatus.textContent='PDF maken mislukt. Controleer de tekst en logo’s of kies Afdrukken.'}
+  finally{btn.disabled=false}
+ };
  $('printNow').onclick=async()=>{
   const button=$('printNow');button.disabled=true;
   try{
@@ -1016,9 +1296,10 @@ function openBudget(doc,tot){
 function renderPrint(){
  const cfg=layoutValues(),m=meta(),tot=compute(d);
  document.documentElement.dataset.sheetPaper=cfg.paper;
- const open=cfg.mode==='open',detail=open||cfg.mode==='lines',costs=cfg.parts&&detail;
- const budget=open?openBudget(d,tot):null;
- for(const key of ['qty','parts','norm','notes','text'])fields[key].disabled=!detail;
+ const open=cfg.mode==='open',detail=open||cfg.mode==='lines',costs=cfg.parts;
+ const used=cfg.skipEmpty?usedSections(d,detail?cfg:{...cfg,text:true}):null;
+ const budget=open||costs?openBudget(d,tot):null;
+ for(const key of ['qty','norm','notes','text'])fields[key].disabled=!detail;
  printArea.replaceChildren();
  const mast=el(printArea,'div','','printMast');
  el(mast,'b',cfg.title||'Calculatie');el(mast,'span',new Date().toLocaleDateString('nl-NL'));
@@ -1047,16 +1328,17 @@ function renderPrint(){
   if(cfg.time)cells.push(fmt(h));
   if(costs)cells.push(...(split?split.map(n=>money(n/100)):['','','','','']));
   if(cfg.price)cells.push(money(v));
-  line(name,cells,cl)
+  return line(name,cells,cl)
  };
  const wp=source(d);
  d.rows.forEach((r,i)=>{
   const [hours,value]=tot.seq[i];
   if(heading(r)){
+   if(used&&!used.has(r.k==='Subtotaal'?tree[i].parents.at(-1):i))return;
    if(r.k==='Subtotaal'&&!detail||r.k==='Paragraaf'&&cfg.mode==='chapters')return;
-   const code=r.k==='Subtotaal'?'':r.classCode||r.g+(r.b?'.'+r.b:'');
+
    const split=budget?.values[i];
-   summary((code+'  '+r.s).trim(),hours,open?budget.sum(split)/100:value,r.k==='Hoofdstuk'?'printChapter':'printGroup',split);return
+   const headRow=summary(r.k==='Subtotaal'?r.s:sectionName(r),hours,budget?budget.sum(split)/100:value,r.k==='Hoofdstuk'?'printChapter':'printGroup',split);if(r.k==='Paragraaf')headRow.cells[0].classList.add('chapterDepth'+tree[i].parents.length);return
   }
   if(!detail)return;
   if(!priced(r)){
@@ -1068,14 +1350,8 @@ function renderPrint(){
   if(cfg.qty)a.push(fmt(r.q),r.u);
   if(cfg.norm)a.push(fmt(r.n),money(r.t));
   if(cfg.time)a.push(fmt(hours));
-  if(open&&costs){
-   for(const n of budget.values[i])a.push(n?money(n/100):'–')
-  }else if(costs){
-   const partsByType=wp?parts(r,r.q,r.q,true):nativeParts(r).values;
-   for(const k of [0,1,2,3,5])a.push(partsByType[k]?money(partsByType[k]):'–');
-   if(partsByType[4])a[ a.length-4 ]=money(partsByType[4])
-  }
-  if(cfg.price)a.push(money(open?budget.sum(budget.values[i])/100:value));
+  if(costs)for(const n of budget.values[i])a.push(n?money(n/100):'–');
+  if(cfg.price)a.push(money(budget?budget.sum(budget.values[i])/100:value));
   const tag=flagOf(r)||(r.k==='Normaal'?'':r.k);
   const tr=line((tag?tag+' · ':'')+r.s+(r.f&&r.f!==1?' (× '+fmt(r.f)+')':''),a)
   if(open&&costs){
@@ -1088,7 +1364,7 @@ function renderPrint(){
    }
   }
  });
- if(open&&cfg.price&&budget.rounding)line('Afronding van de getoonde regelbedragen',[money(budget.rounding/100)],'printText');
+ if(budget&&cfg.price&&budget.rounding)line('Afronding van de getoonde regelbedragen',[money(budget.rounding/100)],'printText');
  if(cfg.time||cfg.price||costs)summary('Totaal',tot.h,tot.direct,'printTotal',budget?.total);
  if(cfg.fees||cfg.vat){
   const totals=el(printArea,'div','','printTotals');
