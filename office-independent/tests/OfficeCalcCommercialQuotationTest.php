@@ -157,6 +157,66 @@ try {
     $expect($calls===0,'All denied proposals remain local');
     $result=OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,$provider);
     $expect($calls===1 && $result['snapshot_sha256']===$hash && isset($result['text']['scope']),'Proposal received for exact version');
+    $reviewNotice='Dit concept is bedoeld voor menselijke beoordeling.';
+    $clean=OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,
+        static fn()=>['humanReviewRequired'=>true,'suggestedTools'=>[],'text'=>json_encode([
+            'introduction'=>'Dank voor uw aanvraag. '.$reviewNotice,'scope'=>'Werkzaamheden aan de kozijnen.',
+            'technical'=>'Controleer de aansluiting.'],JSON_THROW_ON_ERROR)]);
+    $expect($clean['text']['introduction']==='Dank voor uw aanvraag.' && $clean['text']['technical']==='Controleer de aansluiting.',
+        'Omit internal review notice while preserving technical instructions');
+    $reject(fn()=>OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,
+        static fn()=>['humanReviewRequired'=>true,'suggestedTools'=>[],'text'=>json_encode([
+            'introduction'=>'Dank voor uw aanvraag.','scope'=>$reviewNotice],JSON_THROW_ON_ERROR)]),'Reject empty cleaned scope');
+    // Empty optional technical text must not invalidate a proposal.
+    $required=[
+        'introduction'=>'Dank voor uw aanvraag.',
+        'scope'=>'Werkzaamheden aan de kozijnen.',
+    ];
+    $propose=static function(array $fields, bool $humanReview=true)
+        use ($db,$quote,$hash):array {
+        return OfficeCalculationQuotationDraft::proposeCustomerText(
+            $db,11,$quote,4,7,$hash,true,
+            static fn()=>[
+                'humanReviewRequired'=>$humanReview,
+                'suggestedTools'=>[],
+                'text'=>json_encode($fields,JSON_THROW_ON_ERROR),
+            ]);
+    };
+    $snapshotBefore=$db->query(
+        'SELECT snapshot_json FROM office_quotation_versions WHERE version=4'
+    )->fetchColumn();
+    $expect($propose($required)['text']===$required,
+        'Missing optional technical field accepted');
+    foreach (['','   ',$reviewNotice] as $emptyTechnical) {
+        $optional=$propose($required+['technical'=>$emptyTechnical]);
+        $expect($optional['text']===$required,
+            'Empty optional technical field omitted');
+        $expect($optional['snapshot_sha256']===$hash,
+            'Optional technical cleanup retains source identity');
+    }
+    $validTechnical='Controleer de aansluiting.';
+    foreach ([$validTechnical,$validTechnical.' '.$reviewNotice] as $technical) {
+        $expect($propose($required+['technical'=>$technical])['text']['technical']
+            ===$validTechnical,'Valid technical text preserved');
+    }
+    foreach (['introduction','scope'] as $field) {
+        foreach (['','   ',$reviewNotice] as $emptyRequired) {
+            $invalid=$required;
+            $invalid[$field]=$emptyRequired;
+            $reject(fn()=>$propose($invalid),
+                'Reject empty required field: '.$field);
+        }
+    }
+    $reject(fn()=>$propose($required+[
+        'technical'=>'Menselijke beoordeling is noodzakelijk.'
+    ]),'Reject remaining internal review notice');
+    $reject(fn()=>$propose($required+['technical'=>''],false),
+        'Optional cleanup cannot bypass human review');
+    $expect($db->query(
+        'SELECT snapshot_json FROM office_quotation_versions WHERE version=4'
+    )->fetchColumn()===$snapshotBefore,
+        'Proposal cleanup cannot modify quotation snapshot');
+
     $technicalProposal=OfficeCalculationQuotationDraft::proposeCustomerText($db,11,$quote,4,7,$hash,true,
         static fn()=>['humanReviewRequired'=>true,'suggestedTools'=>[],'text'=>json_encode(['introduction'=>'Dank voor uw aanvraag.','scope'=>'Werkzaamheden aan de kozijnen.','technical'=>'Controleer de beschreven aansluiting.'],JSON_THROW_ON_ERROR)]);
     $expect(isset($technicalProposal['text']['technical']),'Specialist may propose explicitly sourced technical text for review');
