@@ -5,7 +5,16 @@ async function worksheetPdf(root,size){
  const [H,W]=PageSizes[size],M=32,B=W-M*2,limit=H-42,F=size==='A3'?10:8;
  const ink=rgb(.08,.18,.24),muted=rgb(.29,.38,.43),green=rgb(.01,.39,.35),white=rgb(1,1,1),tint=rgb(.87,.94,.93),pale=rgb(.95,.97,.98);
  let page,y;
- const clean=s=>String(s||'').replace(/\s+/g,' ').replace(/−/g,'-').trim();
+ // Helvetica uses WinAnsi. Preserve operators and expose unrepresentable glyphs by code point.
+ const available=new Set(regular.getCharacterSet());
+ const symbols={'≥':'>=','≤':'<=','≠':'!=','≈':'~','−':'-','∅':'Ø','⌀':'Ø','㎡':'m²','㎥':'m³','→':'->','↔':'<->','⁴':'^4','₂':'_2','λ':'lambda','Δ':'delta','Ω':'ohm'};
+ function clean(value){
+  const text=String(value??'').normalize('NFC').replace(/\s+/g,' ').trim();
+  return Array.from(text,ch=>{
+   const cp=ch.codePointAt(0);
+   return available.has(cp)?ch:symbols[ch]??('[U+'+cp.toString(16).toUpperCase().padStart(4,'0')+']')
+  }).join('')
+ }
  const content=sel=>clean(root.querySelector(sel)?.textContent);
  const title=content('.printMast b'),project=content('h3'),ref=content(':scope > p'),date=content('.printMast span');
  pdf.setTitle([title,project].filter(Boolean).join(' - '));pdf.setCreator('CompanyControl BouwCalc');

@@ -20,7 +20,7 @@ for(const built of [[entry,entry],[['bad','bad']],[['31.20.00','']]])assert.thro
 const lib=require(path.join(dir,'pdf-lib.min.js'));
 const render=Function('window',read('uitdraai.js')+';return worksheetPdf')({PDFLib:lib});
 const cell=textContent=>({textContent,colSpan:1,childNodes:[{nodeType:3,textContent}],querySelector:()=>null});
-const table={tHead:{rows:[{cells:[cell('Omschrijving'),cell('Direct €')]}]},tBodies:[{rows:Array.from({length:90},(_,i)=>({className:i%10?'':'printChapter',cells:[cell('Regel '+i),cell('1.000,00')]}))}]};
+const table={tHead:{rows:[{cells:[cell('Omschrijving'),cell('Direct €')]}]},tBodies:[{rows:Array.from({length:90},(_,i)=>({className:i%10?'':'printChapter',cells:[cell('Isolatie Rc ≥ 6,3 · ≤ 12 m² · ⌀ 15 · 水 '+i),cell('1.000,00')]}))}]};
 const root={querySelector:s=>s==='table'?table:null,querySelectorAll:()=>[]};
 (async()=>{
  for(const size of ['A3','A4']){
