@@ -55,6 +55,10 @@ final class OfficeCalcWorksheetHttp
         if ($asset==='reader') {
             readfile(__DIR__.'/BouwCalc/reader.min.js');
         } elseif ($asset==='app') {
+            readfile(__DIR__.'/BouwCalc/pdf-lib.min.js');
+            echo "\n;\n";
+            readfile(__DIR__.'/BouwCalc/uitdraai.js');
+            echo "\n;\n";
             readfile(__DIR__.'/BouwCalc/app.js');
         } else {
             http_response_code(404);
@@ -78,6 +82,7 @@ final class OfficeCalcWorksheetHttp
         }
         $identity = \Brebo\Office\Crm\OfficeCrmPrintIdentity::open($db);
         $cfg = [
+            'actor'=>$actor,
             'issuer'=>$identity?->issuer()??[],
             'clientLogo'=>$identity?->logo((int)($project['customer_id']??0))??'',
             'address'=>['street'=>(string)($project['street']??''),'zip'=>(string)($project['postal_code']??''),'city'=>(string)($project['city']??'')],
