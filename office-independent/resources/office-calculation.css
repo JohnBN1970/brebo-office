@@ -553,3 +553,16 @@ footer b{display:block;font-size:clamp(14px,1.48vw,20px);letter-spacing:-.4px;li
  html[data-sheet-paper=a4] #root #printSheet{font-size:10pt}
  html[data-sheet-paper=a4] #root #printSheet :is(th,td){font-size:8.5pt}
 }
+#root #printSheet .budgetUnit{display:block;color:#415a6b;font-size:.88em;font-weight:400;line-height:1.4}
+#root #printSheet .budgetHint{font-size:.92em;color:#415a6b;margin:1em 0 .6em;break-after:avoid}
+#root #printSheet .allowanceList{margin-top:1.5em}
+#root #printSheet .allowanceList th:first-child{width:63%}
+#root #printSheet .printTotals>div{gap:1em}
+#root #printSheet .printTotals b{white-space:nowrap}
+@media print{
+ #root #printSheet table{break-inside:auto}
+ #root #printSheet tbody{break-inside:auto}
+ #root #printSheet .printTotal{break-before:avoid}
+ #root #printSheet .printParty{break-inside:avoid}
+ #root #printSheet .manyColumns td:not(:first-child){overflow-wrap:anywhere}
+}

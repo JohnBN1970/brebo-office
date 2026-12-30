@@ -868,7 +868,8 @@ const basicLayout={paper:'auto',title:'Calculatie',foot:'',mode:'lines',client:t
 const presets=[
  {name:'Volledige calculatie',...basicLayout},
  {name:'Samenvatting',...basicLayout,title:'Samenvatting',mode:'chapters',qty:false,norm:false,parts:false},
- {name:'Werkbon zonder prijzen',...basicLayout,title:'Werkbon',norm:false,price:false,parts:false,fees:false,vat:false}
+ {name:'Werkbon zonder prijzen',...basicLayout,title:'Werkbon',norm:false,price:false,parts:false,fees:false,vat:false},
+ {name:'Open begroting',...basicLayout,title:'Open begroting',mode:'open',paper:'a3'}
 ];
 const layoutKey='BouwCalc.print.v1.'+(cc?'office':'local');
 const printArea=$('printSheet'),controls=$('printControls'),layoutSelect=$('layoutSelect'),printStatus=$('printStatus');
@@ -909,7 +910,7 @@ function drawParties(cfg,m){
 
 let layouts=[],chosen=0,layoutDirty=false;
 function validLayout(x){
- return x&&logoOK(x.logo??'')&&Object.keys(addressKeys).every(k=>typeof (x[k]??'')==='string'&&(x[k]??'').length<=addressKeys[k])&&[undefined,'auto','a3','a4'].includes(x.paper)&&['lines','sections','chapters'].includes(x.mode)&&['name','title','foot'].every(k=>typeof x[k]==='string'&&x[k].length<=240)
+ return x&&logoOK(x.logo??'')&&Object.keys(addressKeys).every(k=>typeof (x[k]??'')==='string'&&(x[k]??'').length<=addressKeys[k])&&[undefined,'auto','a3','a4'].includes(x.paper)&&['lines','open','sections','chapters'].includes(x.mode)&&['name','title','foot'].every(k=>typeof x[k]==='string'&&x[k].length<=240)
   &&layoutFields.every(([key])=>typeof x[key]==='boolean')
 }
 function readLayouts(){
@@ -958,7 +959,7 @@ function setupPrint(){
  const paper=fields.paper=el(el(controls,'label','Papierformaat'),'select');
  for(const [v,s] of [['auto','Printer volgen · liggend'],['a3','A3 liggend'],['a4','A4 liggend']])opt(paper,v,s);
  const mode=fields.mode=el(el(controls,'label','Regelniveau'),'select');
- for(const [v,s] of [['lines','Alle regels'],['sections','Hoofdstukken en paragrafen'],['chapters','Alleen hoofdstukken']])opt(mode,v,s);
+ for(const [v,s] of [['lines','Alle regels'],['open','Open begroting'],['sections','Hoofdstukken en paragrafen'],['chapters','Alleen hoofdstukken']])opt(mode,v,s);
  el(controls,'p',cc?'Afzender uit CRM · opdrachtgever via de deal. Bij export gaan de adresgegevens en logo’s mee.':'Bij een CC-export volgen de adresgegevens en logo’s uit de gekoppelde deal op het moment van export.');
  const list=el(controls,'fieldset');el(list,'legend','Op de uitdraai');
  for(const [key,label] of layoutFields){
@@ -983,10 +984,40 @@ function setupPrint(){
  try{layouts=readLayouts()}catch{printStatus.textContent='Alleen standaardsjablonen beschikbaar.'}
  setLayout(0)
 }
+// Sum the visible cents, leaving source precision and the commercial calculation intact.
+function openBudget(doc,tot){
+ const wp=source(doc),nodes=outline(doc.rows),groups=new Map(),allowances=[];
+ const zero=()=>[0,0,0,0,0];
+ const add=(target,v)=>v.forEach((amount,k)=>target[k]+=amount);
+ const sum=v=>v.reduce((a,b)=>a+b,0);
+ const total=zero(),values=doc.rows.map(zero);
+ const centsOf=n=>Math.round(cash(n)*100);
+ const key=r=>JSON.stringify([r.g,r.k==='Paragraaf'?r.b:null]);
+ doc.rows.forEach((r,i)=>{
+  if(!priced(r))return;
+  const [labor,material,equipment,sub,allowance,other]=wp?parts(r,r.q,r.q,true):nativeParts(r).values;
+  const v=[labor,material+allowance,equipment,sub,other].map(centsOf);
+  values[i]=v;add(total,v);
+  if(wp){
+   for(const id of [key(r),key({...r,k:'Paragraaf'})]){
+    if(!groups.has(id))groups.set(id,zero());
+    add(groups.get(id),v)
+   }
+  }else for(const parent of nodes[i].parents)add(values[parent],v);
+  if(flagOf(r)==='Stelpost'||r.c===4)allowances.push({name:r.s,amount:sum(v)})
+ });
+ doc.rows.forEach((r,i)=>{
+  if(!heading(r))return;
+  if(wp)values[i]=groups.get(key(r))||zero();
+  else if(r.k==='Subtotaal')values[i]=values[nodes[i].parents.at(-1)]||zero()
+ });
+ return {values,total,sum,allowances,rounding:centsOf(tot.direct)-sum(total)}
+}
 function renderPrint(){
  const cfg=layoutValues(),m=meta(),tot=compute(d);
  document.documentElement.dataset.sheetPaper=cfg.paper;
- const detail=cfg.mode==='lines',costs=cfg.parts&&detail;
+ const open=cfg.mode==='open',detail=open||cfg.mode==='lines',costs=cfg.parts&&detail;
+ const budget=open?openBudget(d,tot):null;
  for(const key of ['qty','parts','norm','notes','text'])fields[key].disabled=!detail;
  printArea.replaceChildren();
  const mast=el(printArea,'div','','printMast');
@@ -994,6 +1025,7 @@ function renderPrint(){
  drawParties(cfg,m);
  el(printArea,'h3',m.Projectnaam);
  el(printArea,'p',[m.Calculatienummer,'R'+m.Revisie].filter(Boolean).join('   ·   '));
+ if(open&&costs)el(printArea,'p','Bedragen in euro’s. Onder elk bedrag staat de prijs per eenheid. Bij arbeid is dit de norm × het uurtarief.','budgetHint');
  const table=el(printArea,'table'),head=el(el(table,'thead'),'tr'),body=el(table,'tbody');
  const labels=['Omschrijving'];
  if(detail&&cfg.qty)labels.push('Aantal','Eenh.');
@@ -1007,12 +1039,13 @@ function renderPrint(){
  const line=(name,values,cl='')=>{
   const tr=el(body,'tr','',cl);
   el(tr,'td',name).colSpan=labels.length-values.length;
-  for(const x of values)el(tr,'td',x)
+  for(const x of values)el(tr,'td',x);
+  return tr
  };
- const summary=(name,h,v,cl)=>{
+ const summary=(name,h,v,cl,split)=>{
   const cells=[];
   if(cfg.time)cells.push(fmt(h));
-  if(costs)cells.push('','','','','');
+  if(costs)cells.push(...(split?split.map(n=>money(n/100)):['','','','','']));
   if(cfg.price)cells.push(money(v));
   line(name,cells,cl)
  };
@@ -1022,7 +1055,8 @@ function renderPrint(){
   if(heading(r)){
    if(r.k==='Subtotaal'&&!detail||r.k==='Paragraaf'&&cfg.mode==='chapters')return;
    const code=r.k==='Subtotaal'?'':r.classCode||r.g+(r.b?'.'+r.b:'');
-   summary((code+'  '+r.s).trim(),hours,value,r.k==='Hoofdstuk'?'printChapter':'printGroup');return
+   const split=budget?.values[i];
+   summary((code+'  '+r.s).trim(),hours,open?budget.sum(split)/100:value,r.k==='Hoofdstuk'?'printChapter':'printGroup',split);return
   }
   if(!detail)return;
   if(!priced(r)){
@@ -1034,22 +1068,34 @@ function renderPrint(){
   if(cfg.qty)a.push(fmt(r.q),r.u);
   if(cfg.norm)a.push(fmt(r.n),money(r.t));
   if(cfg.time)a.push(fmt(hours));
-  if(costs){
+  if(open&&costs){
+   for(const n of budget.values[i])a.push(n?money(n/100):'–')
+  }else if(costs){
    const partsByType=wp?parts(r,r.q,r.q,true):nativeParts(r).values;
    for(const k of [0,1,2,3,5])a.push(partsByType[k]?money(partsByType[k]):'–');
    if(partsByType[4])a[ a.length-4 ]=money(partsByType[4])
   }
-  if(cfg.price)a.push(money(value));
+  if(cfg.price)a.push(money(open?budget.sum(budget.values[i])/100:value));
   const tag=flagOf(r)||(r.k==='Normaal'?'':r.k);
-  line((tag?tag+' · ':'')+r.s+(r.f&&r.f!==1?' (× '+fmt(r.f)+')':''),a)
+  const tr=line((tag?tag+' · ':'')+r.s+(r.f&&r.f!==1?' (× '+fmt(r.f)+')':''),a)
+  if(open&&costs){
+   const offset=tr.cells.length-5-Number(cfg.price);
+   [r.n*r.t,...units(r)].forEach((n,j)=>{
+    if(n)el(tr.cells[offset+j],'small','à '+fmt(n,6),'budgetUnit')
+   });
+   if(!wp&&(r.mult!==undefined&&r.mult!==1||r.waste||r.pack)){
+    el(tr.cells[0],'small','Materiaal × '+fmt(r.mult??1)+' · verlies '+fmt(r.waste||0)+'%'+(r.pack?' · verpakking '+fmt(r.pack):''),'budgetUnit')
+   }
+  }
  });
- if(cfg.time||cfg.price)summary('Totaal',tot.h,tot.direct,'printTotal');
+ if(open&&cfg.price&&budget.rounding)line('Afronding van de getoonde regelbedragen',[money(budget.rounding/100)],'printText');
+ if(cfg.time||cfg.price||costs)summary('Totaal',tot.h,tot.direct,'printTotal',budget?.total);
  if(cfg.fees||cfg.vat){
   const totals=el(printArea,'div','','printTotals');
   const pair=(label,value,cl='')=>{const p=el(totals,'div','',cl);el(p,'span',label);el(p,'b',euro(cash(value)))};
   if(cfg.fees){
    pair('Directe kosten',tot.direct);
-   tot.tail.forEach(x=>{if(x.p)pair(x.s+'  '+fmt(100*x.p)+'%',x.amount)});
+   tot.tail.forEach(x=>{if(x.p)pair(x.s+'  '+fmt(100*x.p,open?8:4)+'%'+(open?' over '+euro(cash(x.base)):''),x.amount)});
    const diff=cash(tot.e-tot.direct-tot.tail.reduce((a,x)=>a+cash(x.amount),0));if(diff)pair('Afronding',diff)
   }
   pair('Exclusief btw',tot.e,'printSum');
@@ -1058,6 +1104,16 @@ function renderPrint(){
    else for(const rate of [9,21])if(tot.net[rate])pair('Btw '+rate+'%',tot.net[rate]*(tot.direct?tot.e/tot.direct:1)*rate/100);
    pair('Inclusief btw',tot.i,'printSum')
   }
+ }
+ if(open&&cfg.price&&budget.allowances.length){
+  const list=el(printArea,'table','','allowanceList'),row=el(el(list,'thead'),'tr');
+  el(row,'th','Stelposten · al opgenomen in de directe kosten');el(row,'th','Bedrag excl. opslagen en btw');
+  const body=el(list,'tbody');
+  for(const entry of budget.allowances){
+   const tr=el(body,'tr');el(tr,'td',entry.name);el(tr,'td',euro(entry.amount/100))
+  }
+  const last=el(body,'tr','','printTotal');el(last,'td','Totaal stelposten');
+  el(last,'td',euro(budget.sum(budget.allowances.map(x=>x.amount))/100))
  }
  if(cfg.foot)el(printArea,'p',cfg.foot,'printFoot')
 }
