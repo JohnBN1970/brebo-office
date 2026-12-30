@@ -26,6 +26,7 @@ final class OfficeManualHoursApprovalService
     public static function approvalEnabled(): bool
     {
         return self::reviewEnabled()
+            && getenv('OFFICE_TEST_ACTUAL_LABOUR_COSTS_SCHEMA_VERIFIED') === 'enabled'
             && getenv('OFFICE_TEST_ACTUAL_LABOUR_COST_POSTING_ENABLED') === 'enabled'
             && getenv('OFFICE_TEST_LABOUR_BUDGET_DEBIT_ENABLED') !== 'enabled'
             && getenv('OFFICE_TEST_LABOUR_SHIFT_AGGREGATE_ENABLED') !== 'enabled';

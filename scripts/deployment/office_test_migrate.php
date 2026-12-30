@@ -116,6 +116,10 @@ if ((int)$unique!==1) throw new RuntimeException('ACTUAL_LABOUR_UNIQUE_INDEX_MIS
 $labourRecord=$db->prepare('INSERT IGNORE INTO office_development_migrations (migration_id,checksum) VALUES (?,?)');
 $labourRecord->execute([$labourMigrationId,$labourChecksum]);
 echo "OFFICE_TEST_ACTUAL_LABOUR_SCHEMA_PASS\n";
+// Additive manual hours migration under the existing isolated installer; no review/finance flags changed.
+require_once $candidate.'/src/Inzet/OfficeManualHoursMigration.php';
+\Brebo\Office\Inzet\OfficeManualHoursMigration::install($db);
+echo "OFFICE_TEST_MANUAL_HOURS_SCHEMA_PASS\n";
 // Only add the sales PDF archive where the native sales registration already exists.
 if((int)$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='office_finance_sales_invoice'")->fetchColumn()===1){
     require_once $candidate.'/src/Sales/OfficeSalesIssuedDocument.php';

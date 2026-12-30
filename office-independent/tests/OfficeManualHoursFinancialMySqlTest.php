@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-foreach (['OfficeManualHoursSchema','OfficeManualHoursDecisionSchema','OfficeApprovedHoursSchema','OfficeApprovedLabourCostSchema','OfficeManualHoursService','OfficeManualHoursApprovalService','OfficeManualHoursReviewAction','OfficeManualHoursReviewForm'] as $class) {
+foreach (['OfficeManualHoursSchema','OfficeManualHoursDecisionSchema','OfficeManualHoursMigration','OfficeApprovedHoursSchema','OfficeApprovedLabourCostSchema','OfficeManualHoursService','OfficeManualHoursApprovalService','OfficeManualHoursReviewAction','OfficeManualHoursReviewForm'] as $class) {
     require_once dirname(__DIR__).'/src/Inzet/'.$class.'.php';
 }
 use Brebo\Office\Inzet\OfficeManualHoursService;
@@ -24,15 +24,20 @@ foreach ([
     'CREATE TABLE office_onsite_event_inbox (event_id VARCHAR(128) PRIMARY KEY,person_id BIGINT UNSIGNED,project_id BIGINT UNSIGNED,zone_id BIGINT UNSIGNED,event_kind VARCHAR(32),occurred_at_utc DATETIME) ENGINE=InnoDB',
     'CREATE TABLE office_inzet_overtime_grants (project_id BIGINT UNSIGNED,person_id BIGINT UNSIGNED,work_date DATE,scope VARCHAR(32),end_time TIME,revision INT,revoked_at DATETIME NULL) ENGINE=InnoDB'
 ] as $sql) $db->exec($sql);
-foreach (['OfficeManualHoursSchema','OfficeManualHoursDecisionSchema','OfficeApprovedHoursSchema','OfficeApprovedLabourCostSchema'] as $class) {
+foreach (['OfficeApprovedHoursSchema','OfficeApprovedLabourCostSchema'] as $class) {
     foreach (('Brebo\\Office\\Inzet\\'.$class)::statements() as $sql) $db->exec($sql);
 }
+$db->exec('CREATE TABLE office_development_migrations (migration_id VARCHAR(190) PRIMARY KEY,checksum CHAR(64) NOT NULL,applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
+if (\Brebo\Office\Inzet\OfficeManualHoursMigration::plan($db)!=='PENDING') throw new RuntimeException('Expected fresh migration');
+\Brebo\Office\Inzet\OfficeManualHoursMigration::install($db);
+\Brebo\Office\Inzet\OfficeManualHoursMigration::install($db);
+if (\Brebo\Office\Inzet\OfficeManualHoursMigration::plan($db)!=='VERIFIED') throw new RuntimeException('Migration verification failed');
 $db->exec("INSERT INTO office_inzet_people VALUES (7,1),(8,1),(9,1)");
 $db->exec("INSERT INTO office_operator_accounts VALUES ('creator',1),('reviewer',1),('worker',1),('outsider',1)");
 $db->exec("INSERT INTO office_account_personnel_links VALUES ('creator',9),('reviewer',8),('worker',7),('outsider',9)");
 $db->exec("INSERT INTO office_project_memberships VALUES (23,'creator','manage'),(23,'reviewer','manage'),(23,'worker','manage'),(24,'creator','manage'),(24,'reviewer','manage')");
 $db->exec("INSERT INTO office_inzet_project_team VALUES (23,7),(24,7)");
-foreach (['OFFICE_TEST_INZET_MANUAL_HOURS_ENABLED','OFFICE_TEST_INZET_MANUAL_HOURS_SCHEMA_VERIFIED','OFFICE_TEST_ACTUAL_LABOUR_COST_POSTING_ENABLED'] as $flag) putenv($flag.'=enabled');
+foreach (['OFFICE_TEST_INZET_MANUAL_HOURS_ENABLED','OFFICE_TEST_INZET_MANUAL_HOURS_SCHEMA_VERIFIED','OFFICE_TEST_ACTUAL_LABOUR_COST_POSTING_ENABLED','OFFICE_TEST_ACTUAL_LABOUR_COSTS_SCHEMA_VERIFIED'] as $flag) putenv($flag.'=enabled');
 putenv('OFFICE_TEST_LABOUR_BUDGET_DEBIT_ENABLED=disabled');
 putenv('OFFICE_TEST_LABOUR_SHIFT_AGGREGATE_ENABLED=disabled');
 putenv('OFFICE_TEST_INZET_MANUAL_HOURS_APPROVAL_ENABLED=disabled');

@@ -45,6 +45,10 @@ if (($config['OFFICE_TEST_CRM_ENABLED']??'')==='enabled'
 $config['OFFICE_TEST_WORK_BUDGET_PANEL_ENABLED']='enabled';
 $config['OFFICE_TEST_WORK_BUDGET_KPIS_ENABLED']='enabled';
 $config['OFFICE_TEST_ACTUAL_LABOUR_COSTS_SCHEMA_VERIFIED']='enabled';
+require_once $candidate.'/src/Inzet/OfficeManualHoursMigration.php';
+if (\Brebo\Office\Inzet\OfficeManualHoursMigration::plan(officeTestDatabase($config))!=='VERIFIED') throw new RuntimeException('MANUAL_HOURS_SCHEMA_NOT_VERIFIED');
+$config['OFFICE_TEST_INZET_MANUAL_HOURS_SCHEMA_VERIFIED']='enabled';
+// Schema readiness alone never enables capture, review or actual labour costs.
 // office_test_migrate.php verifies the isolated OnSite rejection table before activation.
 // This flag never affects production and does not enable unverified labour-cost posting.
 $config['OFFICE_TEST_ONSITE_REJECTION_SCHEMA_VERIFIED']='enabled';
