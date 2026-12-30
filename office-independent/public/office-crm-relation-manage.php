@@ -3,7 +3,7 @@ declare(strict_types=1);
 header('Cache-Control: no-store, private');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
-header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'self'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 $method=$_SERVER['REQUEST_METHOD']??'GET';
 if (!in_array($method,['GET','POST'],true)) { header('Allow: GET, POST'); http_response_code(405); exit; }
 if (getenv('OFFICE_TEST_CRM_ENABLED')!=='enabled' || getenv('OFFICE_CRM_AUTH_MODE')!=='session_only' || getenv('OFFICE_CRM_RELATIONS_SCHEMA_VERIFIED')!=='enabled') { http_response_code(503); exit('CRM niet beschikbaar.'); }
@@ -66,6 +66,8 @@ $id=filter_var($rawId,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
 if (!is_int($id)) { http_response_code(400); exit('Ongeldig relatienummer.'); }
 $stmt=$db->prepare('SELECT * FROM office_crm_relations WHERE id=? LIMIT 1');$stmt->execute([$id]);$relation=$stmt->fetch(PDO::FETCH_ASSOC);
 if (!$relation) { http_response_code(404); exit('Relatie niet gevonden.'); }
+require_once dirname(__DIR__).'/src/Crm/OfficeCrmPrintIdentity.php';
+$identity=\Brebo\Office\Crm\OfficeCrmPrintIdentity::open($db);
 $errors=[];
 $typeService=null; $typeOptions=[]; $typeCode='';
 if (getenv('OFFICE_CRM_RELATION_TYPES_SCHEMA_VERIFIED')==='enabled') {
@@ -83,6 +85,17 @@ if ($method==='POST') {
  $token=$_POST['csrf']??'';
  if (!is_string($token)||!hash_equals((string)$_SESSION['crm_manage_csrf'],$token)) { http_response_code(403); exit('Ongeldige formulierbeveiliging.'); }
  $action=$_POST['action']??'';
+ if (in_array($action,['issuer','clear_logo','logo'],true)) {
+  if (!$identity || !$identity->admin((int)$operator->operatorId)) { http_response_code(403); exit('Geen beheerrecht.'); }
+  try {
+   $identity->change((int)$operator->operatorId,$id,$action,$_FILES['logo']??[]);
+   $_SESSION['crm_manage_csrf']=bin2hex(random_bytes(32));
+   header('Location: /office-test/crm/relaties/detail?id='.$id,true,303);exit;
+  } catch(Throwable $e) {
+   http_response_code(422);
+   exit('Wijziging mislukt. Controleer de actieve organisatie, de privéopslag en het logo (PNG of JPG tot 75 kB en 2400 × 1200 pixels).');
+  }
+ }
  if (!is_string($action)||!in_array($action,['save','archive','restore','delete'],true)) { http_response_code(400); exit('Ongeldige actie.'); }
  if ($action==='save') {
   foreach ($fields as $key=>$max) {
@@ -165,6 +178,19 @@ if ($errors) {
     echo '<div class="office-form-errors" role="alert"><p>De wijziging is niet opgeslagen:</p><ul>';
     foreach ($errors as $error) echo '<li>'.$h($error).'</li>';
     echo '</ul></div>';
+}
+if ($relation['status']==='active' && $relation['relation_kind']==='company' && getenv('OFFICE_BASE_PATH')==='/office-test') {
+    if (!$identity) echo '<p>Privéopslag voor CRM-logo’s is niet beschikbaar.</p>';
+    elseif ($identity->admin((int)$operator->operatorId)) {
+        $logo=$identity->logo($id);
+        $own=$identity->issuerId()===$id;
+        echo '<details class="office-form-optional"><summary>Logo en afzender voor calculaties'.($own?' · Eigen organisatie':'').'</summary>';
+        echo '<form method="post" enctype="multipart/form-data" class="office-record-form"><input type="hidden" name="id" value="'.$id.'"><input type="hidden" name="csrf" value="'.$h($_SESSION['crm_manage_csrf']).'">';
+        if ($logo!=='') echo '<p><img width="150" alt="Relatielogo" src="'.$h($logo).'"></p><button name="action" value="clear_logo">Logo verwijderen</button>';
+        echo '<label>Relatielogo (PNG of JPG tot 75 kB en 2400 × 1200 pixels)<input type="file" name="logo" accept="image/png,image/jpeg"></label><button name="action" value="logo">Logo opslaan</button>';
+        if (!$own) echo '<p>Deze keuze vervangt de afzender voor alle BouwCalc-uitdraaien in Office-test.</p><button name="action" value="issuer">Als eigen organisatie instellen</button>';
+        echo '</form></details>';
+    }
 }
 $renderFields=static function(array $keys) use ($h,$fields,$labels,$relation): string {
     $html='';

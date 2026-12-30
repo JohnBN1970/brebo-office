@@ -133,6 +133,18 @@ final class OfficeCalcWorksheet
             || !is_array($d['tariefkaart']??null) || count($d['tariefkaart'])>256) {
             throw new DomainException('Controleer de deal, het revisienummer en de regels.');
         }
+        if (array_key_exists('printCustomer',$d)) {
+            $customer=$d['printCustomer'];
+            $limits=['street'=>255,'zip'=>32,'city'=>128,'logo'=>100000];
+            if (!is_array($customer) || array_diff_key($customer,$limits)) {
+                throw new DomainException('Ongeldige adresgegevens.');
+            }
+            foreach ($customer as $key=>$value) self::text($value,$limits[$key]);
+            $logo=$customer['logo']??'';
+            if ($logo!=='' && !preg_match('~^data:image/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$~D',$logo)) {
+                throw new DomainException('Ongeldig klantlogo.');
+            }
+        }
         $wp = ($d['herkomst']??null)!=='Handmatig';
         if ($wp) {
             self::number($d['doc']??null);
