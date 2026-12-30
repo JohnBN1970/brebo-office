@@ -357,7 +357,13 @@ function dealId(){
  try{const u=new URL(s);const v=u.searchParams.get('id');if(u.pathname==='/office-test/crm/verkoopkansen/fase'&&validID(v))return v}catch{}
  return ''
 }
-function dealChange(){const id=dealId();$('external').hidden=$('deal').value!=='link'||broad;$('dealInfo').textContent=id?'Deal-ID '+id+' · Controleer de projectnaam.':'Gebruik een deallink uit BREBO CRM of een deal-ID.'}
+function dealChange(){
+ const id=dealId();
+ if(!cc&&d?.crmCopy&&d.crmCopy.deal!==id){delete d.crmCopy;$('client').value=''}
+ const identity=printIdentity();
+ $('client').readOnly=!!identity;
+ if(identity)$('client').value=identity.customer.name||'';
+ $('external').hidden=$('deal').value!=='link'||broad;$('dealInfo').textContent=id?'Deal-ID '+id+' · Controleer de projectnaam.':'Gebruik een deallink uit BREBO CRM of een deal-ID.'}
 function setDeals(id=''){
  let s=$('deal');s.replaceChildren();deals.clear();opt(s,'','Zonder deal');
  for(let r of records)if(validID(r.Deal_ID)&&!deals.has(r.Deal_ID))deals.set(r.Deal_ID,r);
@@ -368,7 +374,7 @@ function setDeals(id=''){
  dealChange()
 }
 $('deal').onchange=()=>{
- if(!cc&&d.printCustomer){delete d.printCustomer;$('client').value=''}
+ if(!cc)$('client').value=''
  const r=deals.get($('deal').value);if(r){$('project').value=r.Projectnaam||'';$('client').value=r.Opdrachtgever||''}
  dirty=true;dealChange();update()
 };
@@ -385,8 +391,8 @@ function updateHeader(){
 }
 function start(data=newDoc(),parent=null,fields={}){
  folded.clear();overviewFolded.clear();
- d=data;if(cc?.address&&!d.printCustomer)d.printCustomer={...cc.address};base=parent;rates=rateCard(d,defaultRate());if(!parent&&!source(d)&&d.rows[1]&&!fields.restore)d.rows[1].t=rates.A;
- $('project').value=parent?.Projectnaam||fields.title||cc?.title||'';$('client').value=parent?.Opdrachtgever||fields.client||cc?.client||'';
+ d=data;delete d.printCustomer;if(cc||!validCopy(d.crmCopy,parent?.Deal_ID||fields.deal))delete d.crmCopy;base=parent;rates=rateCard(d,defaultRate());if(!parent&&!source(d)&&d.rows[1]&&!fields.restore)d.rows[1].t=rates.A;
+ $('project').value=parent?.Projectnaam||fields.title||cc?.title||'';$('client').value=cc?(cc.client||''):(parent?.Opdrachtgever||fields.client||'');
  rev=parent?Math.max(1,num(parent.Revisie))+1:1;
  $('nr').value=parent?nextNr(parent.Calculatienummer):source(d)?'WP-'+d.doc+'-'+String(Date.now()).slice(-5):'';
  if(!parent&&cc){rev=cc.next;$('nr').value=nextNr(cc.number)}
@@ -831,6 +837,7 @@ window.addEventListener('beforeunload',event=>{if(dirty||busy){event.preventDefa
 $('archive').onclick=()=>{
  if(busy||bad.size)return;
  const m=meta(),packet=workbook(d,m,rates);
+ if(cc)packet.crmCopy={...printIdentity(),issuer:cc.issuer?.name?cc.issuer:{}};
  const blob=new Blob([JSON.stringify(packet)],{type:'application/json'});
  const a=el(document.body,'a');a.download=(m.Calculatienummer||'BouwCalc').replace(/[^a-zA-Z0-9._-]/g,'-')+'.cccalc';
  a.href=URL.createObjectURL(blob);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
@@ -843,6 +850,7 @@ $('restore').onchange=()=>{
    if(f.size>1500000||!f.name.toLowerCase().endsWith('.cccalc'))throw Error('Kies een .cccalc-bestand van maximaal 1,5 MB.');
    const v=verify(JSON.parse(await f.text()),true);
    if(cc&&v.c.Deal_ID&&v.c.Deal_ID!==String(cc.deal))throw Error('Het bestand hoort bij een andere deal.');
+   if(!cc&&validCopy(v.crmCopy,v.c.Deal_ID))v.packet.crmCopy=v.crmCopy;
    start(v.packet,null,{restore:true,title:v.c.Projectnaam,client:v.c.Opdrachtgever,deal:v.c.Deal_ID});
    if(!cc){rev=v.c.Revisie;$('nr').value=nextNr(v.c.Calculatienummer)}
    rates={...rates,...v.packet.tariefkaart};dirty=true;updateHeader();update();notice('Bestand ingelezen. Controleer het werkblad voor opslag.','ok')
@@ -855,7 +863,7 @@ const layoutFields=[
  ['parts','Kosten per soort'],['price','Directe kosten'],['notes','Interne notities'],['text','Tekstregels'],
  ['fees','Staartkosten'],['vat','Btw en eindbedrag']
 ];
-const basicLayout={street:'',zip:'',city:'',logo:'',paper:'auto',brand:'CompanyControl',title:'Calculatie',foot:'',mode:'lines',client:true,qty:true,norm:true,time:true,
+const basicLayout={paper:'auto',title:'Calculatie',foot:'',mode:'lines',client:true,qty:true,norm:true,time:true,
  parts:true,price:true,notes:false,text:true,fees:true,vat:true};
 const presets=[
  {name:'Volledige calculatie',...basicLayout},
@@ -865,80 +873,29 @@ const presets=[
 const layoutKey='BouwCalc.print.v1.'+(cc?'office':'local');
 const printArea=$('printSheet'),controls=$('printControls'),layoutSelect=$('layoutSelect'),printStatus=$('printStatus');
 const fields={};
-// Customer details belong to the worksheet. Only the issuer belongs to the layout.
+// Templates never own a CRM identity. The offline copy belongs to one deal.
 const addressKeys={street:255,zip:32,city:128};
-const partyInputs={};
-let orgLogo='',logoJobs=0;
 function logoOK(s){
- return typeof s==='string'&&(!s||(s.length<=100000&&/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/.test(s)))
+ return typeof s==='string'&&(!s||(s.length<=100023&&/^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/)[A-Za-z0-9+/]+=*$/.test(s)))
+}
+function printIdentity(){
+ if(cc)return {deal:String(cc.deal),issuer:cc.issuer,customer:{...cc.address,name:cc.client,logo:cc.clientLogo}};
+ return d.crmCopy?.deal===dealId()&&dealId()?d.crmCopy:null
+}
+function validCopy(x,id){
+ if(!id||!x||x.deal!==id)return false;
+ return [x.issuer,x.customer].every(p=>p&&typeof p==='object'&&!Array.isArray(p)&&
+  Object.entries(p).every(([k,v])=>k==='logo'?logoOK(v):typeof v==='string'&&
+   (k==='name'?v.length<=255:Object.hasOwn(addressKeys,k)&&v.length<=addressKeys[k])))
 }
 function customerOK(p){
  return p&&typeof p==='object'&&!Array.isArray(p)&&Object.keys(p).every(k=>
   k==='logo'?logoOK(p.logo):Object.hasOwn(addressKeys,k)&&typeof p[k]==='string'&&p[k].length<=addressKeys[k])
 }
-function clientInfo(){return d.printCustomer||cc?.address||{}}
-function customerEdit(key,value){
- d.printCustomer={...clientInfo(),[key]:value};
- dirty=true;update()
-}
-function partyLogo(org){return org?orgLogo:clientInfo().logo||''}
-function logoChange(org,value){
- if(org){orgLogo=value;layoutDirty=true;printStatus.textContent='Bewaar het sjabloon om dit logo te behouden.';renderPrint()}
- else customerEdit('logo',value)
-}
-async function loadLogo(file,org){
- if(!file)return;
- const owner=d,index=chosen;
- logoJobs++;$('printNow').disabled=true;
- let bitmap;
- try{
-  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>5242880)throw Error();
-  bitmap=await createImageBitmap(file);
-  if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>32000000)throw Error();
-  const canvas=document.createElement('canvas');
-  let scale=Math.min(1,600/bitmap.width,240/bitmap.height),url;
-  for(let n=0;n<6;n++){
-   canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
-   canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
-   url=canvas.toDataURL('image/png');if(logoOK(url))break;scale*=.75
-  }
-  if(!logoOK(url))throw Error();
-  if(d===owner&&chosen===index)logoChange(org,url)
- }catch{printStatus.textContent='Kies een geldig PNG-, JPG- of WebP-logo van maximaal 5 MB.'}
- finally{bitmap?.close();$('printNow').disabled=--logoJobs>0}
-}
-function partyEditor(org){
- const group=el(controls,'details','','partyEditor');group.open=true;
- const title=org?'Organisatie':'Klant';
- el(group,'summary',title+(org?' · sjabloon':' · calculatie'));
- const box=el(group,'div','','logoEdit');
- const pick=el(box,'label','Logo kiezen'),upload=el(pick,'input');
- upload.type='file';upload.accept='image/png,image/jpeg,image/webp';upload.setAttribute('aria-label','Logo '+title);
- upload.oninput=e=>e.stopPropagation();
- upload.onchange=()=>{loadLogo(upload.files[0],org);upload.value=''};
- const remove=btn(box,'Wissen',()=>logoChange(org,''));remove.id=org?'clearOrg':'clearClient';remove.setAttribute('aria-label','Logo wissen '+title);
- for(const [key,label,max] of [['name','Naam',org?90:240],['street','Straat en huisnummer',255],['zip','Postcode',32],['city','Plaats',128]]){
-  const field=el(el(group,'label',label),'input');field.maxLength=max;field.setAttribute('aria-label',title+' '+label);
-  if(org)fields[key==='name'?'brand':key]=field;
-  else{
-   partyInputs[key]=field;
-   field.oninput=e=>{
-    e.stopPropagation();
-    if(key==='name'){$('client').value=field.value;dirty=true;update()}
-    else customerEdit(key,field.value)
-   }
-  }
- }
- if(!org&&cc)btn(group,'Uit CRM overnemen',()=>{
-  $('client').value=cc.client||'';d.printCustomer={...cc.address,logo:partyLogo(false)};dirty=true;update()
- })
-}
 function drawParties(cfg,m){
- const customer=clientInfo();
- for(const [key,f] of Object.entries(partyInputs))if(document.activeElement!==f)f.value=key==='name'?$('client').value:customer[key]||'';
- $('clearOrg').disabled=!orgLogo;$('clearClient').disabled=!customer.logo;
+ const copy=printIdentity(),issuer=copy?.issuer||{},customer=copy?.customer||{};
  const wrap=el(printArea,'div','','printParties');
- for(const [label,name,info,logo] of [['Organisatie',cfg.brand,cfg,orgLogo],['Opdrachtgever',m.Opdrachtgever,customer,customer.logo]]){
+ for(const [label,name,info,logo] of [['Organisatie',issuer.name,issuer,issuer.logo],['Opdrachtgever',copy?customer.name:m.Opdrachtgever,customer,customer.logo]]){
   if(label==='Opdrachtgever'&&!cfg.client)continue;
   const town=[info.zip,info.city].filter(Boolean).join('  ');
   if(!name&&!info.street&&!town&&!logo)continue;
@@ -952,22 +909,22 @@ function drawParties(cfg,m){
 
 let layouts=[],chosen=0,layoutDirty=false;
 function validLayout(x){
- return x&&logoOK(x.logo??'')&&Object.keys(addressKeys).every(k=>typeof (x[k]??'')==='string'&&(x[k]??'').length<=addressKeys[k])&&[undefined,'auto','a3','a4'].includes(x.paper)&&['lines','sections','chapters'].includes(x.mode)&&['name','title','foot','brand'].every(k=>typeof x[k]==='string'&&x[k].length<=240)
+ return x&&logoOK(x.logo??'')&&Object.keys(addressKeys).every(k=>typeof (x[k]??'')==='string'&&(x[k]??'').length<=addressKeys[k])&&[undefined,'auto','a3','a4'].includes(x.paper)&&['lines','sections','chapters'].includes(x.mode)&&['name','title','foot'].every(k=>typeof x[k]==='string'&&x[k].length<=240)
   &&layoutFields.every(([key])=>typeof x[key]==='boolean')
 }
 function readLayouts(){
  const list=JSON.parse(localStorage.getItem(layoutKey)||'[]');
  if(!Array.isArray(list)||!list.every(validLayout))throw Error();
- return list
+ return list.map(({brand,street,zip,city,logo,...layout})=>layout)
 }
 function layoutValues(){
- const data={logo:orgLogo};
+ const data={};
  for(const [key,f] of Object.entries(fields))data[key]=f.type==='checkbox'?f.checked:f.value.trim();
  return data
 }
 function setLayout(index){
  const all=presets.concat(layouts);
- orgLogo=all[index].logo||'';chosen=index;layoutSelect.replaceChildren();
+ chosen=index;layoutSelect.replaceChildren();
  all.forEach((v,i)=>opt(layoutSelect,i,v.name));layoutSelect.value=String(index);
  for(const [key,f] of Object.entries(fields)){
   if(f.type==='checkbox')f.checked=all[index][key];
@@ -1002,7 +959,7 @@ function setupPrint(){
  for(const [v,s] of [['auto','Printer volgen · liggend'],['a3','A3 liggend'],['a4','A4 liggend']])opt(paper,v,s);
  const mode=fields.mode=el(el(controls,'label','Regelniveau'),'select');
  for(const [v,s] of [['lines','Alle regels'],['sections','Hoofdstukken en paragrafen'],['chapters','Alleen hoofdstukken']])opt(mode,v,s);
- partyEditor(true);partyEditor(false);
+ el(controls,'p',cc?'Afzender uit CRM · opdrachtgever via de deal. Bij export gaan de adresgegevens en logo’s mee.':'Bij een CC-export volgen de adresgegevens en logo’s uit de gekoppelde deal op het moment van export.');
  const list=el(controls,'fieldset');el(list,'legend','Op de uitdraai');
  for(const [key,label] of layoutFields){
   const l=el(list,'label'),f=fields[key]=el(l,'input');f.type='checkbox';el(l,'span',label)
@@ -1020,8 +977,8 @@ function setupPrint(){
    const images=Array.from(printArea.querySelectorAll('img'));
    await Promise.all(images.map(img=>img.decode()));
    if(section==='printView'&&images.every(img=>img.isConnected))window.print()
-  }catch{printStatus.textContent='Een logo kon niet geladen worden. Kies het opnieuw.'}
-  finally{button.disabled=logoJobs>0}
+  }catch{printStatus.textContent='Een logo kon niet geladen worden. Controleer de CRM-relatie.'}
+  finally{button.disabled=false}
  };
  try{layouts=readLayouts()}catch{printStatus.textContent='Alleen standaardsjablonen beschikbaar.'}
  setLayout(0)

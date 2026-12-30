@@ -7,6 +7,7 @@ use PDO;
 use DomainException;
 
 require_once __DIR__.'/OfficeCalcWorksheet.php';
+require_once dirname(__DIR__).'/Crm/OfficeCrmPrintIdentity.php';
 
 final class OfficeCalcWorksheetHttp
 {
@@ -66,7 +67,7 @@ final class OfficeCalcWorksheetHttp
     {
         $service = new OfficeCalcWorksheet($db);
         $records = $service->index($draft, $actor, $rights);
-        $q = $db->prepare('SELECT o.title,r.display_name,r.street,r.postal_code,r.city FROM office_crm_opportunities o
+        $q = $db->prepare('SELECT o.title,r.id AS customer_id,r.display_name,r.street,r.postal_code,r.city FROM office_crm_opportunities o
             LEFT JOIN office_crm_relations r ON r.id=o.relation_id WHERE o.id=?');
         $q->execute([$deal]);
         $project = $q->fetch(PDO::FETCH_ASSOC);
@@ -75,7 +76,10 @@ final class OfficeCalcWorksheetHttp
             http_response_code(409);
             exit('De calculatie is gewijzigd. Open het werkblad opnieuw.');
         }
+        $identity = \Brebo\Office\Crm\OfficeCrmPrintIdentity::open($db);
         $cfg = [
+            'issuer'=>$identity?->issuer()??[],
+            'clientLogo'=>$identity?->logo((int)($project['customer_id']??0))??'',
             'address'=>['street'=>(string)($project['street']??''),'zip'=>(string)($project['postal_code']??''),'city'=>(string)($project['city']??'')],
             'draft'=>$draft, 'deal'=>(string)$deal, 'number'=>$number,
             'title'=>(string)($project['title']??('Deal '.$deal)), 'client'=>(string)($project['display_name']??''),

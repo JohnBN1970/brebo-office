@@ -122,3 +122,35 @@ $expect(str_contains(file_get_contents(__DIR__.'/../src/Calculation/OfficeCalcWo
 $expect(!str_contains($frame,'Kostensoort') && str_contains($frame,'Verdisconteren')
     && str_contains($frame,'Stelpost') && str_contains($frame,'Notitie'), 'worksheet line controls');
 echo "OFFICE_CALC_WORKSHEET_THEME=PASS\n";
+
+// CRM print identity must be isolated from production and from other relations.
+require_once __DIR__.'/../src/Crm/OfficeCrmPrintIdentity.php';
+$identityClass=\Brebo\Office\Crm\OfficeCrmPrintIdentity::class;
+$expect($identityClass::open($db)===null,'no production profile');
+$previous=getenv('OFFICE_DOCUMENT_STORAGE_ROOT');
+$private=sys_get_temp_dir().'/crm-'.bin2hex(random_bytes(8));
+mkdir($private,0700);
+putenv('OFFICE_DOCUMENT_STORAGE_ROOT='.$private);
+putenv('OFFICE_BASE_PATH=/office-test');
+try {
+    $db->exec("CREATE TABLE office_test_site_administrators(operator_id INTEGER);
+        INSERT INTO office_test_site_administrators VALUES(7);
+        CREATE TABLE office_crm_relations(id INTEGER,relation_kind TEXT,status TEXT,display_name TEXT,street TEXT,postal_code TEXT,city TEXT);
+        INSERT INTO office_crm_relations VALUES(101,'company','active','Testbedrijf','Teststraat','1234 AB','Teststad')");
+    $profile=$identityClass::open($db);
+    $expect($profile && !$profile->admin(8) && $profile->issuer()===[],'no implicit issuer');
+    $profile->change(7,101,'issuer',[]);
+    $expect($profile->issuer()['name']==='Testbedrijf','CRM name');
+    $db->exec("UPDATE office_crm_relations SET city='Nieuwe plaats'");
+    $expect($profile->issuer()['city']==='Nieuwe plaats','live CRM address');
+    $db->exec("UPDATE office_crm_relations SET status='inactive'");
+    $expect($profile->issuer()===[],'inactive issuer');
+    echo "OFFICE_CALC_CRM_IDENTITY=PASS\n";
+} finally {
+    $folder=$private.'/office-test-crm-logos';
+    if (is_file($folder.'/issuer')) unlink($folder.'/issuer');
+    if (is_dir($folder)) rmdir($folder);
+    rmdir($private);
+    putenv($previous===false?'OFFICE_DOCUMENT_STORAGE_ROOT':'OFFICE_DOCUMENT_STORAGE_ROOT='.$previous);
+    putenv('OFFICE_BASE_PATH=/office');
+}
