@@ -2,6 +2,7 @@
 'use strict';
 const actions=new Set(['save_deal_details','save_commercial','save_contract_basis','save_regie_ceiling','save_deal_categories','save_deal_team']);
 let busy=false,timer,failed=false,allowLeave=false,pendingUrl=null;
+window.addEventListener('pageshow',()=>{allowLeave=false;});
 const enabled=()=>!!document.querySelector('[data-office-autosave="enabled"]');
 const sync=()=>{
  document.querySelectorAll('select[name="ceiling_enabled"]').forEach(select=>{
@@ -120,6 +121,19 @@ document.addEventListener('submit',async e=>{
   if(busy||failed||dirtyForms().some(f=>f!==form)){e.preventDefault();alert('Sla de overige wijzigingen eerst op.');return;}
   if(e.defaultPrevented)return;
   allowLeave=true;
+  return;
+ }
+ // A native quotation save posts all fields of this form, including its version.
+ if(form instanceof HTMLFormElement && form.matches('.quotation-studio-form')
+    && form.querySelector('input[type="hidden"][name="action"]')?.value==='set_quotation_sale_price'){
+  if(e.defaultPrevented)return;
+  if(busy||failed||dirtyForms().some(f=>f!==form)){
+   e.preventDefault();alert('Sla de overige wijzigingen eerst op.');return;
+  }
+  clearTimeout(timer);
+  allowLeave=true;
+  // Reinstate the guard if navigation is cancelled or the page returns from history.
+  setTimeout(()=>{allowLeave=false;},3000);
   return;
  }
  if(form instanceof HTMLFormElement && form.id==='direct-project-form'){
