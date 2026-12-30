@@ -243,8 +243,10 @@ final class OfficeOnSiteApprovalService
         }
         if($standardDay&&$correctedSeconds===null) {
             require_once __DIR__.'/OfficeInzetStandardTime.php';
-            $daily=$this->db->prepare("SELECT reviewed_seconds FROM office_onsite_hours_decisions
-                WHERE person_id=? AND work_date=? AND status='approved' FOR UPDATE");
+            $dailySql=getenv('OFFICE_TEST_INZET_MANUAL_HOURS_ENABLED') === 'enabled'
+                ? "SELECT approved_seconds FROM office_inzet_approved_hours WHERE person_id=? AND work_date=? FOR UPDATE"
+                : "SELECT reviewed_seconds FROM office_onsite_hours_decisions WHERE person_id=? AND work_date=? AND status='approved' FOR UPDATE";
+            $daily=$this->db->prepare($dailySql);
             $daily->execute([$personId,$in->setTimezone(new DateTimeZone('Europe/Brussels'))->format('Y-m-d')]);
             $correctedSeconds=OfficeInzetStandardTime::standardApproval($in->getTimestamp(),$out->getTimestamp(),
                 array_sum(array_map('intval',$daily->fetchAll(PDO::FETCH_COLUMN))));

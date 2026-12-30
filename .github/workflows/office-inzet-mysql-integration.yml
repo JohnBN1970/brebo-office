@@ -248,3 +248,17 @@ jobs:
           php -l office-independent/src/Inzet/OnSiteBuildingZoneAccess.php
           php -l office-independent/tests/OfficeBuildingZonesMySqlTest.php
           php office-independent/tests/OfficeBuildingZonesMySqlTest.php
+
+      - name: Create isolated manual hours fixture database
+        env:
+          MYSQL_PWD: test-root-only
+        run: mysql -h 127.0.0.1 -u root -e 'CREATE DATABASE office_inzet_manual_ci CHARACTER SET utf8mb4'
+
+      - name: Manual hours four-eyes and actual cost transaction
+        env:
+          OFFICE_INZET_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=office_inzet_manual_ci;charset=utf8mb4
+          OFFICE_INZET_TEST_USER: root
+          OFFICE_INZET_TEST_PASSWORD: test-root-only
+        run: |
+          for f in office-independent/src/Inzet/OfficeManualHours*.php office-independent/src/Inzet/OfficeApprovedHoursBooking.php office-independent/tests/OfficeManualHoursFinancialMySqlTest.php; do php -l "$f" || exit 1; done
+          php office-independent/tests/OfficeManualHoursFinancialMySqlTest.php

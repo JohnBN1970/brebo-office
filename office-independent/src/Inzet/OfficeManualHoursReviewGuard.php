@@ -125,6 +125,11 @@ final class OfficeManualHoursReviewGuard
             $row['ended_at_utc'],$utc
         ))->getTimestamp();
 
+        $local=new DateTimeZone('Europe/Brussels');
+        if ((new DateTimeImmutable('@'.$start))->setTimezone($local)->format('Y-m-d') !== $row['work_date']
+            || (new DateTimeImmutable('@'.($end-1)))->setTimezone($local)->format('Y-m-d') !== $row['work_date']) {
+            throw new DomainException('Werkdatum komt niet overeen');
+        }
         if ($end > time()) {
             throw new DomainException('Toekomstige uren');
         }
