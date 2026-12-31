@@ -149,12 +149,29 @@ final class MaterialSalesCataloguePreview
                 'from'=>'StartDatePriceInformation','until'=>'EndDatePriceInformation',
                 'minimum_quantity'=>'MinimumQuantity','on_request'=>'PriceOnRequestIndicator',
             ]as$key=>$path)$price[$key]=$this->exact($p,$path,$row['issues']);
+            if($p->xpath('./*[namespace-uri()!=namespace-uri(..)]')){
+                $row['issues'][]='Prijsveld met afwijkende XML-naamruimte.';
+            }
+            $bases=$this->nodes($p,'PriceBase');
+            if($bases!==[]){
+                if(count($bases)!==1||$this->nodes($p,'NumberOfUnitsInPriceBasis')!==[]||$this->nodes($p,'PriceBasisUoM')!==[]){
+                    $row['issues'][]='Dubbele of gemengde prijsbasis.';
+                }else{
+                    $base=$bases[0];
+                    $price['basis']=$this->exact($base,'NumberOfUnitsInPriceBasis',$row['issues']);
+                    $price['price_unit']=$this->exact($base,'PriceBasisUoM',$row['issues']);
+                    if($price['basis']===null||$price['price_unit']===null||trim((string)$base)!==''
+                        ||count($base->xpath('./*')?:[])!==2||($base->xpath('.//@*')?:[])!==[]){
+                        $row['issues'][]='Onvolledige of afwijkende prijsbasis.';
+                    }
+                }
+            }
             $row['prices'][]=$price;
         }
         // Unrecognized price-level fields are retained in the original and make
         // this conservative automatic plan ineligible, not silently discarded.
         foreach($prices as$p)foreach($p->xpath('./*')?:[]as$child){
-            if(!in_array($child->getName(),['NetPrice','GrossPrice','NumberOfUnitsInPriceBasis','PriceBasisUoM','Currency',
+            if(!in_array($child->getName(),['NetPrice','GrossPrice','PriceBase','NumberOfUnitsInPriceBasis','PriceBasisUoM','Currency',
                 'StartDatePriceInformation','EndDatePriceInformation','MinimumQuantity','PriceOnRequestIndicator'],true)){
                 $row['issues'][]='Aanvullend prijsveld: '.mb_strcut($child->getName(),0,80,'UTF-8');
             }
