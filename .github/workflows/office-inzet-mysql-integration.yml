@@ -33,6 +33,7 @@ on:
       - 'office-independent/public/office-project.php'
       - 'office-independent/public/office-projects.php'
       - 'office-independent/deployment/hostinger/office-test-index.php'
+      - 'office-independent/deployment/vps/manual-hours-migrate.php'
       - '.github/workflows/office-inzet-mysql-integration.yml'
   workflow_dispatch:
 
@@ -263,3 +264,15 @@ jobs:
           for f in office-independent/src/Inzet/OfficeManualHours*.php office-independent/src/Inzet/OfficeApprovedHoursBooking.php office-independent/public/office-inzet-manual-hours-review.php office-independent/tests/OfficeManualHoursFinancialMySqlTest.php office-independent/tests/OfficeManualHoursReviewHttpMySqlTest.php; do php -l "$f" || exit 1; done
           php office-independent/tests/OfficeManualHoursFinancialMySqlTest.php
           php office-independent/tests/OfficeManualHoursReviewHttpMySqlTest.php
+
+      - name: Manual hours root installer source and boundary contract
+        run: |
+          php -l office-independent/deployment/vps/manual-hours-migrate.php
+          if php office-independent/deployment/vps/manual-hours-migrate.php --plan 5af7437142995a125fee9b55ccc41135715d6536 > /tmp/manual-hours-root-contract.txt 2>&1; then
+            echo "Unsafe release-tree execution accepted"; exit 1
+          fi
+          grep -Eq 'MANUAL_HOURS_VPS=BLOCKED (ROOT_CLI_REQUIRED|ROOT_PRIVATE_DIRECTORY_REQUIRED|ROOT_OWNED_REVIEWED_INSTALLER_REQUIRED)' /tmp/manual-hours-root-contract.txt
+          test "$(git hash-object office-independent/src/Inzet/OfficeManualHoursMigration.php)" = 65269e88ef58d6b90cb8ef74179b498abaa88c1e
+          test "$(git hash-object office-independent/src/Inzet/OfficeManualHoursSchema.php)" = 71cfd6b9d732007da6ac7d281ab0b926fffeda0b
+          test "$(git hash-object office-independent/src/Inzet/OfficeManualHoursDecisionSchema.php)" = ddc09beca8f69ba322c921428dcca8d1e106eeff
+          echo "MANUAL_HOURS_VPS_ROOT_BOUNDARY=PASS"
