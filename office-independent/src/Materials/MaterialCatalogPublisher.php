@@ -16,15 +16,25 @@ final class MaterialCatalogPublisher
         if($actorId===''||strlen($actorId)>128||$supplierId<1||$now<1)throw new \InvalidArgumentException('Ongeldige materiaalreviewcontext.');
         if(!preg_match('/^[a-f0-9]{64}$/D',(string)($source['sha256']??''))||!is_string($source['reference']??null)||$source['reference']===''||strlen($source['reference'])>255)throw new \InvalidArgumentException('Gecontroleerde bronreferentie ontbreekt.');
         if($input===[]||count($input)>10000)throw new \InvalidArgumentException('Geen geldige materiaalselectie.');
-        $rows=[];$keys=[];
+        $rows=[];$keys=[];$retired=[];$incoming=[];
         foreach($input as$row){
             if(!is_array($row))throw new \InvalidArgumentException('Ongeldige materiaalregel.');
             if(($row['approved']??false)!==true)continue;
             $normalized=$this->normalizer->approve($row);
+            $code=mb_strtolower($normalized['article_code']);
+            $incoming[$code]=true;
+            $old=trim((string)($row['replaces_code']??''));
+            if($old!==''){
+                $oldKey=mb_strtolower($old);
+                if(isset($retired[$oldKey])||mb_strlen($old)>128||$normalized['currency']!=='EUR')throw new \DomainException('Controleer oude artikelcode, dubbele opvolger en valuta.');
+                $retired[$oldKey]=true;
+                $normalized['replaces_code']=$old;
+            }
             $key=$normalized['article_code'].'|'.$normalized['price_date'].'|'.$normalized['currency'];
             if(isset($keys[$key]))throw new \DomainException('Dubbele artikelcode met dezelfde prijsdatum in de selectie.');
             $keys[$key]=true;$rows[]=$normalized;
         }
+        if(array_intersect_key($retired,$incoming))throw new \DomainException('Een vervallen artikel mag niet ook in de selectie staan.');
         if($rows===[])throw new \DomainException('Selecteer en controleer minimaal één materiaalregel.');
         usort($rows,static fn(array $a,array $b):int=>[$a['article_code'],$a['price_date'],$a['currency']]<=>[$b['article_code'],$b['price_date'],$b['currency']]);
         $hash=hash('sha256',json_encode([$supplierId,$source['sha256'],$source['reference'],$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
@@ -45,6 +55,11 @@ final class MaterialCatalogPublisher
             $importId=$this->store->createImport($supplierId,$hash,$source,$rows,$now);$created=0;
             foreach($rows as$row){
                 $article=$this->store->supplierArticle($supplierId,$row['article_code']);
+                if(isset($row['replaces_code'])){
+                    $previous=$this->store->supplierArticle($supplierId,$row['replaces_code']);
+                    if(!$this->store instanceof PdoMaterialCatalogStore||!$previous||$article!==null||$this->unit($previous['base_unit'])!==$this->unit($row['unit']))throw new \DomainException('Kies een bestaande oude code en een nieuwe opvolger met dezelfde gebruikseenheid bij deze leverancier.');
+                    $this->store->endOffer((int)$previous['supplier_article_id'],$row['price_date']);
+                }
                 if($article!==null){
                     if($this->unit((string)$article['base_unit'])!==$this->unit($row['unit']))throw new \DomainException('Artikel '.$row['article_code'].' heeft een andere bestaande gebruikseenheid. Controleer de omrekening.');
                     $supplierArticleId=(int)$article['supplier_article_id'];

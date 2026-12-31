@@ -6,6 +6,7 @@ namespace Brebo\Office\Materials;
 final class MaterialImportRows
 {
     private const STOCK_ALIASES = [
+        'replaces_code'=>['vervangtartikelcode','vervangtartikelnummer','replacescode'],
         'stock_profile_key'=>['zaagprofielcode','profielcode','stockprofilekey'],
         'stock_length_mm'=>['handelslengtemm','stocklengthmm'],
         'stock_pack_size'=>['stuksperverpakking','stockpacksize'],

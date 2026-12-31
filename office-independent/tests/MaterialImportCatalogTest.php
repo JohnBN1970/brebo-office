@@ -85,6 +85,17 @@ catalogueExpect($rejected,'generic mapping rejects unsupported technical fields'
 $explicit=(new MaterialImportRows(true))->proposeTable([['4000']],['stock_length_mm'=>0]);
 catalogueExpect($explicit['rows'][0]['stock_length_mm']==='4000'&&$explicit['rows'][0]['approved']===false,'technical mapping requires explicit opt-in and remains unapproved');
 echo "MATERIAL_LINEAR_STOCK_REVIEW=PASS\n";
+$replacement=array_replace($row,['article_code'=>'NEW-123','replaces_code'=>'000123','price_date'=>'2026-12-30','price'=>'0.67']);
+$pricesBefore=$db->query('SELECT id,net_price FROM brebo_article_price ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR);
+catalogueReject(fn()=>$publisher->publish('alice',1,$source,[$replacement,$row],1100));
+catalogueReject(fn()=>$publisher->publish('alice',1,$source,[array_replace($replacement,['unit'=>'kg'])],1100));
+$published=$publisher->publish('alice',1,$source,[$replacement],1100);
+catalogueExpect($published['articles_created']===1,'new successor');
+catalogueExpect($publisher->publish('alice',1,$source,[$replacement],1101)['status']==='already_imported','replacement retry');
+catalogueExpect($db->query("SELECT MAX(p.valid_until) FROM brebo_article_price p JOIN brebo_supplier_article sa ON sa.id=p.supplier_article_id WHERE sa.supplier_article_no='000123' AND sa.supplier_id=1")->fetchColumn()==='2026-12-29','end previous offer');
+catalogueExpect((int)$db->query("SELECT COUNT(*) FROM brebo_article_price p JOIN brebo_supplier_article sa ON sa.id=p.supplier_article_id WHERE sa.supplier_id=2 AND p.valid_until IS NOT NULL")->fetchColumn()===0,'other supplier unchanged');
+catalogueExpect(array_diff_assoc($pricesBefore,$db->query('SELECT id,net_price FROM brebo_article_price ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR))===[],'historical amounts unchanged');
+echo "MATERIAL_REPLACEMENT=PASS\n";
 $before=(int)$db->query('SELECT COUNT(*) FROM brebo_catalog_import')->fetchColumn();
 $mismatch=array_replace($row,['unit'=>'doos']);catalogueReject(fn()=>$publisher->publish('alice',1,['sha256'=>str_repeat('c',64),'reference'=>'office:document:125'],[$mismatch],1004));catalogueExpect((int)$db->query('SELECT COUNT(*) FROM brebo_catalog_import')->fetchColumn()===$before,'unit mismatch rolls back');
 $db->exec('DROP TABLE brebo_material_import_reviews');catalogueReject(fn()=>$publisher->publish('alice',1,['sha256'=>str_repeat('d',64),'reference'=>'office:document:126'],[$row],1005));catalogueExpect((int)$db->query('SELECT COUNT(*) FROM brebo_catalog_import')->fetchColumn()===$before,'audit failure rolls back');
