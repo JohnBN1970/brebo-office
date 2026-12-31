@@ -34,6 +34,7 @@ final class MaterialCatalogPublisher
             if(isset($keys[$key]))throw new \DomainException('Dubbele artikelcode met dezelfde prijsdatum in de selectie.');
             $keys[$key]=true;$rows[]=$normalized;
         }
+        if($retired&&count(array_unique(array_column($rows,'price_date')))!==1)throw new \DomainException('Gebruik één ingangsdatum per vervangingslijst.');
         if(array_intersect_key($retired,$incoming))throw new \DomainException('Een vervallen artikel mag niet ook in de selectie staan.');
         if($rows===[])throw new \DomainException('Selecteer en controleer minimaal één materiaalregel.');
         usort($rows,static fn(array $a,array $b):int=>[$a['article_code'],$a['price_date'],$a['currency']]<=>[$b['article_code'],$b['price_date'],$b['currency']]);
@@ -53,12 +54,12 @@ final class MaterialCatalogPublisher
             $existing=$this->store->importByHash($hash);
             if($existing!==null)return ['status'=>'already_imported','import_id'=>(int)$existing['id'],'records'=>(int)$existing['record_count']];
             $importId=$this->store->createImport($supplierId,$hash,$source,$rows,$now);$created=0;
-            foreach($rows as$row){
+            foreach($rows as$index=>$row){
                 $article=$this->store->supplierArticle($supplierId,$row['article_code']);
                 if(isset($row['replaces_code'])){
                     $previous=$this->store->supplierArticle($supplierId,$row['replaces_code']);
                     if(!$this->store instanceof PdoMaterialCatalogStore||!$previous||$article!==null||$this->unit($previous['base_unit'])!==$this->unit($row['unit']))throw new \DomainException('Kies een bestaande oude code en een nieuwe opvolger met dezelfde gebruikseenheid bij deze leverancier.');
-                    $this->store->endOffer((int)$previous['supplier_article_id'],$row['price_date']);
+                    $rows[$index]['closed_offer']=$this->store->endOffer((int)$previous['supplier_article_id'],$row['price_date']);
                 }
                 if($article!==null){
                     if($this->unit((string)$article['base_unit'])!==$this->unit($row['unit']))throw new \DomainException('Artikel '.$row['article_code'].' heeft een andere bestaande gebruikseenheid. Controleer de omrekening.');

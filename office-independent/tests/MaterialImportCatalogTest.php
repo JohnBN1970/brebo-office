@@ -89,12 +89,17 @@ $replacement=array_replace($row,['article_code'=>'NEW-123','replaces_code'=>'000
 $pricesBefore=$db->query('SELECT id,net_price FROM brebo_article_price ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR);
 catalogueReject(fn()=>$publisher->publish('alice',1,$source,[$replacement,$row],1100));
 catalogueReject(fn()=>$publisher->publish('alice',1,$source,[array_replace($replacement,['unit'=>'kg'])],1100));
+require_once __DIR__.'/../src/Materials/MaterialCatalogReadModel.php';
+$readerReplacement=new \Brebo\Office\Materials\MaterialCatalogReadModel($db);
+$historical=$readerReplacement->reviewedPriceById(1,1,1);
+catalogueExpect(is_array($historical),'initial reviewed price');
 $published=$publisher->publish('alice',1,$source,[$replacement],1100);
 catalogueExpect($published['articles_created']===1,'new successor');
 catalogueExpect($publisher->publish('alice',1,$source,[$replacement],1101)['status']==='already_imported','replacement retry');
 catalogueExpect($db->query("SELECT MAX(p.valid_until) FROM brebo_article_price p JOIN brebo_supplier_article sa ON sa.id=p.supplier_article_id WHERE sa.supplier_article_no='000123' AND sa.supplier_id=1")->fetchColumn()==='2026-12-29','end previous offer');
 catalogueExpect((int)$db->query("SELECT COUNT(*) FROM brebo_article_price p JOIN brebo_supplier_article sa ON sa.id=p.supplier_article_id WHERE sa.supplier_id=2 AND p.valid_until IS NOT NULL")->fetchColumn()===0,'other supplier unchanged');
 catalogueExpect(array_diff_assoc($pricesBefore,$db->query('SELECT id,net_price FROM brebo_article_price ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR))===[],'historical amounts unchanged');
+catalogueExpect($historical===$readerReplacement->reviewedPriceById(1,1,1),'exact evidence retained on replacement');
 echo "MATERIAL_REPLACEMENT=PASS\n";
 $before=(int)$db->query('SELECT COUNT(*) FROM brebo_catalog_import')->fetchColumn();
 $mismatch=array_replace($row,['unit'=>'doos']);catalogueReject(fn()=>$publisher->publish('alice',1,['sha256'=>str_repeat('c',64),'reference'=>'office:document:125'],[$mismatch],1004));catalogueExpect((int)$db->query('SELECT COUNT(*) FROM brebo_catalog_import')->fetchColumn()===$before,'unit mismatch rolls back');
