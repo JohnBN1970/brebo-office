@@ -149,6 +149,9 @@ final class MaterialSalesCataloguePreview
                 'from'=>'StartDatePriceInformation','until'=>'EndDatePriceInformation',
                 'minimum_quantity'=>'MinimumQuantity','on_request'=>'PriceOnRequestIndicator',
             ]as$key=>$path)$price[$key]=$this->exact($p,$path,$row['issues']);
+            if($p->xpath('./*[namespace-uri()!=namespace-uri(..)]')){
+                $row['issues'][]='Prijsveld met afwijkende XML-naamruimte.';
+            }
             $bases=$this->nodes($p,'PriceBase');
             if($bases!==[]){
                 if(count($bases)!==1||$this->nodes($p,'NumberOfUnitsInPriceBasis')!==[]||$this->nodes($p,'PriceBasisUoM')!==[]){
