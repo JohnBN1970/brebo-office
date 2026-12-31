@@ -55,6 +55,20 @@ function mailCatalogueFixture(PDO $db,string $root):array
         throw new RuntimeException($label);
     };
     $reader=new OfficeCompressedSource();$preview=new MaterialSalesCataloguePreview();
+    $flat='<NumberOfUnitsInPriceBasis>100</NumberOfUnitsInPriceBasis><PriceBasisUoM>PCE</PriceBasisUoM>';
+    $nested='<PriceBase>'.$flat.'</PriceBase>';
+    $sample=salesPublishXml('2026-01-01',[1=>'12.00']);
+    $parseBase=static function(string $fragment)use($sample,$flat,$preview):array{
+        $rows=[];
+        $preview->read(str_replace($flat,$fragment,$sample),0,static function(array $row)use(&$rows):void{$rows[]=$row;});
+        return $rows[0];
+    };
+    $plain=$parseBase($flat);
+    $check($plain['issues']===[]&&$plain['prices'][0]['basis']==='100'&&$plain===$parseBase($nested),'nested price basis matches flat source');
+    foreach([$flat.$nested,$nested.$nested,'<PriceBase/>','<PriceBase>'.$flat.'<Discount>2</Discount></PriceBase>',
+        '<PriceBase currency="USD">'.$flat.'</PriceBase>','<PriceBase><PriceBasisUoM>PCE</PriceBasisUoM></PriceBase>']as$invalid){
+        $check($parseBase($invalid)['issues']!==[],'ambiguous or incomplete price basis blocked');
+    }
     $xml=mailCatalogueXml();$archive=mailCatalogueZip(['catalog.xml'=>$xml]);
     $one=$reader->read('catalog.zip',$archive);
     $check($one['status']==='read'&&$one['bytes']===$xml&&$one['entry_sha256']===hash('sha256',$xml)&&$one['archive_sha256']===hash('sha256',$archive),'ZIP exact content and identity');
