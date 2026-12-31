@@ -30,6 +30,19 @@ final class PdoMaterialCatalogStore implements MaterialCatalogStore
     {
         $row=$this->query('SELECT sa.id AS supplier_article_id,a.base_unit,sa.active AS supplier_active,a.active AS article_active FROM '.$this->table('brebo_supplier_article').' sa JOIN '.$this->table('brebo_article').' a ON a.id=sa.article_id WHERE sa.supplier_id=? AND sa.supplier_article_no=?',[$supplierId,$articleCode])->fetch(PDO::FETCH_ASSOC);if($row&&((int)$row['supplier_active']!==1||(int)$row['article_active']!==1))throw new \DomainException('Het bestaande artikel is niet actief.');return $row?:null;
     }
+    /** Called under the supplier lock. Never rewrite a price, import receipt or project. */
+    public function endOffer(int $id,string $start):array
+    {
+        if(!$this->db->inTransaction())throw new \LogicException('Transactie vereist.');
+        $table=$this->table('brebo_article_price');
+        $until=(new \DateTimeImmutable($start))->modify('-1 day')->format('Y-m-d');
+        $conflict=$this->query("SELECT id FROM $table WHERE supplier_article_id=? AND currency='EUR' AND valid_from>=? LIMIT 1",[$id,$start]);
+        if($conflict->fetchColumn()!==false)throw new \DomainException('De oude code heeft al een prijs op of na de ingangsdatum.');
+        $prior=$this->query("SELECT id,catalog_import_id,valid_until FROM $table WHERE supplier_article_id=? AND currency='EUR' AND valid_from<? AND (valid_until IS NULL OR valid_until='' OR valid_until>=?)",[$id,$start,$start])->fetchAll(PDO::FETCH_ASSOC);
+        $q=$this->query("UPDATE $table SET valid_until=? WHERE supplier_article_id=? AND currency='EUR' AND valid_from<? AND (valid_until IS NULL OR valid_until='' OR valid_until>=?)",[$until,$id,$start,$start]);
+        if(!$q->rowCount()||$q->rowCount()!==count($prior))throw new \DomainException('Geen geldige prijs gevonden voor de oude artikelcode.');
+        return ['supplier_article_id'=>$id,'until'=>$until,'prior'=>$prior];
+    }
     public function createArticle(string $code,array $row,int $now):int
     {
         $this->query('INSERT INTO '.$this->table('brebo_article').' (code,description,search_text,base_unit,cost_category,active,created,changed) VALUES(?,?,?,?,?,?,?,?)',[$code,$row['description'],mb_strtolower($row['description'].' '.$row['article_code']),$row['unit'],'Materiaal',1,$now,$now]);return (int)$this->db->lastInsertId();

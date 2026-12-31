@@ -105,6 +105,26 @@ final class MaterialCatalogReadModel
         unset($row['reviewed_rows_json']);
         $row['reviewed_at']=(string)$row['reviewed_at'];
         $row['valid_until']=is_string($row['valid_until']??null)&&$row['valid_until']!==''?$row['valid_until']:null;
+        // Evidence uses the expiry at approval. Only an exact closure receipt can restore it.
+        if($row['valid_until']!==null){
+            $q=$this->db->prepare('SELECT r.reviewed_rows_json FROM '.$this->table('brebo_material_import_reviews').' r JOIN '.$this->table('brebo_catalog_import').' ci ON ci.id=r.catalog_import_id JOIN '.$this->table('brebo_supplier_article').' sa ON sa.supplier_id=ci.supplier_id WHERE sa.id=? AND ci.id>? AND ci.price_date=?');
+            $start=(new \DateTimeImmutable($row['valid_until']))->modify('+1 day')->format('Y-m-d');
+            $q->execute([$supplierArticleId,$importId,$start]);
+            while(($json=$q->fetchColumn())!==false){
+                $entries=json_decode((string)$json,true);
+                if(!is_array($entries))continue;
+                foreach($entries as$entry){
+                    $close=$entry['closed_offer']??null;
+                    if(($close['supplier_article_id']??null)!==$supplierArticleId||($close['until']??null)!==$row['valid_until']||($entry['price_date']??null)!==$start)continue;
+                    foreach($close['prior']??[] as$price){
+                        if((int)$price['id']===$priceId&&(int)$price['catalog_import_id']===$importId&&array_key_exists('valid_until',$price)){
+                            $row['valid_until']=$price['valid_until']===''?null:$price['valid_until'];
+                            return $row;
+                        }
+                    }
+                }
+            }
+        }
         return $row;
     }
 
